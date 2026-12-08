@@ -6,7 +6,7 @@
   },
   "android": {
     "runtime": "capacitor",
-    "marketingVersion": "1.0.8",
-    "buildNumber": 25
+    "marketingVersion": "1.0.9",
+    "buildNumber": 26
   }
 }
