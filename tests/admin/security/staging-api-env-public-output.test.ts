@@ -32,7 +32,13 @@ beforeEach(async () => {
       if (process.env.TEST_MODE === 'network') throw new Error(process.env.TEST_CANARY);
       if (process.env.TEST_MODE === 'malformed') return new Response(process.env.TEST_CANARY + '{', { status: 200 });
       if (process.env.TEST_MODE === 'unauthorized') return new Response(process.env.TEST_CANARY, { status: 401 });
+      if (process.env.TEST_MODE === 'forbidden') return new Response(process.env.TEST_CANARY, { status: 403 });
       if (process.env.TEST_MODE === 'unavailable') return new Response(process.env.TEST_CANARY, { status: 503 });
+      if (process.env.TEST_MODE === 'shape') return new Response(JSON.stringify({ message: process.env.TEST_CANARY }), { status: 200 });
+      if (process.env.TEST_MODE === 'newkeys') return new Response(JSON.stringify([
+        { name: 'publishable', api_key: process.env.TEST_CANARY + '-pub' },
+        { name: 'secret', api_key: process.env.TEST_CANARY + '-sec' },
+      ]), { status: 200 });
       return new Response(JSON.stringify([
         { name: 'anon', api_key: process.env.TEST_CANARY + '-anon' },
         { name: 'service_role', api_key: process.env.TEST_CANARY + '-service' },
@@ -59,7 +65,17 @@ function run(mode: string) {
 }
 
 describe('sorties publiques de la résolution des accès staging', () => {
-  it.each(['malformed', 'network', 'filesystem'])('ferme l’erreur %s sans publier son extrait, message ou stack', async mode => {
+  // Chaque échec publie un libellé fixe du script, jamais le message, l'extrait ou la pile d'une autre erreur.
+  it.each([
+    ['malformed', 'réponse illisible'],
+    ['network', 'API de gestion Supabase injoignable (réseau ou délai de 30 s)'],
+    ['filesystem', 'écriture de GITHUB_ENV impossible'],
+    ['unauthorized', 'HTTP 401 : jeton STAGING_SUPABASE_ACCESS_TOKEN refusé (expiré ou révoqué), à renouveler dans Supabase (Account, Access Tokens)'],
+    ['forbidden', 'HTTP 403 : jeton STAGING_SUPABASE_ACCESS_TOKEN sans droit sur le projet staging'],
+    ['unavailable', 'HTTP 503'],
+    ['shape', 'réponse inattendue (pas une liste de clés)'],
+    ['newkeys', 'clés anon ou service_role absentes de la réponse (anon : non, service_role : non, 2 clé(s) reçue(s))'],
+  ])('ferme l’erreur %s par son libellé fixe, sans extrait, message ni pile', async (mode, libelle) => {
     if (mode === 'filesystem') {
       // EISDIR would otherwise expose this synthetic path in its exception.
       envFile = path.join(directory, canary);
@@ -69,25 +85,13 @@ describe('sorties publiques de la résolution des accès staging', () => {
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(1);
     expect(result.stdout).toBe('');
-    expect(result.stderr.trim()).toBe('STAGING_API_ENV_FAILED');
+    expect(result.stderr.trim()).toBe(`STAGING_API_ENV_FAILED : ${libelle}`);
     expect(result.stdout + result.stderr).not.toContain(canary);
     expect(result.stderr).not.toMatch(/SyntaxError|TypeError|EISDIR|\bat\s|https?:/);
+    if (mode !== 'filesystem') expect(readFileSync(envFile, { encoding: 'utf8', flag: 'a+' })).toBe('');
     expect(JSON.parse(await readFile(path.join(directory, 'fetch-receipt.json'), 'utf8'))).toEqual({
       called: true, stagingOnly: true, syntheticAuthorization: true,
     });
-  });
-
-  it.each([
-    ['unauthorized', 'STAGING_API_ENV_FAILED HTTP 401 (jeton STAGING_SUPABASE_ACCESS_TOKEN refusé : à renouveler dans Supabase, Account, Access Tokens)'],
-    ['unavailable', 'STAGING_API_ENV_FAILED HTTP 503'],
-  ])('ne publie que le code HTTP du refus %s, jamais le corps de la réponse', (mode, attendu) => {
-    const result = run(mode);
-    expect(result.error).toBeUndefined();
-    expect(result.status).toBe(1);
-    expect(result.stdout).toBe('');
-    expect(result.stderr.trim()).toBe(attendu);
-    expect(result.stdout + result.stderr).not.toContain(canary);
-    expect(readFileSync(envFile, { encoding: 'utf8', flag: 'a+' })).toBe('');
   });
 
   it('conserve le protocole add-mask puis GITHUB_ENV sur le chemin nominal synthétique', async () => {
