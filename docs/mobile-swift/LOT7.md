@@ -52,14 +52,24 @@ figurent à ses filtres `pull_request` et `push`.
   (`fastlane/ios_review_notes.rb`) la lit encore.
 - **`ios` dans les chemins natifs de `scripts/mobile/delivery-plan.mjs`** : un diff qui touche `ios/`
   (dont sa suppression, ou sa restauration) reste un changement natif, jamais une OTA.
-- **OTA Android : jamais publiée, aujourd'hui bloquée.** Aucune release `mobile-ota-N` n'existe. La
-  coquille embarque le build web de sa version Google Play (`webDir: 'dist'`, pas de `server.url`) :
-  son front reste celui de la 1.0.8 (25), source `aafc749be` du 25/11/2026. Le planificateur refusait
-  déjà toute OTA depuis `mobile-native-android-25` (changements sous `ios-native/`, `config/`,
-  `scripts/mobile/`) ; ce lot y ajoute `ios/`, `package.json`, `package-lock.json` et
-  `capacitor.config.ts`. Une évolution du front qui compte pour Android passe donc par une version
-  Google Play, ou par un chemin OTA à rétablir après une nouvelle version : c'est la charge de
-  l'option retenue dans `DECISION_ANDROID.md`.
+- **OTA Android : jamais publiée, bloquée depuis le 25/11/2026.** Aucune release `mobile-ota-N`
+  n'existe. La coquille embarque le build web de sa version Google Play (`webDir: 'dist'`, pas de
+  `server.url`) : son front reste celui de la 1.0.8 (25), source `aafc749be` du 25/11/2026. Le
+  blocage ne date pas de ce lot. `scripts/mobile/delivery-plan.mjs` refuse une OTA dès qu'une de trois
+  conditions est vraie depuis la base `mobile-native-android-25` : (1) un chemin natif, de
+  configuration ou de dépendance modifié (`ios`, `ios-native`, `android`, `package.json`,
+  `package-lock.json`, `capacitor.config.ts`, `config`, `vite.config.ts`, `scripts/mobile`) ; (2) un
+  fichier modifié hors du front (`src/`, `public/`, `tests/`, `e2e/`, `docs/`), par exemple sous
+  `supabase/` ou `.github/`, ou un chemin au nom sensible (authentification, consentement, paiement,
+  client OTA) ; (3) un commit de premier parent qui touche `src/` ou `public/` sans PR étiquetée
+  `mobile:ota`. Les conditions 1 et 2 sont vraies dès le premier commit après la 1.0.8, #1185 (25/11),
+  qui touche `ios-native/` et `.github/` ; la condition 3 l'est depuis #1188 (même jour), qui touche
+  `src/` sans l'étiquette. Ce lot n'ajoute que
+  des chemins à la condition 1 (`ios/`, `package.json`, `package-lock.json`, `capacitor.config.ts`).
+  Une évolution du front qui compte pour Android passe donc par une version Google Play (la 1.0.9, 26,
+  préparée le 08/12/2026), ou par un chemin OTA à rétablir après une nouvelle version : c'est la
+  charge de l'option retenue dans `DECISION_ANDROID.md` (conditions exactes et inventaire de
+  compatibilité de la 1.0.8 au §2).
 - **`.gitignore`** (`ios/App/App/GoogleService-Info.plist`) et **`eslint.config.js`** (`ios/**`) :
   sans effet aujourd'hui, utiles si `ios/` est restauré.
 - Les tags `mobile-native-ios-N`, `mobile-native-android-N` et `mobile-native-source-android-N` sont des

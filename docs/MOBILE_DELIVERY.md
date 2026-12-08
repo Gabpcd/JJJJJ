@@ -97,19 +97,35 @@ ne publie rien automatiquement.
 
 Aucune OTA n'a été publiée à ce jour (aucune release `mobile-ota-N`) : la coquille Android
 embarque le build web de sa version Google Play (`webDir: 'dist'`, pas de `server.url`), son
-front reste donc celui de la 1.0.8 (25). Depuis le lot 7, le diff depuis
-`mobile-native-android-25` touche `ios/`, `package.json` et la configuration : le planificateur
-refuse toute OTA tant qu'une nouvelle version Google Play n'a pas fixé un nouveau runtime
-(`docs/mobile-swift/DECISION_ANDROID.md`).
+front reste donc celui de la 1.0.8 (25), source `aafc749be` du 25/11/2026, jusqu'à la version
+Google Play suivante (1.0.9, `versionCode` 26, préparée le 08/12/2026). Le planificateur refuse
+toute OTA depuis `mobile-native-android-25` dès le premier commit de `main` qui suit la 1.0.8
+(#1185, 25/11/2026, qui touche `ios-native/` et `.github/`), pas depuis le lot 7. Conditions
+exactes et inventaire de compatibilité du front de la 1.0.8 : `docs/mobile-swift/DECISION_ANDROID.md` §2.
 
-Une OTA ne vise qu'Android. Elle est refusée :
+Une OTA ne vise qu'Android : iOS natif est refusé avant tout contrôle, dans tous les modes. La
+base est le tag `mobile-native-android-N`, N étant le `versionCode` de `config/mobile-release.json`
+au commit lancé. Dans l'ordre de `scripts/mobile/delivery-plan.mjs`, le mode `ota` :
 
-- sur un runtime que la coquille iOS a aussi porté (build 24 ou moins) : le client ne
-  compare que le bundle, la version et le build, le manifeste atteindrait donc les iPhone
-  restés en 1.0.7 ;
-- dès qu'un fichier a changé sous `ios-native/`, `ios/` (y compris sa suppression au lot 7),
-  `android/`, la configuration ou les dépendances depuis le runtime `mobile-native-android-N` ;
-- pour iOS natif, dans tous les cas.
+1. rend `none` sans soumission Google Play consignée pour ce N ;
+2. est refusé, en erreur, sur un runtime que la coquille iOS a aussi porté (build 24 ou moins) :
+   le client ne compare que le bundle, la version et le build, le manifeste atteindrait donc les
+   iPhone restés en 1.0.7 (sans objet depuis la 1.0.8) ;
+3. rend `none` si le commit lancé n'est pas le merge d'une PR étiquetée `mobile:ota` ;
+4. est enfin refusé, en erreur, dans chacun des cas suivants.
+
+- **chemin natif, de configuration ou de dépendance** : un fichier modifié depuis la base sous
+  `ios/` (y compris sa suppression au lot 7), `ios-native/`, `android/`, `config/`,
+  `scripts/mobile/`, ou `package.json`, `package-lock.json`, `capacitor.config.ts`,
+  `vite.config.ts` ;
+- **hors du front** : un fichier modifié depuis la base hors de `src/`, `public/`, `tests/`,
+  `e2e/`, `docs/` (par exemple `supabase/`, `.github/`, `fastlane/`, `scripts/`), ou dont le
+  chemin contient `auth`, `inscription`, `connexion`, `consent`, `cgu`, `legal`, `payment`,
+  `paiement`, `escrow`, `stripe`, `sepa`, `mobileUpdates` ou `NativeUpdateReady` (casse ignorée).
+  Une seule évolution serveur ou CI mergée après la base bloque donc toute OTA jusqu'à la
+  version Google Play suivante ;
+- **sans revue OTA** : un commit de premier parent depuis la base qui touche `src/` ou `public/`
+  sans être le merge d'une PR étiquetée `mobile:ota`.
 
 Le label de PR `mobile:ota` est une décision de revue explicite : uniquement des
 correctifs compatibles et des ajustements visuels, sans nouvelle fonctionnalité.
