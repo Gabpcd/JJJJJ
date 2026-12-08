@@ -1,10 +1,12 @@
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { choisirClesSupabase, decompterClesSupabase } from './cles-api-supabase.mjs';
 
 // Les journaux Actions sont publics. Chaque échec ne publie qu'un libellé fixe écrit ici,
-// au plus complété d'entiers (code HTTP, nombre de clés) : jamais un message d'exception,
-// un extrait de réponse, une URL ni une pile.
+// au plus complété d'entiers (code HTTP, nombre de clés) ou d'un statut de projet pris
+// dans la liste fermée ci-dessous : jamais un message d'exception, un extrait de réponse,
+// une URL ni une pile.
 class StagingEnvError extends Error {
   constructor(libelle) {
     super(libelle);
@@ -14,6 +16,11 @@ class StagingEnvError extends Error {
 
 const echec = libelle => { throw new StagingEnvError(libelle); };
 
+// Statuts documentés de l'API de gestion ; tout autre texte est publié comme « inconnu ».
+const STATUTS_PROJET = new Set(['ACTIVE_HEALTHY', 'ACTIVE_UNHEALTHY', 'COMING_UP', 'GOING_DOWN', 'INACTIVE', 'INIT_FAILED',
+  'REMOVED', 'RESTARTING', 'UNKNOWN', 'UPGRADING', 'PAUSING', 'PAUSE_FAILED', 'RESTORING', 'RESTORE_FAILED', 'RESIZING']);
+const STATUTS_EN_PAUSE = new Set(['INACTIVE', 'PAUSING', 'PAUSE_FAILED']);
+
 export async function main() {
 // Une seule destination autorisée : aucune charge ni fixture sur production.
 const ref = process.env.STAGING_SUPABASE_PROJECT_REF;
@@ -21,45 +28,58 @@ if (ref !== 'mejpriaetwgtcstbgfid') echec('secret STAGING_SUPABASE_PROJECT_REF a
 const token = process.env.STAGING_SUPABASE_ACCESS_TOKEN;
 if (!token) echec('secret STAGING_SUPABASE_ACCESS_TOKEN absent');
 if (!process.env.GITHUB_ENV) echec('fichier GITHUB_ENV absent');
-let response;
-try {
-  response = await fetch(`https://api.supabase.com/v1/projects/${ref}/api-keys`, {
-    headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000),
-  });
-} catch {
-  echec('API de gestion Supabase injoignable (réseau ou délai de 30 s)');
-}
-if (!response.ok) {
-  const status = Number.isInteger(response.status) ? response.status : 0;
-  if (status === 401) {
-    echec('HTTP 401 : jeton STAGING_SUPABASE_ACCESS_TOKEN refusé (expiré ou révoqué), à renouveler dans Supabase (Account, Access Tokens)');
+
+const lire = async (chemin) => {
+  let response;
+  try {
+    response = await fetch(`https://api.supabase.com/v1/projects/${ref}${chemin}`, {
+      headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000),
+    });
+  } catch {
+    echec('API de gestion Supabase injoignable (réseau ou délai de 30 s)');
   }
-  if (status === 403) echec('HTTP 403 : jeton STAGING_SUPABASE_ACCESS_TOKEN sans droit sur le projet staging');
-  echec(`HTTP ${status}`);
+  if (!response.ok) {
+    const status = Number.isInteger(response.status) ? response.status : 0;
+    if (status === 401) {
+      echec('HTTP 401 : jeton STAGING_SUPABASE_ACCESS_TOKEN refusé (expiré ou révoqué), à renouveler dans Supabase (Account, Access Tokens)');
+    }
+    if (status === 403) echec('HTTP 403 : jeton STAGING_SUPABASE_ACCESS_TOKEN sans droit sur le projet staging');
+    echec(`HTTP ${status}`);
+  }
+  try {
+    return await response.json();
+  } catch {
+    echec('réponse illisible');
+  }
+};
+
+// Un projet en pause ne sert ni Auth, ni PostgREST, ni les edge functions : son hôte
+// ne résout même plus. Le dire avant de chercher des clés évite un faux diagnostic.
+const projet = await lire('');
+if (!projet || typeof projet !== 'object' || Array.isArray(projet)) echec('réponse inattendue (pas un projet)');
+if (projet.status !== 'ACTIVE_HEALTHY') {
+  const statut = STATUTS_PROJET.has(projet.status) ? projet.status : 'inconnu';
+  if (STATUTS_EN_PAUSE.has(statut)) {
+    echec(`projet staging en pause (statut ${statut}) : le restaurer (Dashboard Supabase, projet staging, Restore project) puis relancer le job`);
+  }
+  echec(`projet staging indisponible (statut ${statut}, attendu ACTIVE_HEALTHY)`);
 }
-let keys;
-try {
-  keys = await response.json();
-} catch {
-  echec('réponse illisible');
-}
+
+// `reveal=true` : sans lui, la clé secret revient masquée et ne sert à rien.
+const keys = await lire('/api-keys?reveal=true');
 if (!Array.isArray(keys)) echec('réponse inattendue (pas une liste de clés)');
-// Une clé désactivée n'est jamais retenue.
-const active = keys.filter(k => k && k.disabled !== true);
-const anon = active.find(k => k.name === 'anon')?.api_key;
-const service = active.find(k => k.name === 'service_role')?.api_key;
-if (!anon || !service) {
+const { publishable, secret } = choisirClesSupabase(keys);
+if (!publishable || !secret) {
   // Seuls des compteurs par type connu sont publiés, jamais un nom ni une valeur de clé.
-  const types = ['legacy', 'publishable', 'secret'];
-  const compte = type => keys.filter(k => k?.type === type).length;
-  const autres = keys.length - types.reduce((total, type) => total + compte(type), 0);
-  const desactivees = keys.filter(k => k?.disabled === true).length;
-  echec(`clés legacy anon ou service_role absentes ou désactivées sur le projet staging (anon : ${anon ? 'oui' : 'non'}, service_role : ${service ? 'oui' : 'non'} ; reçues : legacy ${compte('legacy')}, publishable ${compte('publishable')}, secret ${compte('secret')}, autre ${autres}, dont désactivées ${desactivees}). Réactiver les clés legacy du staging (Settings, API Keys) ou migrer les scripts staging vers les clés publishable et secret`);
+  const n = decompterClesSupabase(keys);
+  echec(`clés publishable ou secret « default » absentes, désactivées ou illisibles sur le projet staging (publishable : ${publishable ? 'oui' : 'non'}, secret : ${secret ? 'oui' : 'non'} ; reçues : legacy ${n.legacy}, publishable ${n.publishable}, secret ${n.secret}, autre ${n.autre}, dont désactivées ${n.desactivees}). Créer ou réactiver les clés « default » du staging (Settings, API Keys, Publishable and secret API keys)`);
 }
 const vars = {
   STAGING_SUPABASE_URL: `https://${ref}.supabase.co`,
-  STAGING_SUPABASE_ANON_KEY: anon,
-  STAGING_SUPABASE_SERVICE_ROLE_KEY: service,
+  // Clé publishable : en-tête apikey des appels publics et des sessions utilisateur.
+  STAGING_SUPABASE_PUBLISHABLE_KEY: publishable,
+  // Clé secret : en-tête apikey des appels d'administration, jamais un Bearer.
+  STAGING_SUPABASE_SECRET_KEY: secret,
 };
 for (const [name, value] of Object.entries(vars)) {
   if (typeof value !== 'string' || /[\r\n]/.test(value)) echec(`valeur de ${name} invalide`);
@@ -70,7 +90,7 @@ for (const [name, value] of Object.entries(vars)) {
     echec('écriture de GITHUB_ENV impossible');
   }
 }
-console.log('Accès staging résolus ; production exclue.');
+console.log('Accès staging résolus (clés publishable et secret) ; production exclue.');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {

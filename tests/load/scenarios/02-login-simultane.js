@@ -16,7 +16,7 @@ import { creerOptionsCharge } from '../helpers/options.js';
  *
  * Lancer :
  *   k6 run tests/load/scenarios/02-login-simultane.js \
- *     -e STAGING_SUPABASE_URL=... -e STAGING_SUPABASE_ANON_KEY=... \
+ *     -e STAGING_SUPABASE_URL=... -e STAGING_SUPABASE_PUBLISHABLE_KEY=... \
  *     -e LOAD_TEST_PASSWORD=...
  */
 

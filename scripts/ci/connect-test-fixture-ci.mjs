@@ -85,14 +85,16 @@ export async function resolveStagingApiKeys(env,fetcher=fetch) {
   }catch{throw new Refusal('CI_STAGING_API_READ');}};
   const project=await read('');
   requireThat(project?.id===PROJECT&&project.status==='ACTIVE_HEALTHY'&&project.database?.host===`db.${PROJECT}.supabase.co`,'CI_STAGING_PROJECT');
-  const rows=await read('/api-keys');requireThat(Array.isArray(rows),'CI_STAGING_KEYS');
+  // reveal=true : sans lui la clé secret revient masquée. Même règle que choisirClesSupabase
+  // (scripts/ci/cles-api-supabase.mjs), recopiée ici pour rester dans les sources épinglées.
+  const rows=await read('/api-keys?reveal=true');requireThat(Array.isArray(rows),'CI_STAGING_KEYS');
   const keys={};
-  for(const [name,variable]of [['anon','STAGING_SUPABASE_ANON_KEY'],['service_role','STAGING_SUPABASE_SERVICE_ROLE_KEY']]) {
-    const matches=rows.filter(x=>x?.name===name);
-    requireThat(matches.length===1&&typeof matches[0].api_key==='string'&&matches[0].api_key.length>10&&!/\s/.test(matches[0].api_key),'CI_STAGING_KEYS');
+  for(const [type,motif,variable]of [['publishable',/^sb_publishable_[A-Za-z0-9_-]{16,}$/,'STAGING_SUPABASE_PUBLISHABLE_KEY'],['secret',/^sb_secret_[A-Za-z0-9_-]{16,}$/,'STAGING_SUPABASE_SECRET_KEY']]) {
+    const matches=rows.filter(x=>x&&typeof x==='object'&&x.disabled!==true&&x.type===type&&x.name==='default');
+    requireThat(matches.length===1&&typeof matches[0].api_key==='string'&&motif.test(matches[0].api_key),'CI_STAGING_KEYS');
     keys[variable]=matches[0].api_key;
   }
-  requireThat(keys.STAGING_SUPABASE_ANON_KEY!==keys.STAGING_SUPABASE_SERVICE_ROLE_KEY,'CI_STAGING_KEYS');return keys;
+  return keys;
 }
 export async function runCi({env,local,contract,sources,fetcher=fetch,prepare=executePreparation,writePrivateJournal,writeCheckpoint,writeSummary}) {
   const {manifest,fixtureContract,key}=checkCi(env,local,contract,sources);

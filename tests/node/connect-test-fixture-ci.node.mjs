@@ -16,7 +16,9 @@ const mainSha='a'.repeat(40),fixtureSha='b'.repeat(40),tree='c'.repeat(40);
 const sources=Object.fromEntries(SOURCE_FILES.map((p,i)=>[p,`reviewed fixture ${i}`]));
 const catalogue={routines:'1'.repeat(32),triggers:'2'.repeat(32),columns:'3'.repeat(32),commissionHelper:'4'.repeat(32),queuedRequests:0,activeCrons:0,runningCrons:0,generationUrlAbsent:true,supportStagingExact:true,gateClosed:true,capacitiesEmpty:true,operationsEmpty:true};
 const edges=Object.fromEntries(['generate-invoice','send-email','notify-support'].map(p=>[p,{version:3,verify_jwt:false,ezbr_sha256:'a'.repeat(64)}]));
-const resolvedKeys={STAGING_SUPABASE_ANON_KEY:'anon-resolved-canary-do-not-export',STAGING_SUPABASE_SERVICE_ROLE_KEY:'service-resolved-canary-do-not-export'};
+const resolvedKeys={STAGING_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_resolved-canary-do-not-export',STAGING_SUPABASE_SECRET_KEY:'sb_secret_resolved-canary-do-not-export'};
+const pub=(api_key=resolvedKeys.STAGING_SUPABASE_PUBLISHABLE_KEY,extra={})=>({name:'default',type:'publishable',api_key,...extra});
+const sec=(api_key=resolvedKeys.STAGING_SUPABASE_SECRET_KEY,extra={})=>({name:'default',type:'secret',api_key,...extra});
 const env=()=>({GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',GITHUB_REPOSITORY:'Gabpcd/JJJJJ',GITHUB_REF:'refs/heads/main',EXPECTED_MAIN_SHA:mainSha,GITHUB_SHA:mainSha,GITHUB_RUN_ID:'12345678',GITHUB_RUN_ATTEMPT:'1',GITHUB_TOKEN:'github-token-kept-in-ci',RECIPIENT_PUBLIC_KEY:pem,RECIPIENT_SHA256:fp,
   STAGING_SUPABASE_ACCESS_TOKEN:'management-canary-do-not-export',STRIPE_TEST_SECRET_KEY:'rk_test_canaryNeverExport'});
 const local={sha:mainSha,clean:true};
@@ -43,11 +45,11 @@ function github(overrides={}) {
 function management(options={}) {
   const calls=[],base='https://api.supabase.com/v1/projects/mejpriaetwgtcstbgfid';
   const fetcher=async(url,init)=>{
-    calls.push(url);assert.ok([base,`${base}/api-keys`].includes(url));assert.equal(init.redirect,'error');
+    calls.push(url);assert.ok([base,`${base}/api-keys?reveal=true`].includes(url));assert.equal(init.redirect,'error');
     assert.equal(init.headers.Authorization,`Bearer ${env().STAGING_SUPABASE_ACCESS_TOKEN}`);
-    if(options.httpFailure===true||options.httpFailure==='keys'&&url.endsWith('/api-keys'))return {ok:false,text:async()=>{assert.fail('A rejected provider body must not be read');}};
+    if(options.httpFailure===true||options.httpFailure==='keys'&&url.endsWith('/api-keys?reveal=true'))return {ok:false,text:async()=>{assert.fail('A rejected provider body must not be read');}};
     const value=url===base?(options.project??{id:'mejpriaetwgtcstbgfid',status:'ACTIVE_HEALTHY',database:{host:'db.mejpriaetwgtcstbgfid.supabase.co'}})
-      :(options.rows??[{name:'anon',api_key:resolvedKeys.STAGING_SUPABASE_ANON_KEY},{name:'service_role',api_key:resolvedKeys.STAGING_SUPABASE_SERVICE_ROLE_KEY}]);
+      :(options.rows??[{name:'anon',type:'legacy',api_key:'legacy-anon-ignored'},pub(),sec(),sec('sb_secret_other-named-key-ignored',{name:'ci'})]);
     return {ok:true,redirected:false,text:async()=>options.invalidJson?'provider-secret-body':JSON.stringify(value)};
   };return {fetcher,calls};
 }
@@ -118,11 +120,13 @@ test('GitHub attests the reviewed tree, exact PG run/job, same bytes, and a sing
 });
 test('API keys are resolved only from the verified staging project, in memory without inherited-key fallback',async()=>{
   const m=management();assert.deepEqual(await resolveStagingApiKeys(env(),m.fetcher),resolvedKeys);
-  assert.deepEqual(m.calls,['https://api.supabase.com/v1/projects/mejpriaetwgtcstbgfid','https://api.supabase.com/v1/projects/mejpriaetwgtcstbgfid/api-keys']);
-  assert.equal(env().STAGING_SUPABASE_SERVICE_ROLE_KEY,undefined);
-  for(const rows of [[],[{name:'anon',api_key:'valid-anon-key'}],[{name:'service_role',api_key:'valid-service-key'}],[{name:'anon',api_key:'valid-anon-key'},{name:'anon',api_key:'duplicate-anon-key'},{name:'service_role',api_key:'valid-service-key'}],
-    [{name:'anon',api_key:'valid-anon-key'},{name:'service_role',api_key:'valid-service-key'},{name:'service_role',api_key:'duplicate-service-key'}],
-    [{name:'anon',api_key:'shared-key-canary'},{name:'service_role',api_key:'shared-key-canary'}]]) {
+  assert.deepEqual(m.calls,['https://api.supabase.com/v1/projects/mejpriaetwgtcstbgfid','https://api.supabase.com/v1/projects/mejpriaetwgtcstbgfid/api-keys?reveal=true']);
+  assert.equal(env().STAGING_SUPABASE_SECRET_KEY,undefined);
+  // Legacy seules, clé manquante, en double, désactivée, masquée (lecture sans reveal) ou au mauvais format : refus.
+  for(const rows of [[],[{name:'anon',type:'legacy',api_key:'legacy-anon-key'},{name:'service_role',type:'legacy',api_key:'legacy-service-key'}],[pub()],[sec()],
+    [pub(),pub('sb_publishable_duplicate-public-key'),sec()],[pub(),sec(),sec('sb_secret_duplicate-private-key')],
+    [pub(),sec(undefined,{disabled:true})],[pub(),sec('sb_secret_abcd\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7')],
+    [pub('legacy-shaped-anon-key-canary'),sec()],[pub(undefined,{name:'web'}),sec()]]) {
     await assert.rejects(resolveStagingApiKeys({...env(),...resolvedKeys},management({rows}).fetcher),/CI_STAGING_KEYS/);
   }
 });
@@ -150,7 +154,7 @@ test('real preparer save contract persists encrypted intent before effect and re
     return {prepared:true,invoiceId:'10000000-0000-4000-8000-000000000001',commissionId:'10000000-0000-4000-8000-000000000002'};
   }});
   const result=await runCi(r.args);assert.equal(result.prepared,true);assert.equal(r.checkpoints.length,5);
-  assert.equal(r.args.env.STAGING_SUPABASE_ANON_KEY,undefined);assert.equal(r.args.env.STAGING_SUPABASE_SERVICE_ROLE_KEY,undefined);
+  assert.equal(r.args.env.STAGING_SUPABASE_PUBLISHABLE_KEY,undefined);assert.equal(r.args.env.STAGING_SUPABASE_SECRET_KEY,undefined);
   const opened=openJournal(r.checkpoints.at(-1),privatePem,fp);assert.equal(opened.manifest.steps.customer.result.id,'cus_test');
   const clear=JSON.stringify(opened),publicFiles=JSON.stringify([r.checkpoints,r.summaries]);
   for(const value of [r.args.env.GITHUB_TOKEN,r.args.env.STAGING_SUPABASE_ACCESS_TOKEN,r.args.env.STRIPE_TEST_SECRET_KEY,...Object.values(resolvedKeys)]) {
@@ -179,7 +183,7 @@ test('workflow is manual trusted main only, Node-only before credentials and upl
   assert.ok(text.indexOf('node --test')<secrets);assert.doesNotMatch(text.slice(0,text.indexOf('connect-test-fixture-ci.mjs run')),/secrets\./);
   assert.match(text,/connect-test-fixture-proof\/fixture\.encrypted\.json/);assert.match(text,/connect-test-fixture-proof\/result\.json/);
   assert.doesNotMatch(text,/\/\*|manifest\.private|journal\.private|recipient_private/);
-  assert.doesNotMatch(text,/secrets\.STAGING_SUPABASE_SERVICE_ROLE_KEY|secrets\.STAGING_SUPABASE_ANON_KEY|GITHUB_ENV/);
+  assert.doesNotMatch(text,/secrets\.STAGING_SUPABASE_(?:SERVICE_ROLE|ANON|SECRET|PUBLISHABLE)_KEY|GITHUB_ENV/);
 });
 test('offline open CLI writes only private files and its frontend handoff excludes the admin and every CI key',async()=>{
   const directory=await mkdtemp(join(await realpath(tmpdir()),'connect-ci-open-'));

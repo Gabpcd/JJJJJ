@@ -12,43 +12,38 @@
 //
 // Pour les RPCs authentifiés : on récupère le JWT via login puis on l'utilise
 // dans Authorization: Bearer.
+//
+// La clé publishable (sb_publishable_…) n'est pas un JWT : elle va dans l'en-tête
+// apikey seulement, jamais en Bearer (rejet « Invalid JWT » par la passerelle).
+// Aucun scénario k6 ne reçoit la clé secret : seed et nettoyage passent par les
+// scripts Node de scripts/ci.
 
 import http from 'k6/http';
 import { check } from 'k6';
 
 export const SUPABASE_URL = __ENV.STAGING_SUPABASE_URL;
-export const ANON_KEY = __ENV.STAGING_SUPABASE_ANON_KEY;
-export const SERVICE_ROLE_KEY = __ENV.STAGING_SUPABASE_SERVICE_ROLE_KEY || '';
+export const PUBLISHABLE_KEY = __ENV.STAGING_SUPABASE_PUBLISHABLE_KEY;
 
-if (!SUPABASE_URL || !ANON_KEY) {
-  throw new Error('STAGING_SUPABASE_URL et STAGING_SUPABASE_ANON_KEY requis dans env');
+if (!SUPABASE_URL || !/^sb_publishable_[A-Za-z0-9_-]{16,}$/.test(PUBLISHABLE_KEY || '')) {
+  throw new Error('STAGING_SUPABASE_URL et STAGING_SUPABASE_PUBLISHABLE_KEY (sb_publishable_…) requis dans env');
 }
 if (SUPABASE_URL !== 'https://mejpriaetwgtcstbgfid.supabase.co') {
   throw new Error('Tests de charge réservés au staging Jolene ; production refusée.');
 }
 
-/** Headers anon (lectures publiques + auth flows). */
+/** Headers publics (lectures publiques + auth flows) : clé publishable, sans Bearer. */
 export function anonHeaders() {
   return {
-    apikey: ANON_KEY,
+    apikey: PUBLISHABLE_KEY,
     'Content-Type': 'application/json',
   };
 }
 
-/** Headers service_role (bypass RLS — uniquement pour seed/cleanup). */
-export function serviceRoleHeaders() {
-  if (!SERVICE_ROLE_KEY) throw new Error('STAGING_SUPABASE_SERVICE_ROLE_KEY requis');
-  return {
-    apikey: SERVICE_ROLE_KEY,
-    Authorization: `Bearer ${SERVICE_ROLE_KEY}`,
-    'Content-Type': 'application/json',
-  };
-}
-
-/** Headers authentifiés (avec JWT user). */
+/** Headers authentifiés : clé publishable + JWT de session de l'utilisateur. */
 export function authedHeaders(jwt) {
+  if (typeof jwt !== 'string' || !jwt || jwt.startsWith('sb_')) throw new Error('Bearer réservé au jeton de session utilisateur.');
   return {
-    apikey: ANON_KEY,
+    apikey: PUBLISHABLE_KEY,
     Authorization: `Bearer ${jwt}`,
     'Content-Type': 'application/json',
   };

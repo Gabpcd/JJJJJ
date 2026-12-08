@@ -12,7 +12,7 @@ import { creerOptionsCharge } from '../helpers/options.js';
  *
  * Lancer :
  *   k6 run tests/load/scenarios/03-recherche-missions.js \
- *     -e STAGING_SUPABASE_URL=... -e STAGING_SUPABASE_ANON_KEY=...
+ *     -e STAGING_SUPABASE_URL=... -e STAGING_SUPABASE_PUBLISHABLE_KEY=...
  */
 
 import http from 'k6/http';

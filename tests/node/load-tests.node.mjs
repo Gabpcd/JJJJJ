@@ -64,7 +64,7 @@ const racineLoad = new URL('../load/', import.meta.url);
 async function charger(nom, env = {}) {
   const appels = [], verifications = [], reponses = [], compteurs = [], latences = [];
   const pont = `__k6_fixture_${sequence++}`;
-  globalThis.__ENV = { STAGING_SUPABASE_URL: 'https://mejpriaetwgtcstbgfid.supabase.co', STAGING_SUPABASE_ANON_KEY: 'fictif', LOAD_TEST_PASSWORD: 'fictif',
+  globalThis.__ENV = { STAGING_SUPABASE_URL: 'https://mejpriaetwgtcstbgfid.supabase.co', STAGING_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fictif-cle-longue', LOAD_TEST_PASSWORD: 'fictif',
     LOAD_DASHBOARD_POOL_JSON: JSON.stringify(pool), LOAD_DASHBOARD_USER_ID: fixtureId, LOAD_DASHBOARD_EMAIL: fixtureEmail, LOAD_DASHBOARD_PASSWORD: 'secret-temporaire-fictif', LOAD_TEST_RUN_ID: 'node-charge-1', ...env };
   globalThis.__ITER = 0; globalThis.__VU = 1;
   globalThis[pont] = {

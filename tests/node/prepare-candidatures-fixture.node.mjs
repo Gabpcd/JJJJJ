@@ -7,11 +7,14 @@ import { executerD } from '../../scripts/ci/prepare-candidatures-fixture.mjs';
 import { catalogueD,manifesteD,validerCatalogueD,configurationD,STAGING_REF,STAGING_URL,validerEtatD } from '../../scripts/ci/candidatures-fixture-contract.mjs';
 import { sqlAvantD,sqlSeedD,sqlEtatD } from '../../scripts/ci/candidatures-fixture-sql.mjs';
 function banc(t){const dir=mkdtempSync(join(tmpdir(),'jolene-D2-node-'));t.after(()=>rmSync(dir,{recursive:true,force:true}));
- const env={STAGING_SUPABASE_PROJECT_REF:STAGING_REF,STAGING_SUPABASE_URL:STAGING_URL,STAGING_SUPABASE_ACCESS_TOKEN:'faux-management',STAGING_SUPABASE_SERVICE_ROLE_KEY:'faux-service',STAGING_SUPABASE_ANON_KEY:'faux-anon',LOAD_TEST_RUN_ID:'node-D2',LOAD_D_JOUR:'2026-10-14',LOAD_D_MANIFEST:join(dir,'manifest.json'),GITHUB_ENV:join(dir,'env-prive'),LOAD_D_EXECUTION_APPROUVEE:'DEUX_PROFILS'};
+ const env={STAGING_SUPABASE_PROJECT_REF:STAGING_REF,STAGING_SUPABASE_URL:STAGING_URL,STAGING_SUPABASE_ACCESS_TOKEN:'faux-management',STAGING_SUPABASE_SECRET_KEY:'sb_secret_faux-service-cle-longue',STAGING_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_faux-anon-cle-longue',LOAD_TEST_RUN_ID:'node-D2',LOAD_D_JOUR:'2026-10-14',LOAD_D_MANIFEST:join(dir,'manifest.json'),GITHUB_ENV:join(dir,'env-prive'),LOAD_D_EXECUTION_APPROUVEE:'DEUX_PROFILS'};
  const m=manifesteD(env.LOAD_TEST_RUN_ID,env.LOAD_D_JOUR), users=new Map(),calls=[],logs=[];let seeded=false,receipt=false,gen=0;
  const state=()=>({auth:users.size,profils:seeded?2:0,etablissements:seeded?1:0,missions:seeded?1:0,creneaux:seeded?1:0,preferences:seeded?3:0,notifications:0,limites:0,sessions:users.size,identites:users.size,candidatures:[],audits_conserves:receipt?2:seeded?1:0,recu_cleanup:receipt?1:0,inattendus:0});
  const b={env,m,users,calls,logs,fail:null,posts:0,deletes:0,state,fetchImpl:async(url,opts)=>{
    const body=opts.body?JSON.parse(opts.body):null;calls.push({url,method:opts.method,body});
+   // Gestion : Bearer du jeton d'accès ; projet : clé sb_ dans apikey seulement, jamais en Bearer.
+   if(url.startsWith('https://api.supabase.com/'))assert.deepEqual(opts.headers,{Authorization:'Bearer faux-management','Content-Type':'application/json'});
+   else assert.deepEqual(opts.headers,{apikey:url.includes('/token?')?env.STAGING_SUPABASE_PUBLISHABLE_KEY:env.STAGING_SUPABASE_SECRET_KEY,'Content-Type':'application/json'});
    const res=(body,status=200)=>({status,ok:status>=200&&status<300,json:async()=>body});
    if(body?.query){if(b.fail==='sql')throw Error('CANARI-secret-SQL');
     if(body.query.includes('DO $d_seed$')){if(receipt)return res({message:'late'},500);seeded=true;if(b.fail==='seed-lost'){b.fail=null;throw Error('CANARI-secret-seed');}return res([{prepare:true}]);}

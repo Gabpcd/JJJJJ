@@ -12,8 +12,8 @@ const secret = slot => `Aa1!canari-prive-profil-${slot}-jamais-artifact`;
 function banc() {
   const dir = mkdtempSync(join(tmpdir(), 'jolene-dashboard-pool-node-'));
   const env = { STAGING_SUPABASE_PROJECT_REF: STAGING_REF, STAGING_SUPABASE_URL: STAGING_URL,
-    STAGING_SUPABASE_ACCESS_TOKEN: 'management-fictif', STAGING_SUPABASE_SERVICE_ROLE_KEY: 'service-fictif',
-    STAGING_SUPABASE_ANON_KEY: 'anon-fictif', LOAD_TEST_RUN_ID: 'pool-123-1',
+    STAGING_SUPABASE_ACCESS_TOKEN: 'management-fictif', STAGING_SUPABASE_SECRET_KEY: 'sb_secret_service-fictif-cle-longue',
+    STAGING_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_anon-fictif-cle-longue', LOAD_TEST_RUN_ID: 'pool-123-1',
     LOAD_DASHBOARD_MANIFEST: join(dir, 'pool.json'), GITHUB_ENV: join(dir, 'private-env') };
   const attendu = manifestePoolDashboard(env.LOAD_TEST_RUN_ID);
   const membres = attendu.membres.map(m => ({ ...m, user: null, profile: false, created: 0, deleted: 0 }));

@@ -105,7 +105,7 @@ export async function runAuthOnlyCi({env,local,contract,sources,fetcher=fetch,pr
     const keys=await resolveStagingApiKeys(env,fetcher);
     summary.preparationAttempted=true;await checkpoint();
     result=await prepare({manifest,contract:operatorContract,local,fetcher,save:checkpoint,env:{STAGING_SUPABASE_ACCESS_TOKEN:env.STAGING_SUPABASE_ACCESS_TOKEN,
-      STAGING_SUPABASE_SERVICE_ROLE_KEY:keys.STAGING_SUPABASE_SERVICE_ROLE_KEY,GITHUB_TOKEN:env.GITHUB_TOKEN}});
+      STAGING_SUPABASE_SECRET_KEY:keys.STAGING_SUPABASE_SECRET_KEY,GITHUB_TOKEN:env.GITHUB_TOKEN}});
     requireAuthOnlyComplete(manifest,result);
     summary.prepared=true;summary.authCreated=2;await checkpoint();return summary;
   }catch(error){summary.failed=true;summary.prepared=false;try{await checkpoint();}catch{try{await writeSummary({...summary});}catch{}}throw error;}

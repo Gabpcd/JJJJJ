@@ -47,11 +47,19 @@ jobs:
         run: npx --no-install playwright install --with-deps chromium webkit
       - name: Actual local PDF parsing and rendering
         run: node --test tests/node/f1-cloud-pdf.browser.mjs
+      # Clés publishable et secret lues par l'API de gestion (reveal=true), masquées
+      # avant GITHUB_ENV ; les secrets de dépôt legacy anon/service_role ne servent plus.
+      - name: Résoudre les accès du staging uniquement
+        timeout-minutes: 2
+        env:
+          STAGING_SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/ci/prepare-staging-api-env.mjs
       - name: Build exact frontend for staging, without provider diagnostics
         timeout-minutes: 5
         env:
           VITE_SUPABASE_URL: https://mejpriaetwgtcstbgfid.supabase.co
-          VITE_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ env.STAGING_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_SUPABASE_ANON_KEY: ${{ env.STAGING_SUPABASE_PUBLISHABLE_KEY }}
           VITE_SENTRY_DSN: ''
         run: npm run build
       - name: One original and one replacement, two roles in five formats
@@ -59,16 +67,12 @@ jobs:
         timeout-minutes: 14
         env:
           STAGING_SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
-          STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
-          STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
         run: node scripts/ci/f1-cloud-pilot.mjs run
       - name: Always close owned Auth if not attempted; independently verify retention
         timeout-minutes: 4
         if: always() && steps.pilot.outcome != 'skipped'
         env:
           STAGING_SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
-          STAGING_SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.STAGING_SUPABASE_SERVICE_ROLE_KEY }}
-          STAGING_SUPABASE_ANON_KEY: ${{ secrets.STAGING_SUPABASE_ANON_KEY }}
         run: node scripts/ci/f1-cloud-pilot.mjs finalize
       - name: Closed report and synthetic invoice-card captures only
         if: always() && steps.pilot.outcome != 'skipped'

@@ -15,7 +15,9 @@ const contract = { ready: true, sourceSha: ctx.sha, catalogueExact: true, genera
   outgoingClosed: true, noActiveCron: true, authCreationReviewed: true, replacementCanonicalWithoutPayment: true,
   retentionReviewed: true, uiDocumentsAccessible: true, uiNetworkContractReviewed: true, catalogue: catalog,
   edge: Object.fromEntries(['generate-invoice', 'send-email', 'notify-support'].map(slug => [slug, { version: 16, verify_jwt: false, ezbr_sha256: 'd'.repeat(64) }])) };
-const env = { STAGING_SUPABASE_ACCESS_TOKEN: secret, STAGING_SUPABASE_SERVICE_ROLE_KEY: `${secret}-service`, STAGING_SUPABASE_ANON_KEY: 'public-key' };
+// Clés au format publishable/secret : elles ne vont que dans apikey, jamais en Bearer.
+const cleSecrete = 'sb_secret_CANARY-private-service-key', clePublique = 'sb_publishable_public-key-fixture';
+const env = { STAGING_SUPABASE_ACCESS_TOKEN: secret, STAGING_SUPABASE_SECRET_KEY: cleSecrete, STAGING_SUPABASE_PUBLISHABLE_KEY: clePublique };
 const makeUser = (member, m) => ({ id: member.id, email: member.email, email_confirmed_at: '2026-10-01T10:00:00Z',
   app_metadata: { role: member.authRole, est_compte_test: true, jolene_f1_owner: m.sql.ownerMarker }, banned_until: null });
 const receipt = m => ({ runId: m.sql.runId, missionId: m.missionId, periodeDebut: '2026-09-21', periodeFin: '2026-09-27',
@@ -68,7 +70,7 @@ async function setup(t, { alterCatalog, failCreateSlot, ambiguousLogout = false 
     calls.push({ url, method: options.method, body: options.body });
     assert.equal(options.redirect, 'error');
     if (url.startsWith('https://api.github.com/')) {
-      assert(!Object.values(options.headers).some(x => x.includes(secret)), 'no Supabase credential sent to public GitHub');
+      assert(!Object.values(options.headers).some(x => x.includes(secret) || x.includes(cleSecrete)), 'no Supabase credential sent to public GitHub');
       return Response.json({ ref: 'refs/heads/main', object: { type: 'commit', sha: ctx.sha } });
     }
     if (url.endsWith('/functions')) return Response.json(Object.entries(contract.edge).map(([slug, x]) => ({ ...x, slug, status: 'ACTIVE' })));
@@ -85,6 +87,7 @@ async function setup(t, { alterCatalog, failCreateSlot, ambiguousLogout = false 
     }
     assert(url.startsWith(`${ORIGIN}/auth/v1/`));
     if (url === `${ORIGIN}/auth/v1/admin/users` && options.method === 'POST') {
+      assert.equal(options.headers.apikey, cleSecrete); assert.equal(options.headers.Authorization, undefined);
       m = JSON.parse(await readFile(join(dir, 'manifest.private.json')));
       const body = JSON.parse(options.body); const member = [...m.members, m.admin][creates++];
       assert.equal(body.id, member.id); assert.equal(body.email_confirm, true); assert.equal(body.password, member.password);
@@ -94,11 +97,11 @@ async function setup(t, { alterCatalog, failCreateSlot, ambiguousLogout = false 
       const user = makeUser(member, m); users.set(user.id, user); return Response.json(user);
     }
     if (url === `${ORIGIN}/auth/v1/token?grant_type=password`) {
-      assert.equal(options.headers.apikey, 'public-key'); assert.equal(options.headers.Authorization, 'Bearer public-key');
+      assert.equal(options.headers.apikey, clePublique); assert.equal(options.headers.Authorization, undefined);
       return Response.json({ user: users.get(m.members[0].id), access_token: secret });
     }
     if (url === `${ORIGIN}/auth/v1/logout?scope=global`) {
-      assert.equal(options.headers.Authorization, `Bearer ${secret}`); assert.equal(options.headers.apikey, `${secret}-service`);
+      assert.equal(options.headers.Authorization, `Bearer ${secret}`); assert.equal(options.headers.apikey, cleSecrete);
       if (ambiguousLogout) throw Error(secret); return new Response(null, { status: 204 });
     }
     const id = url.slice(`${ORIGIN}/auth/v1/admin/users/`.length), user = users.get(id);
@@ -117,8 +120,8 @@ test('three Auth creations + exact SQL then global logout/ban; retained finance 
   await adapter.authenticateGenerator(); await adapter.finalize(ctx, dir); await adapter.verifyFinalization(ctx, dir);
   assert.equal(users.size, 3); assert([...users.values()].every(u => !!u.banned_until));
   assert.equal(calls.filter(c => c.method === 'PUT').length, 3); assert(!calls.some(c => c.method === 'DELETE'));
-  for (const c of calls.filter(c => c.url.endsWith('/database/query'))) assert(!c.body.includes(secret));
-  for (const name of (await readdir(dir)).filter(x => x.includes('.intent.'))) assert(!String(await readFile(join(dir, name))).includes(secret));
+  for (const c of calls.filter(c => c.url.endsWith('/database/query'))) assert(!c.body.includes(secret) && !c.body.includes(cleSecrete));
+  for (const name of (await readdir(dir)).filter(x => x.includes('.intent.'))) assert(!String(await readFile(join(dir, name))).includes(secret) && !String(await readFile(join(dir, name))).includes(cleSecrete));
 });
 
 test('preflight catalogue drift refuses before any Auth or SQL mutation', async t => {
