@@ -7,6 +7,15 @@ const DEPLOY_WORKFLOW_NAME = 'Deploy Supabase (migrations + edge functions)';
 const DEFAULT_MAX_WAIT_MS = 20 * 60 * 1000;
 const DEFAULT_POLL_INTERVAL_MS = 15 * 1000;
 const NULL_SHA = /^0+$/;
+// Chemins du filtre `paths` de deploy-supabase.yml, rangés par dossier parent :
+// [dossier lu par l'API contents, entrées de ce dossier qui déclenchent le déploiement].
+export const DEPLOY_TRIGGERS = [
+  ['supabase', ['migrations', 'functions', 'config.toml']],
+  ['.github/workflows', [DEPLOY_WORKFLOW_FILE]],
+];
+// Entrées toujours présentes dans ce dépôt : leur absence à la nouvelle tête signale
+// une liste incomplète (au-delà de 1 000 entrées par dossier) plutôt qu'une suppression.
+const ALWAYS_PRESENT = new Set(['supabase/migrations', 'supabase/functions', `.github/workflows/${DEPLOY_WORKFLOW_FILE}`]);
 
 function requiredEnv(env, name) {
   const value = env[name]?.trim();
@@ -39,13 +48,29 @@ async function githubJson(fetchImpl, url, token) {
   return response.json();
 }
 
-export function deployPathWasChanged(files) {
-  return files.some(({ filename = '' }) => (
-    filename.startsWith('supabase/migrations/')
-    || filename.startsWith('supabase/functions/')
-    || filename === 'supabase/config.toml'
-    || filename === `.github/workflows/${DEPLOY_WORKFLOW_FILE}`
-  ));
+// Empreinte des chemins qui déclenchent le déploiement à un commit : SHA git de
+// chaque dossier (arbre) ou fichier (blob), null s'il n'existe pas. Deux empreintes
+// égales ⇔ contenu identique : c'est le diff net entre l'ancienne et la nouvelle
+// tête, celui qu'évalue le filtre `paths`, sans limite de fichiers ni de commits.
+export async function deployFingerprint({ fetchImpl, apiUrl, repository, token, sha, requireAll = false }) {
+  const fingerprint = {};
+  for (const [folder, names] of DEPLOY_TRIGGERS) {
+    const entries = await githubJson(
+      fetchImpl,
+      `${apiUrl}/repos/${repository}/contents/${folder}?ref=${sha}`,
+      token,
+    );
+    if (!Array.isArray(entries)) throw new Error(`Contenu de ${folder} inattendu au commit ${sha}.`);
+    for (const name of names) {
+      const entry = entries.find((candidate) => candidate?.name === name);
+      if (entry && typeof entry.sha !== 'string') throw new Error(`SHA de ${folder}/${name} absent au commit ${sha}.`);
+      fingerprint[`${folder}/${name}`] = entry ? entry.sha : null;
+      if (!entry && requireAll && ALWAYS_PRESENT.has(`${folder}/${name}`)) {
+        throw new Error(`${folder}/${name} absent au commit ${sha}.`);
+      }
+    }
+  }
+  return fingerprint;
 }
 
 export async function waitForSupabaseDeploy({
@@ -77,16 +102,23 @@ export async function waitForSupabaseDeploy({
 
   // deploy-supabase.yml est déclenché par paths. Un push purement frontend ne
   // crée donc volontairement aucun run du même SHA et n'a rien à attendre.
-  // Si GitHub tronque la liste à 300 fichiers, on attend par prudence.
+  // Les chemins sont comparés par empreinte entre l'ancienne et la nouvelle tête,
+  // pas par liste de fichiers : l'API compare n'en renvoie que 300 (incident du
+  // 08/12/2026 : #1210, 303 fichiers sans chemin Supabase, avait fait attendre
+  // Non-régression et Playwright sur main 20 min, puis échouer). Si l'empreinte
+  // ne peut pas être lue (commit disparu, API en erreur), on attend par prudence.
   let requiresDeploy = NULL_SHA.test(beforeSha);
   if (!requiresDeploy) {
-    const comparison = await githubJson(
-      fetchImpl,
-      `${apiUrl}/repos/${repository}/compare/${beforeSha}...${headSha}`,
-      token,
-    );
-    const files = Array.isArray(comparison.files) ? comparison.files : [];
-    requiresDeploy = files.length >= 300 || deployPathWasChanged(files);
+    try {
+      const before = await deployFingerprint({ fetchImpl, apiUrl, repository, token, sha: beforeSha });
+      const after = await deployFingerprint({ fetchImpl, apiUrl, repository, token, sha: headSha, requireAll: true });
+      const changed = Object.keys(after).filter((path) => before[path] !== after[path]);
+      requiresDeploy = changed.length > 0;
+      if (requiresDeploy) log.log(`Chemins de déploiement Supabase modifiés : ${changed.join(', ')}.`);
+    } catch (error) {
+      log.log(`Empreinte des chemins Supabase illisible (${error instanceof Error ? error.message : String(error)}) : attente par prudence.`);
+      requiresDeploy = true;
+    }
   }
 
   if (!requiresDeploy) {
