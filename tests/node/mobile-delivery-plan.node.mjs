@@ -55,7 +55,8 @@ function plan(t, scenario = {}) {
     const f = JSON.parse(readFileSync('fixture.json', 'utf8'));
     const backendRun = { id: 21, workflow_id: 3, path: '.github/workflows/deploy-supabase.yml', run_attempt: 1,
       head_sha: f.baseline, head_branch: 'main', event: 'push', repository: { full_name: 'Gabpcd/JJJJJ' },
-      head_repository: { full_name: 'Gabpcd/JJJJJ' }, status: 'completed', conclusion: 'success', updated_at: '2026-09-28T09:01:00Z' };
+      head_repository: { full_name: 'Gabpcd/JJJJJ' }, status: 'completed', conclusion: 'success', run_started_at: '2026-09-28T08:59:00Z',
+      updated_at: '2026-09-28T09:01:00Z' };
     globalThis.fetch = async (url) => {
       const parsed = new URL(url);
       assert.equal(parsed.origin, 'https://api.github.com');
@@ -296,9 +297,9 @@ function backendFixture(t) {
     return { id, workflow_id: 3, path: '.github/workflows/deploy-supabase.yml', run_attempt: 1,
       head_sha: sha, head_branch: 'main', event: 'push', repository: { full_name: 'Gabpcd/JJJJJ' },
       head_repository: { full_name: 'Gabpcd/JJJJJ' }, status: 'completed', conclusion: 'success',
-      updated_at: iso(id * 10), ...options };
+      run_started_at: iso(id * 10 - 6), updated_at: iso(id * 10), ...options };
   }
-  const state = { runs: [run(1, first), run(2, second)], jobs: null, attemptJobs: {}, apiFailure: false, malformed: false,
+  const state = { runs: [run(1, first), run(2, second)], jobs: null, attemptJobs: {}, runJobs: {}, apiFailure: false, malformed: false,
     inconsistent: false, foreignWorkflow: false, refreshed: null, pageSize: 100, jobsMissing: false };
   const api = async path => {
     requests.push(path);
@@ -315,10 +316,11 @@ function backendFixture(t) {
       const r = state.runs.find(r => r.id === Number(match[1]));
       const attempt = Number(match[2]);
       assert.ok(attempt >= 1 && attempt <= r.run_attempt);
-      const jobs = state.attemptJobs[attempt] || state.jobs || ['Apply SQL migrations', 'Deploy edge functions'].map((name, index) => ({
-        id: r.id * 10 + index, name, run_id: r.id, head_sha: r.head_sha,
-        status: 'completed', conclusion: 'success', started_at: iso(r.id * 10 - 5 + index),
-      }));
+      const jobs = state.runJobs[`${r.id}/${attempt}`] || state.attemptJobs[attempt] || state.jobs ||
+        ['Apply SQL migrations', 'Deploy edge functions'].map((name, index) => ({
+          id: r.id * 10 + index, name, run_id: r.id, head_sha: r.head_sha, status: 'completed', conclusion: 'success',
+          started_at: iso(r.id * 10 - 5 + index), completed_at: iso(r.id * 10 - 4 + index),
+        }));
       return { total_count: state.jobsMissing ? jobs.length + 1 : jobs.length, jobs: state.jobsMissing ? [] : jobs };
     }
     const detail = path.match(/^actions\/runs\/(\d+)$/);
@@ -397,13 +399,13 @@ test('a successful manual dispatch on main is valid deployment evidence', async 
 
 test('an older run rerun later and failing invalidates the newer old success', async (t) => {
   const f = backendFixture(t);
-  Object.assign(f.state.runs[0], { run_attempt: 2, updated_at: f.iso(40), conclusion: 'failure' });
+  Object.assign(f.state.runs[0], { run_attempt: 2, run_started_at: f.iso(35), updated_at: f.iso(40), conclusion: 'failure' });
   assert.equal((await f.check()).ready, false);
 });
 
 test('an in-progress rerun blocks even when its run id is old', async (t) => {
   const f = backendFixture(t);
-  Object.assign(f.state.runs[0], { run_attempt: 2, updated_at: f.iso(40), status: 'in_progress', conclusion: null });
+  Object.assign(f.state.runs[0], { run_attempt: 2, run_started_at: f.iso(35), updated_at: f.iso(40), status: 'in_progress', conclusion: null });
   assert.equal((await f.check()).ready, false);
 });
 
@@ -413,7 +415,7 @@ function preparePartialRerun(f) {
     id: attempt * 100 + index, name: names[index], run_id: 2, head_sha: f.second,
     status: 'completed', conclusion, started_at: f.iso(start),
   });
-  Object.assign(f.state.runs[1], { run_attempt: 2, updated_at: f.iso(50) });
+  Object.assign(f.state.runs[1], { run_attempt: 2, run_started_at: f.iso(39), updated_at: f.iso(50) });
   f.state.attemptJobs[1] = [job(0, 1, 15), job(1, 1, 16, 'failure')];
   f.state.attemptJobs[2] = [job(1, 2, 40)];
   return job;
@@ -447,7 +449,7 @@ test('a full rerun after an intervening deployment uses only the new complete ev
 test('repeated partial reruns can reuse the original successful migration without reusing failed Edge states', async (t) => {
   const f = backendFixture(t);
   const job = preparePartialRerun(f);
-  Object.assign(f.state.runs[1], { run_attempt: 3, updated_at: f.iso(60) });
+  Object.assign(f.state.runs[1], { run_attempt: 3, run_started_at: f.iso(54), updated_at: f.iso(60) });
   f.state.attemptJobs[2] = [job(1, 2, 40, 'failure')];
   f.state.attemptJobs[3] = [job(1, 3, 55)];
   assert.equal((await f.check()).ready, true);
@@ -477,7 +479,59 @@ for (const fault of ['missing parent', 'failed parent', 'duplicate name', 'dupli
 test('overlapping attempts cannot establish the active backend', async (t) => {
   const f = backendFixture(t);
   f.state.runs[0].updated_at = f.iso(16);
+  f.state.runJobs['1/1'] = [{ id: 10, name: 'Deploy edge functions', run_id: 1, head_sha: f.first,
+    status: 'completed', conclusion: 'success', started_at: f.iso(5), completed_at: f.iso(16) }];
   assert.match((await f.check()).reason, /ambiguous or overlapping/);
+});
+
+test('a run started after the evidence began is overlapping even if updated earlier', async (t) => {
+  const f = backendFixture(t);
+  f.state.runs[0].run_started_at = f.iso(15);
+  assert.match((await f.check()).reason, /ambiguous or overlapping/);
+});
+
+// Incident 08/12/2026: GitHub expired the logs of April-June deployments and
+// bumped their updated_at to that day. The 28/11 deployment stayed the latest
+// started attempt, but the guard picked an expired June run and refused.
+test('an old run touched by log expiry neither becomes the latest nor overlaps', async (t) => {
+  const f = backendFixture(t);
+  Object.assign(f.state.runs[0], { run_started_at: '2026-06-28T14:37:26Z', updated_at: f.iso(100) });
+  const result = await f.check();
+  assert.equal(result.ready, true);
+  assert.match(result.reason, /verified by run 2,/);
+  assert.equal(f.requests.some(path => path.startsWith('actions/runs/1/')), false, 'Beyond 35 days, no job read is needed');
+});
+
+test('a recent run touched after the evidence is cleared only by its own job times', async (t) => {
+  const f = backendFixture(t);
+  f.state.runs[0].updated_at = f.iso(100);
+  assert.equal((await f.check()).ready, true);
+  assert.ok(f.requests.includes('actions/runs/1/attempts/1/jobs?per_page=100&page=1'));
+});
+
+for (const [fault, jobs] of Object.entries({
+  'no jobs': [],
+  'an unfinished job': [{ id: 10, name: 'Apply SQL migrations', run_id: 1, status: 'in_progress', completed_at: null }],
+  'a job from another run': [{ id: 10, name: 'Apply SQL migrations', run_id: 2, status: 'completed', completed_at: '2026-09-28T09:00:06Z' }],
+})) {
+  test(`a recent run touched after the evidence with ${fault} stays blocked`, async (t) => {
+    const f = backendFixture(t);
+    f.state.runs[0].updated_at = f.iso(100);
+    f.state.runJobs['1/1'] = jobs;
+    assert.match((await f.check()).reason, /ambiguous or overlapping/);
+  });
+}
+
+test('a run without an attempt start time is rejected', async (t) => {
+  const f = backendFixture(t);
+  delete f.state.runs[0].run_started_at;
+  await assert.rejects(f.check(), /Invalid Supabase deployment timestamp/);
+});
+
+test('an attempt start changed during verification cannot authorize delivery', async (t) => {
+  const f = backendFixture(t);
+  f.state.refreshed = { ...f.state.runs[1], run_started_at: f.iso(30) };
+  assert.equal((await f.check()).ready, false);
 });
 
 test('an attempt restarted during verification cannot authorize delivery', async (t) => {
@@ -512,7 +566,7 @@ test('full pagination includes a late rerun on an older page', async (t) => {
   const f = backendFixture(t);
   f.state.pageSize = 1;
   f.state.runs.reverse();
-  Object.assign(f.state.runs[1], { run_attempt: 2, updated_at: f.iso(40), conclusion: 'failure' });
+  Object.assign(f.state.runs[1], { run_attempt: 2, run_started_at: f.iso(35), updated_at: f.iso(40), conclusion: 'failure' });
   assert.equal((await f.check()).ready, false);
   assert.ok(f.requests.some(path => path.endsWith('page=2')));
 });
