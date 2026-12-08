@@ -167,8 +167,8 @@ for nom, source, en_tete_fn, live, attendu, remplacements in [
 
 # Aucun lecteur du code suivant, client, mock, edge, script, test ou source Swift
 # (les tests Swift peuvent nommer les clés pour prouver leur absence).
-# mobile-native/ (pilote React Native, legacy) est hors balayage : il écarte déjà
-# ces clés en liste blanche (supabaseGateway.ts l.395).
+# mobile-native/ (pilote React Native) est retiré au lot 7 (tag archive/mobile-native-pilote) ;
+# il écartait déjà ces clés en liste blanche (supabaseGateway.ts l.395 du tag).
 SUFFIXES = {'.ts', '.tsx', '.js', '.mjs', '.cjs', '.json', '.py', '.sql', '.sh', '.swift', '.yml', '.yaml'}
 lecteurs = []
 for dossier in ['src', 'e2e', 'supabase/functions', 'scripts', 'tests', 'ios-native', '.github']:

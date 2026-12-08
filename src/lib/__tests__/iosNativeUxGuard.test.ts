@@ -54,7 +54,7 @@ describe('garde-fous de l’expérience iOS native', () => {
   });
 
   it('ouvre les deux parcours document iOS sans menu caméra ambigu', () => {
-    const infoPlist = lire('ios/App/App/Info.plist');
+    const infoPlist = lire('ios-native/Jolene/Info.plist'); // app Swift : la coquille Capacitor iOS est retirée au lot 7
     const platform = lire('src/lib/platform.ts');
 
     expect(infoPlist).toContain('<key>NSCameraUsageDescription</key>');

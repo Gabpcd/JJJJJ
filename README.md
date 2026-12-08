@@ -53,14 +53,18 @@ npm run test:e2e
 
 ## Applications natives
 
+- **iOS** : app Swift native dans `ios-native/` (en vente depuis la 2.0.0),
+  voir [docs/mobile-swift/](docs/mobile-swift/). La coquille Capacitor iOS
+  (`ios/`) est retirée depuis le lot 7 : [docs/mobile-swift/LOT7.md](docs/mobile-swift/LOT7.md).
+- **Android** : coquille Capacitor (`android/`).
+
 ```bash
 npx cap sync
-npm run open:ios
 npm run open:android
 ```
 
-La préparation de production, les signatures et les hard stops sont décrits
-dans :
+La préparation de production Android, les signatures et les hard stops sont
+décrits dans (les parties iOS Capacitor de ces documents sont périmées) :
 
 - [Production Capacitor](docs/CAPACITOR_PRODUCTION.md)
 - [Préparation App Store et Play Store](docs/store-readiness.md)

@@ -1,6 +1,6 @@
 # Audit Firebase / Notifications push natives — diagnostic
 
-> **ARCHIVÉ — ne pas utiliser comme checklist de release.** Ce diagnostic
+> **ARCHIVÉ. Périmé — voir docs/mobile-swift/** (iOS = app Swift ; la coquille Capacitor iOS (`ios/`) est retirée du dépôt au lot 7, `docs/mobile-swift/LOT7.md`). Ne pas utiliser comme checklist de release. Ce diagnostic
 > décrit l'état du 13/05/2026 avant l'implémentation APNs/FCM. L'état courant et
 > les seuls prérequis de soumission sont dans `docs/PUSH_NATIVE_FINAL.md` et
 > `docs/store-readiness.md`. En particulier, iOS utilise APNs direct : aucun

@@ -1,4 +1,4 @@
-import { isNative } from './platform';
+import { isNative } from './platform'; // Périmètre du push natif Capacitor : Android seul depuis le lot 7 (iOS = app Swift ios-native/, docs/mobile-swift/LOT7.md).
 import { supabase } from '@/integrations/supabase/client';
 import { logger } from './logger';
 import { normaliserLienJolene } from './nativeLinks';

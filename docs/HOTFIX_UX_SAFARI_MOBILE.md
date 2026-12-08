@@ -99,7 +99,7 @@ Keyboard.addListener('keyboardWillShow', () => {
 ⚠ **Attention** : ce listener `keyboardWillShow` n'est activé QUE en environnement Capacitor (`Capacitor.getPlatform() !== 'web'`). En web il ne s'exécute pas → pas de conflit avec le scroll natif Safari iOS web.
 
 ### Viewport meta WKWebView
-Pour bloquer définitivement le zoom auto en Capacitor iOS (même si une régression font-size < 16px arrivait), ajouter dans `ios/App/App/Info.plist` ou `capacitor.config.ts` :
+Pour bloquer définitivement le zoom auto en Capacitor iOS (même si une régression font-size < 16px arrivait), ajouter dans `ios/App/App/Info.plist` ou `capacitor.config.ts` (périmé pour iOS depuis le lot 7 : la coquille Capacitor iOS est retirée, voir `docs/mobile-swift/LOT7.md`) :
 
 ```html
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />

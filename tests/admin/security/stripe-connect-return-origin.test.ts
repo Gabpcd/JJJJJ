@@ -13,8 +13,17 @@ const appleAppSiteAssociation = readFileSync(
   'public/.well-known/apple-app-site-association',
   'utf8',
 );
-const iosProject = readFileSync('ios/App/App.xcodeproj/project.pbxproj', 'utf8');
-const iosExportOptions = readFileSync('ios/ExportOptions-AppStore.plist', 'utf8');
+// App Swift (ios-native/) : la coquille Capacitor iOS (ios/) est retirée au lot 7, docs/mobile-swift/LOT7.md.
+const iosConfig = readFileSync('ios-native/Config/Base.xcconfig', 'utf8');
+const iosExportOptions = readFileSync('ios-native/ExportOptions-AppStore.plist', 'utf8');
+// Autres lieux où une équipe de signature peut surcharger Base.xcconfig : réglages de cible
+// du projet Xcode, spécification XcodeGen et configurations Production / Staging.
+const iosSigningOverrides = [
+  'ios-native/Jolene.xcodeproj/project.pbxproj',
+  'ios-native/project.yml',
+  'ios-native/Config/Production.xcconfig',
+  'ios-native/Config/Staging.xcconfig',
+].map((path) => ({ path, content: readFileSync(path, 'utf8') }));
 
 const CURRENT_APPLE_TEAM_ID = 'GDU5AA28M9';
 const LEGACY_APPLE_TEAM_ID = 'FPQ78HDF4Y';
@@ -104,8 +113,17 @@ describe('Stripe Connect onboarding — URL de retour de confiance', () => {
       (detail: { appID?: string }) => detail.appID,
     );
 
-    expect(iosProject).toContain(`DEVELOPMENT_TEAM = ${CURRENT_APPLE_TEAM_ID};`);
-    expect(iosProject).not.toContain(`DEVELOPMENT_TEAM = ${LEGACY_APPLE_TEAM_ID};`);
+    expect(iosConfig).toMatch(new RegExp(`^DEVELOPMENT_TEAM = ${CURRENT_APPLE_TEAM_ID}$`, 'm'));
+    expect(iosConfig).not.toContain(LEGACY_APPLE_TEAM_ID);
+    for (const { path, content } of iosSigningOverrides) {
+      expect(content, path).not.toContain(LEGACY_APPLE_TEAM_ID);
+      const equipes = [...content.matchAll(/DEVELOPMENT_TEAM\s*[=:]\s*"?([^\s;"]*)"?/g)]
+        .map((correspondance) => correspondance[1])
+        .filter((valeur) => valeur !== '$(inherited)');
+      for (const equipe of equipes) {
+        expect(equipe, `${path} : DEVELOPMENT_TEAM`).toBe(CURRENT_APPLE_TEAM_ID);
+      }
+    }
     expect(iosExportOptions).toContain(`<string>${CURRENT_APPLE_TEAM_ID}</string>`);
     expect(appIDs).toContain(`${CURRENT_APPLE_TEAM_ID}.app.jolene`);
     expect(appIDs).toContain(`${LEGACY_APPLE_TEAM_ID}.app.jolene`);

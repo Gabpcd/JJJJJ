@@ -9,7 +9,7 @@ import { backendPaths, checkBackendDeployment } from '../../scripts/mobile/deliv
 import {
   COQUILLE_IOS_FIGEE, exigerOtaAndroidSeul, lireConfigLivraison, plateformeMobileDelivery, tagsLivraison,
 } from '../../scripts/mobile/release-config.mjs';
-import { verifierAlignement } from '../../scripts/check-mobile-build-alignment.mjs';
+import { listerFichiersIosSuivis, verifierAlignement } from '../../scripts/check-mobile-build-alignment.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const planner = join(root, 'scripts/mobile/delivery-plan.mjs');
@@ -838,22 +838,46 @@ test('l\'app Swift n\'embarque aucun client de mise à jour à chaud (Apple 2.5.
 
 const gradle = (code, name) => `android {\n    defaultConfig {\n        versionCode ${code}\n        versionName "${name}"\n    }\n}\n`;
 const xcconfig = (version) => `MARKETING_VERSION = ${version}\nCURRENT_PROJECT_VERSION = 25\n`;
-const pbxproj = (version, build) => `CURRENT_PROJECT_VERSION = ${build};\nMARKETING_VERSION = ${version};\nCURRENT_PROJECT_VERSION = ${build};\nMARKETING_VERSION = ${version};\n`;
 
-test('l\'alignement des versions se vérifie par plateforme : Android, Swift, coquille iOS gelée', () => {
+test('l\'alignement des versions se vérifie par plateforme : Android, Swift, coquille iOS retirée', () => {
   const config = lireConfigLivraison(scindee());
-  const ok = { config, androidGradle: gradle(25, '1.0.8'), baseXcconfig: xcconfig('2.0.0'), coquilleIos: pbxproj('1.0.7', 24) };
+  const ok = { config, androidGradle: gradle(25, '1.0.8'), baseXcconfig: xcconfig('2.0.0') };
   assert.deepEqual(verifierAlignement(ok), []);
-  assert.deepEqual(verifierAlignement({ ...ok, coquilleIos: null }), [], 'ios/ supprimé au lot 7 : plus rien à geler');
+  assert.deepEqual(verifierAlignement({ ...ok, fichiersIosSuivis: [] }), [], 'ios/ retiré au lot 7 : aucun fichier suivi est l\'état attendu');
   assert.match(verifierAlignement({ ...ok, androidGradle: gradle(24, '1.0.8') })[0], /Android versionCode=24, attendu 25/);
   assert.match(verifierAlignement({ ...ok, androidGradle: gradle(25, '1.0.7') })[0], /Android versionName=1\.0\.7, attendu 1\.0\.8/);
   assert.match(verifierAlignement({ ...ok, baseXcconfig: xcconfig('2.0.1') })[0], /iOS Swift MARKETING_VERSION=2\.0\.1, attendu 2\.0\.0/);
   assert.match(verifierAlignement({ ...ok, baseXcconfig: '' })[0], /iOS Swift MARKETING_VERSION=absent/);
-  assert.match(verifierAlignement({ ...ok, coquilleIos: pbxproj('1.0.8', 26) }).join('\n'), /coquille Capacitor iOS .* gelée à 1\.0\.7 \(24\)/);
+  const retour = verifierAlignement({ ...ok, fichiersIosSuivis: ['ios/App/Podfile', 'ios/App/App/Info.plist'] });
+  assert.equal(retour.length, 1, 'des fichiers suivis sous ios/ sont refusés');
+  assert.match(retour[0], /coquille Capacitor iOS \(ios\/\) suivie par git \(2 fichier\(s\), dont ios\/App\/Podfile, ios\/App\/App\/Info\.plist\) : elle a été retirée au lot 7/);
+  assert.match(retour[0], /docs\/mobile-swift\/LOT7\.md/);
+  assert.match(retour[0], /git status --ignored ios.*supprimer le dossier ios\//, 'la sortie dit comment retirer un résidu local');
+});
+
+test('la garde ios/ ne regarde que les fichiers suivis par git, jamais un résidu local', () => {
+  const depot = mkdtempSync(join(tmpdir(), 'jolene-ios-suivi-'));
+  try {
+    execFileSync('git', ['init', '-q'], { cwd: depot });
+    mkdirSync(join(depot, 'ios/App/Pods'), { recursive: true });
+    writeFileSync(join(depot, 'ios/App/Pods/residu.txt'), 'ancien npx cap sync\n');
+    assert.deepEqual(listerFichiersIosSuivis(depot), [], 'un résidu non suivi n\'est pas une coquille livrée');
+    writeFileSync(join(depot, 'ios/App/Podfile'), 'platform :ios\n');
+    execFileSync('git', ['add', 'ios/App/Podfile'], { cwd: depot });
+    assert.deepEqual(listerFichiersIosSuivis(depot), ['ios/App/Podfile'], 'un fichier ajouté à l\'index est vu');
+  } finally {
+    rmSync(depot, { recursive: true, force: true });
+  }
+  const horsDepot = mkdtempSync(join(tmpdir(), 'jolene-ios-sans-git-'));
+  try {
+    assert.throws(() => listerFichiersIosSuivis(horsDepot), /git ls-files -- ios a échoué .* docs\/mobile-swift\/LOT7\.md/s, 'sans git, la garde échoue nettement');
+  } finally {
+    rmSync(horsDepot, { recursive: true, force: true });
+  }
 });
 
 test('le dépôt actuel est aligné par plateforme', () => {
   const result = spawnSync(process.execPath, [join(root, 'scripts/check-mobile-build-alignment.mjs')], { cwd: root, encoding: 'utf8' });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Android .* iOS Swift/s);
+  assert.match(result.stdout, /Android .* iOS Swift .* aucune coquille iOS suivie/s);
 });

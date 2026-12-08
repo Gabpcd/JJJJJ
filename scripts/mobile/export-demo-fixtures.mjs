@@ -2,7 +2,7 @@
 /**
  * Export déterministe du monde démo de l'app iOS native (plan §4.6).
  *
- * Reproduit à l'identique l'algorithme de `mobile-native/src/data/demoGateway.ts`
+ * Reproduit à l'identique l'algorithme de `mobile-native/src/data/demoGateway.ts` (pilote retiré au lot 7, tag archive/mobile-native-pilote)
  * (30 missions, 3 établissements fictifs, profil DEMO_CONTEXT) avec une horloge
  * fixée, puis écrit les fichiers JSON à clés snake_case (contrat PostgREST),
  * lus par `JoleneCore` (DemoMissionsGateway, DemoDashboardGateway, DemoPreferencesGateway, DemoFavorisGateway,

@@ -16,7 +16,7 @@ node échoue si le workflow ou la lane mentionnent `upload_to_app_store`, `submi
 `deliver`, `distribute_external: true` ou des groupes de testeurs.
 
 Depuis le lot 6, `mobile-delivery.yml` ne livre plus qu'Android ; la coquille Capacitor iOS (`ios/`,
-1.0.7) est gelée et n'est plus livrée. La soumission à la revue Apple d'un build envoyé ici passe par
+1.0.7) n'est plus livrée, et son dossier est retiré au lot 7 (`LOT7.md`). La soumission à la revue Apple d'un build envoyé ici passe par
 `ios-native-app-store.yml` (`docs/mobile-swift/APP_STORE.md`).
 
 ## Lancer un envoi

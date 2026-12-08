@@ -9,7 +9,7 @@ import test from 'node:test';
 
 const checkout = fileURLToPath(new URL('../..', import.meta.url));
 const generator = path.join(checkout, 'scripts/native/prepare-ios-store-physical.rb');
-const appProject = path.join(checkout, 'ios/App/App.xcodeproj/project.pbxproj');
+const appProject = path.join(checkout, 'ios-native/Jolene.xcodeproj/project.pbxproj'); // produit store depuis le lot 7
 const hash = filename => createHash('sha256').update(readFileSync(filename)).digest('hex');
 
 test('le banc physique ne contient et ne modifie aucun produit Jolene store', () => {

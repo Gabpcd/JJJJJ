@@ -2,7 +2,7 @@ name: Mobile delivery — manual release only
 
 # Lot 6 (docs/mobile-swift/DECISIONS_LOT6.md) : ce workflow ne livre plus qu'Android, la coquille
 # Capacitor (android/) : build natif Google Play, ou mise à jour OTA signée. Il ne construit ni ne
-# soumet plus rien pour iOS : la coquille Capacitor iOS (ios/) est gelée, et l'app Swift passe par
+# soumet plus rien pour iOS : la coquille Capacitor iOS (ios/) est retirée au lot 7 (docs/mobile-swift/LOT7.md), et l'app Swift passe par
 # ios-native-testflight.yml (envoi) puis ios-native-app-store.yml (soumission), sans OTA (Apple 2.5.2).
 
 on:

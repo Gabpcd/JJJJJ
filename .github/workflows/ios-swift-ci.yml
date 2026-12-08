@@ -112,9 +112,12 @@ on:
       # Relevé des tests échoués et des durées par éclat (étape « Résumé xcresult » des jobs ui et ui-lot1).
       - 'scripts/mobile/ios-ci-resume-tests.mjs'
       - 'scripts/mobile/ios-ci-resume-tests.test.mjs'
-      # Scripts exécutés par ce workflow (sélection du simulateur, contrôle des captures).
-      - 'mobile-native/scripts/ios-ci-toolchain.mjs'
-      - 'mobile-native/scripts/png-dimensions.mjs'
+      # Scripts exécutés par ce workflow (sélection du simulateur, contrôle des captures), repris du pilote
+      # mobile-native/ au lot 7 (docs/mobile-swift/LOT7.md), et leurs tests (job « Cœur »).
+      - 'scripts/mobile/ios-ci-toolchain.mjs'
+      - 'scripts/mobile/ios-ci-toolchain.test.mjs'
+      - 'scripts/mobile/png-dimensions.mjs'
+      - 'scripts/mobile/png-dimensions.test.mjs'
       # Sources hors ios-native/ relues par les tests Swift (littéral de chemin, annotations d'un fichier Swift relu) :
       # garde scripts/mobile/check-sources-web-ios-ci.mjs, lancée par validate-pr (incident #1137 du 17/11).
       - 'docs/mobile-swift/DECISIONS_LOT2.md'
@@ -297,9 +300,12 @@ on:
       # Relevé des tests échoués et des durées par éclat (étape « Résumé xcresult » des jobs ui et ui-lot1).
       - 'scripts/mobile/ios-ci-resume-tests.mjs'
       - 'scripts/mobile/ios-ci-resume-tests.test.mjs'
-      # Scripts exécutés par ce workflow (sélection du simulateur, contrôle des captures).
-      - 'mobile-native/scripts/ios-ci-toolchain.mjs'
-      - 'mobile-native/scripts/png-dimensions.mjs'
+      # Scripts exécutés par ce workflow (sélection du simulateur, contrôle des captures), repris du pilote
+      # mobile-native/ au lot 7 (docs/mobile-swift/LOT7.md), et leurs tests (job « Cœur »).
+      - 'scripts/mobile/ios-ci-toolchain.mjs'
+      - 'scripts/mobile/ios-ci-toolchain.test.mjs'
+      - 'scripts/mobile/png-dimensions.mjs'
+      - 'scripts/mobile/png-dimensions.test.mjs'
       # Sources hors ios-native/ relues par les tests Swift (littéral de chemin, annotations d'un fichier Swift relu) :
       # garde scripts/mobile/check-sources-web-ios-ci.mjs, lancée par validate-pr (incident #1137 du 17/11).
       - 'docs/mobile-swift/DECISIONS_LOT2.md'
@@ -390,7 +396,7 @@ concurrency:
 
 env:
   CI: '1'
-  # Toolchain fixée, identique au pilote (mobile-native/scripts/ios-ci-toolchain.mjs) :
+  # Toolchain fixée, identique au pilote (scripts/mobile/ios-ci-toolchain.mjs, repris de mobile-native/ au lot 7) :
   # jamais de repli silencieux vers une autre version de Xcode ou de runtime.
   JOLENE_XCODE_APP: /Applications/Xcode_26.4.1.app
   JOLENE_XCODE_VERSION_ATTENDUE: 'Xcode 26.4.1'
@@ -443,6 +449,9 @@ jobs:
         run: node --test tests/node/ios-swift-ci-eclats.node.mjs
       - name: Relevé des tests échoués et des durées par éclat — tests du script
         run: node --test scripts/mobile/ios-ci-resume-tests.test.mjs
+      # Lot 7 : tests repris avec leurs scripts du pilote mobile-native/ (supprimé, tag archive/mobile-native-pilote).
+      - name: Sélection du simulateur et contrôle des captures — tests des scripts
+        run: node --test scripts/mobile/ios-ci-toolchain.test.mjs scripts/mobile/png-dimensions.test.mjs
       # Lot 5, T0 (LOT5_PLAN §2.9) : aucun littéral juridique dans le Swift livré — valeurs des CHECK
       # de matrice_modes_exercice (public.sql), sources de la matrice (migrations), noms interdits,
       # « Code du travail », « Légifrance », articles numérotés ; seules exceptions : TextesWeb.swift
@@ -602,9 +611,9 @@ jobs:
         run: |
           runtimes="$(xcrun simctl list runtimes --json)"
           devices="$(xcrun simctl list devices available --json)"
-          # Réutilise la politique du pilote (mobile-native/scripts/ios-ci-toolchain.mjs) sans la modifier.
+          # Réutilise la politique du pilote (scripts/mobile/ios-ci-toolchain.mjs, reprise de mobile-native/ au lot 7) sans la modifier.
           udid="$(RUNTIMES="$runtimes" DEVICES="$devices" node --input-type=module -e '
-            import { selectIosCiSimulator } from "./mobile-native/scripts/ios-ci-toolchain.mjs";
+            import { selectIosCiSimulator } from "./scripts/mobile/ios-ci-toolchain.mjs";
             const { device } = selectIosCiSimulator(JSON.parse(process.env.RUNTIMES).runtimes, JSON.parse(process.env.DEVICES).devices, process.env.JOLENE_UI_FAMILLE);
             process.stdout.write(device.udid);
           ')"
@@ -1312,7 +1321,7 @@ jobs:
           node --input-type=module -e '
             import { readFileSync, readdirSync, existsSync, writeFileSync, appendFileSync } from "node:fs";
             import { join } from "node:path";
-            import { readPngDimensions } from "./mobile-native/scripts/png-dimensions.mjs";
+            import { readPngDimensions } from "./scripts/mobile/png-dimensions.mjs";
             const out = process.env.JOLENE_UI_OUTPUT;
             // Éclats de la décision 22 : chacun doit être vert et avoir exécuté au moins un test ; les classes
             // des éclats des lots 2 et 3 doivent toutes avoir démarré (un -only-testing mal nommé n exécute rien).
@@ -1351,7 +1360,7 @@ jobs:
             const attendus = ["JoleneUITests", "JoleneCoreTests", "JoleneDesignTests"];
             const manquantes = attendus.filter(cible => !bundles.includes(cible) && !new RegExp(`Test Suite \x27${cible}[^\x27]*\x27 (started|passed)`).test(log));
             if (manquantes.length) lignes.push(`- cibles sans aucun test exécuté : ${manquantes.join(", ")}`);
-            // Contrôle d orientation des captures (mobile-native/scripts/png-dimensions.mjs repris tel quel).
+            // Contrôle d orientation des captures (scripts/mobile/png-dimensions.mjs, repris tel quel du pilote).
             const attendu = process.env.JOLENE_UI_ORIENTATION;
             const mauvaises = [];
             const captures = [];
@@ -1606,9 +1615,9 @@ jobs:
         run: |
           runtimes="$(xcrun simctl list runtimes --json)"
           devices="$(xcrun simctl list devices available --json)"
-          # Réutilise la politique du pilote (mobile-native/scripts/ios-ci-toolchain.mjs) sans la modifier.
+          # Réutilise la politique du pilote (scripts/mobile/ios-ci-toolchain.mjs, reprise de mobile-native/ au lot 7) sans la modifier.
           udid="$(RUNTIMES="$runtimes" DEVICES="$devices" node --input-type=module -e '
-            import { selectIosCiSimulator } from "./mobile-native/scripts/ios-ci-toolchain.mjs";
+            import { selectIosCiSimulator } from "./scripts/mobile/ios-ci-toolchain.mjs";
             const { device } = selectIosCiSimulator(JSON.parse(process.env.RUNTIMES).runtimes, JSON.parse(process.env.DEVICES).devices, process.env.JOLENE_UI_FAMILLE);
             process.stdout.write(device.udid);
           ')"
@@ -2145,7 +2154,7 @@ jobs:
           node --input-type=module -e '
             import { readFileSync, readdirSync, existsSync, writeFileSync, appendFileSync } from "node:fs";
             import { join } from "node:path";
-            import { readPngDimensions } from "./mobile-native/scripts/png-dimensions.mjs";
+            import { readPngDimensions } from "./scripts/mobile/png-dimensions.mjs";
             const out = process.env.JOLENE_UI_OUTPUT;
             // Éclats du lot 1 : chacun doit être vert, avoir exécuté au moins un test, et chacune de ses classes doit avoir
             // démarré (un -only-testing mal nommé n exécute rien).
@@ -2182,7 +2191,7 @@ jobs:
             const attendus = ["JoleneUITests"];
             const manquantes = attendus.filter(cible => !bundles.includes(cible) && !new RegExp(`Test Suite \x27${cible}[^\x27]*\x27 (started|passed)`).test(log));
             if (manquantes.length) lignes.push(`- cibles sans aucun test exécuté : ${manquantes.join(", ")}`);
-            // Contrôle d orientation des captures (mobile-native/scripts/png-dimensions.mjs repris tel quel).
+            // Contrôle d orientation des captures (scripts/mobile/png-dimensions.mjs, repris tel quel du pilote).
             const attendu = process.env.JOLENE_UI_ORIENTATION;
             const mauvaises = [];
             const captures = [];
