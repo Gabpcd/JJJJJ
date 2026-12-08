@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { enTetesProjet } from './cles-api-supabase.mjs';
+import { MOTIF_CLE_PUBLISHABLE, enTetesProjet } from './cles-api-supabase.mjs';
 
 export const STAGING_REF = 'mejpriaetwgtcstbgfid';
 export const STAGING_URL = `https://${STAGING_REF}.supabase.co`;
@@ -268,7 +268,8 @@ export async function executerFixtures({ action, env = process.env, fetchImpl = 
     log(`Nettoyage confirmé : 0 mission et 0 établissement du run ${config.runId} restants.`);
     return result;
   }
-  if (!env.STAGING_SUPABASE_PUBLISHABLE_KEY) throw new Error('Clé publishable staging requise pour vérifier le vrai parcours public.');
+  // Format vérifié avant le manifeste et le SQL : une clé invalide ne laisse aucune fixture en base.
+  if (!MOTIF_CLE_PUBLISHABLE.test(env.STAGING_SUPABASE_PUBLISHABLE_KEY ?? '')) throw new Error('Clé publishable staging requise pour vérifier le vrai parcours public.');
   const manifest = creerManifeste(config);
   mkdirSync(dirname(config.manifestPath), { recursive: true });
   // Écrit avant le réseau. Un HTTP ambigu n’efface jamais les IDs à nettoyer.

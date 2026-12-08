@@ -36,9 +36,21 @@ c'est l'état cible de la production, d'où le check « comptes » rouge depuis 
   échoue au lieu d'envoyer une clé non-JWT en Bearer.
 - Avant les clés, le script lit l'état du projet et nomme la cause d'un refus (projet en pause,
   statut inattendu, clés absentes ou désactivées, décompte par type), sans jamais imprimer de valeur.
-- Tous les consommateurs (fixtures Connect, F1, auth front, candidatures, tableau de bord, charge
-  k6, spec Playwright `e2e/staging/comptes.spec.ts`) envoient la clé dans `apikey` seulement ; un
-  Bearer ne porte plus qu'un jeton de session obtenu par Supabase Auth.
+- Les consommateurs de ces variables (fixtures Connect, F1, auth front, candidatures, tableau de
+  bord, charge k6, spec Playwright `e2e/staging/comptes.spec.ts`) envoient la clé dans `apikey`
+  seulement ; un Bearer ne porte plus qu'un jeton de session obtenu par Supabase Auth.
+- `deploy-supabase-staging.yml` écrit dans le secret Vault `service_role_key` du staging la clé
+  secret `default` (lue avec `reveal=true`), comme en production, au lieu de chercher `service_role`.
+- Un statut `ACTIVE_UNHEALTHY` n'arrête pas les jobs : il est signalé par un avertissement.
+
+Restent sur les clés legacy côté staging (hors de cette PR) :
+
+| Outil | Dépendance | Suite |
+|---|---|---|
+| `scripts/ci/psc-staging-diagnostic.mjs` (`psc-staging-diagnostic.yml`, `recette-fournisseurs-preflight.yml`) | exige le JWT `service_role` legacy pour appeler une fonction Edge de diagnostic | Dépend du code Edge : lots A et B, puis bascule du script sur la clé secret en `apikey`. |
+| `scripts/mobile/staging-lot5-fixture.mjs` (`ios-swift-lot5-staging.yml`) | exige `anon` et `service_role`, même pour l'action `acces` ; envoie `Bearer <clé>` à défaut de jeton | Chantier iOS du lot 5. Un témoin y envoie volontairement la clé publishable en Bearer, comme l'app sans session. |
+| `ios-swift-staging.yml` (sonde d'inscription) | clé publishable en `apikey` **et** en `Authorization: Bearer`, comme supabase-swift sans session | Toléré par Auth aujourd'hui ; à garder tel quel tant que l'app fait de même. |
+
 - Préalable constaté le 08/12 : l'hôte du staging ne résout plus (projet gratuit vraisemblablement
   mis en pause après inactivité). Le check « comptes » ne peut passer qu'une fois le projet restauré
   (Dashboard → projet staging → Restore project).
@@ -54,7 +66,7 @@ c'est l'état cible de la production, d'où le check « comptes » rouge depuis 
 | legacy | `service_role` | active (non listée par l'outil de lecture des clés publiques, présumée) |
 | secret | `default` | active (le secret Vault `service_role_key` est au format `sb_secret_`) |
 
-### 2.2 Edge Functions — dépendance critique
+### 2.2 Edge Functions — point à établir avant tout
 
 80 fonctions déployées, dont 6 en `verify_jwt = true` : `admin-invoke`, `chorus-pro-verify`,
 `copies-bulletins`, `finalize-etablissement-proof-upload`, `verify-justificatif-fonction`,
@@ -62,24 +74,36 @@ c'est l'état cible de la production, d'où le check « comptes » rouge depuis 
 
 | Usage dans `supabase/functions` | Répertoires | Effet de la désactivation legacy |
 |---|---|---|
-| `SUPABASE_SERVICE_ROLE_KEY` (client admin, appels internes, comparaisons) | 73 (dont `_shared`) | **Panne générale** : tout client admin créé avec cette variable est refusé. |
-| `SUPABASE_ANON_KEY` (clients au nom de l'utilisateur, comparaisons) | 26 (dont `_shared`) | Appels refusés là où la clé sert d'`apikey`. |
-| `SUPABASE_SECRET_KEYS` / `SUPABASE_PUBLISHABLE_KEYS` (variables de la plateforme) | 1 (`_shared/cron-service-auth.ts`, clé nommée `automations`) | — |
+| `SUPABASE_SERVICE_ROLE_KEY` (client admin, appels internes, comparaisons) | 73 (dont `_shared`) | **Panne générale si la variable contient la clé legacy** : tout client admin créé avec elle serait refusé. |
+| `SUPABASE_ANON_KEY` (clients au nom de l'utilisateur, comparaisons) | 26 (dont `_shared`) | Sans effet si la variable contient déjà la clé publishable (constat du 12/06, ci-dessous). |
+| `SUPABASE_SECRET_KEYS` / `SUPABASE_PUBLISHABLE_KEYS` (variables de la plateforme) | 1 (`_shared/cron-service-auth.ts`, clés nommées `automations`, `cron` ou `default`) | — |
 | `SUPABASE_SECRET_KEY` / `SUPABASE_PUBLISHABLE_KEY` (secrets posés à la main) | 8 (dont `_shared`) | Dépend de la présence de ces secrets en production, non vérifiable par les outils de lecture. |
+
+**Contenu réel des variables legacy, à établir avant le lot A.** Deux constats du dépôt divergent :
+`e2e/flows/verification-adeli-documents.spec.ts` consigne qu'au 12/06/2026, en production, le
+runtime Edge injectait dans `SUPABASE_ANON_KEY` la clé **publishable** ; `CLAUDE.md` (Sprint 12-A)
+dit que `SUPABASE_SERVICE_ROLE_KEY` y restait le **JWT legacy**. Si les deux variables portent déjà
+les nouvelles clés, la désactivation ne touche presque pas les Edge Functions et le lot A se réduit
+à lire explicitement `SUPABASE_SECRET_KEYS` / `SUPABASE_PUBLISHABLE_KEYS`. Sinon, le lot A est le
+préalable de tout. Mesure : une sonde qui ne renvoie que le **préfixe** de chaque variable
+(`sb_secret_`, `sb_publishable_` ou `eyJ`), jamais sa valeur, d'abord sur le staging puis en
+production.
 
 Points particuliers :
 
 - **Lecture du secret de cron** : `_shared/admin-auth.ts` et plusieurs fonctions (`notif-match`,
   `notif-candidature-acceptee`, `verify-contrat-travail`, `verify-heures-externes`, `send-email`)
   valident le Bearer des crons en lisant `fn_lire_secret_cron` **avec un client admin créé à partir
-  de `SUPABASE_SERVICE_ROLE_KEY`**. Legacy désactivée, cette lecture échoue et les crons sont
-  refusés même s'ils envoient la bonne clé.
+  de `SUPABASE_SERVICE_ROLE_KEY`**. Si cette variable porte la clé legacy, la lecture échoue après
+  la désactivation et les crons sont refusés même s'ils envoient la bonne clé.
 - **Appels entre fonctions en `Bearer <service_role legacy>`** : `admin-invoke`,
   `process-externalisation-actions` (6 appels), `register-soignant`, `send-push`;
   `generate-contrat-mission-pdf` reconnaît l'appel de service par `Bearer <service_role>`.
   `admin-invoke` peut viser une fonction en `verify_jwt = true` : une clé secret y serait refusée.
-- `verify-rpps` compare le Bearer à `SUPABASE_ANON_KEY` pour exempter de captcha (lu aussi par
-  `playwright-e2e.yml`, variable `E2E_ANON_KEY`).
+- `verify-rpps` classe un appel comme public (anonyme, limité par adresse IP) quand le Bearer est
+  absent ou égal à `SUPABASE_ANON_KEY` ou à `SUPABASE_PUBLISHABLE_KEY` : déjà compatible avec la
+  clé publishable. `playwright-e2e.yml` garde une variable `E2E_ANON_KEY` (JWT `anon` public) héritée
+  d'une ancienne version de cette logique.
 - Webhooks externes (Stripe, Stripe Connect, Swan, affacturage) : `verify_jwt = false` et signature
   du fournisseur, sans clé Supabase de l'appelant. Non concernés, sauf leur client admin interne.
 
@@ -92,7 +116,7 @@ de fonctions SQL et de jobs `pg_cron`. Aucune clé n'est écrite en clair dans `
 |---|---|---|---|
 | `private.fn_appeler_edge_critique`, `private.fn_lancer_purge_stockage_rgpd` (9 jobs critiques + purge RGPD) | 2 fonctions | en-tête `x-jolene-cron-secret` (secret Vault `cron_automations_key`) | Indépendant des clés d'API ; dépend seulement de la lecture côté Edge (§ 2.2). |
 | Jobs `pg_cron` avec `net.http_post` en ligne (`avis-parrainage-post-mission`, `digest-hebdo-soignants`, `relance-soignants-inactifs`, `sepa-auto-charge-daily`, `sync-chorus-status-hourly`, `weekly-invoicing` ; acquisition BMO et BOAMP inactifs) | 8 | `Authorization: Bearer` + secret Vault `service_role_key` (déjà `sb_secret_`) | Fonctionne aujourd'hui vers des fonctions en `verify_jwt = false`, à condition que la fonction cible sache valider la clé secret sans client legacy. |
-| Fonctions SQL appelant `send-email`, `send-push`, `send-sms`, `notify-support` (triggers de contrat, DPAE, pointage, no-show, vagues urgentes, favoris, OTP de signature…) | 26 | `Authorization: Bearer` + `service_role_key` Vault, ou secret de cron | Idem : aucune cible relevée n'est en `verify_jwt = true`. `fn_trigger_regen_pdf_immediate` construit son URL autrement : si elle vise `generate-contrat-mission-pdf`, son appel de service échoue déjà (cette fonction compare le Bearer à la clé `service_role` legacy alors que Vault tient la clé secret). À vérifier au lot C. |
+| Fonctions SQL appelant `send-email`, `send-push`, `send-sms`, `notify-support` (triggers de contrat, DPAE, pointage, no-show, vagues urgentes, favoris, OTP de signature…) | 26 | `Authorization: Bearer` + `service_role_key` Vault, ou secret de cron | Idem : aucune cible n'est en `verify_jwt = true` (`fn_trigger_regen_pdf_immediate` lit l'URL de `generate-invoice` dans `parametres_litiges.generate_invoice_url`). |
 
 Secrets Vault (noms et format seulement) : `service_role_key` = `sb_secret_`,
 `cron_automations_key` = jeton propre à Jolene, `supabase_url`, trois secrets e-santé.
@@ -101,7 +125,7 @@ Secrets Vault (noms et format seulement) : `service_role_key` = `sb_secret_`,
 
 | Client | Clé embarquée | Statut |
 |---|---|---|
-| Web (`src/integrations/supabase/*.ts`, Vercel) | `VITE_SUPABASE_PUBLISHABLE_KEY` | Publishable selon la consigne de départ ; à confirmer sur le bundle servi (§ 3, lot E). |
+| Web (`src/integrations/supabase/*.ts`, Vercel) | `VITE_SUPABASE_PUBLISHABLE_KEY`, avec la clé publishable de production en repli dans `client.ts` et `public-client.ts` | Publishable ; confirmer sur le bundle servi que la variable Vercel n'impose pas la clé `anon` (§ 3, lot E). |
 | iOS natif (`ios-native/`) | `JOLENE_SUPABASE_PUBLISHABLE_KEY` (`Production.xcconfig`) | **Prêt** : le code refuse toute clé non `sb_publishable_` et n'envoie en Bearer que le jeton de session. |
 | Android (Capacitor, bundle web + mises à jour OTA signées) | `secrets.VITE_SUPABASE_PUBLISHABLE_KEY` au build (`mobile-delivery.yml`) | **À vérifier** : `scripts/prepare-mobile-secrets.mjs` accepte encore la clé `anon` legacy. Les versions installées (1.0.8, 1.0.9) gardent la clé de leur build jusqu'à mise à jour. |
 
@@ -111,18 +135,20 @@ Secrets Vault (noms et format seulement) : `service_role_key` = `sb_secret_`,
 |---|---|---|
 | `deploy-supabase.yml` (3 étapes : pause/activation des crons, santé Stripe) | secret GitHub `SUPABASE_SERVICE_ROLE_KEY` en `apikey` **et** `Authorization: Bearer` | `apikey` seul, clé secret résolue par l'API de gestion. |
 | `playwright-e2e.yml`, `apns-probe.yml` | résolution par l'API de gestion **en préférant `service_role`**, repli sur le secret GitHub | Préférer `type = secret`, nom `default` ; supprimer le repli legacy. |
-| `playwright-e2e.yml` | `E2E_ANON_KEY` (JWT `anon` public) pour l'exemption captcha de `verify-rpps` | Clé publishable. |
-| Jobs staging | migrés par la PR de cette branche | — |
+| `playwright-e2e.yml` | `E2E_ANON_KEY` (JWT `anon` public), Bearer « public » pour `verify-rpps` | Clé publishable (déjà acceptée par `verify-rpps`). |
+| Jobs staging | migrés par la PR de cette branche, sauf les trois outils listés au § 1 | — |
 
 ## 3. Ordre de bascule
 
 Chaque lot : PR dédiée → CI verte → revue fraîche (B8) → **go de la fondatrice (B9)** → merge →
 `deploy-supabase` vert → contrôle. Le staging sert de banc : il n'a déjà plus de clé legacy, donc
-toute fonction qui passe en staging passe sans legacy.
+toute fonction qui passe en staging passe sans legacy. Préalable : le staging restauré et son Vault
+réaligné par `deploy-supabase-staging.yml` (clé secret dans `service_role_key`).
 
 | Date visée | Lot | Contenu | Contrôle de sortie |
 |---|---|---|---|
 | 09/12 | 0 | Restaurer le staging ; check « comptes » vert sur la PR de cette branche ; merge. | Run « comptes » vert. |
+| 09/12 | Sonde | Préfixe des variables `SUPABASE_SERVICE_ROLE_KEY` et `SUPABASE_ANON_KEY` du runtime Edge, staging puis production (§ 2.2). Décide de l'ampleur du lot A. | Préfixes notés dans la PR, jamais de valeur. |
 | 10–11/12 | A — Edge, clés | Helper `_shared/cles-supabase.ts` : `cleSecrete()` lit `SUPABASE_SECRET_KEYS.default`, `clePublique()` lit `SUPABASE_PUBLISHABLE_KEYS.default`, repli legacy tant que le levier de retour (§ 4) est posé. Tous les `createClient` admin et utilisateur, et la lecture `fn_lire_secret_cron`, passent par lui. | Déploiement staging : suite E2E staging verte, crons staging acceptés. |
 | 10–11/12 | B — Edge, appels et contrôles | Appels entre fonctions en `apikey: <secret>` (plus de Bearer de service) ; contrôles d'appel de service par `apikey` ou `x-jolene-cron-secret` (`_shared/cron-service-auth.ts` sait déjà le faire) ; `verify-rpps` et `generate-contrat-mission-pdf` alignés ; `admin-invoke` refuse explicitement une cible en `verify_jwt = true` qu'il ne peut plus appeler en service. | Tests unitaires des helpers + E2E staging. |
 | 14/12 | A + B en production | Merge après go. | Journaux Edge 1 h puis 24 h : aucun 401/403 nouveau ; les 9 crons critiques ont répondu (`fn_controler_crons_edge_critiques`). |

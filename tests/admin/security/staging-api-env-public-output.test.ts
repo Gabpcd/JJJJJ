@@ -99,7 +99,6 @@ describe('sorties publiques de la résolution des accès staging', () => {
     ['projectshape', 'réponse inattendue (pas un projet)', [PROJET]],
     ['paused', 'projet staging en pause (statut INACTIVE) : le restaurer (Dashboard Supabase, projet staging, Restore project) puis relancer le job', [PROJET]],
     ['pausing', 'projet staging en pause (statut PAUSING) : le restaurer (Dashboard Supabase, projet staging, Restore project) puis relancer le job', [PROJET]],
-    ['unhealthy', 'projet staging indisponible (statut ACTIVE_UNHEALTHY, attendu ACTIVE_HEALTHY)', [PROJET]],
     // Un statut hors liste fermée n'est jamais recopié : il pourrait porter n'importe quel texte.
     ['strangestatus', 'projet staging indisponible (statut inconnu, attendu ACTIVE_HEALTHY)', [PROJET]],
     ['keysmalformed', 'réponse illisible', [PROJET, CLES]],
@@ -171,5 +170,19 @@ describe('sorties publiques de la résolution des accès staging', () => {
     expect(JSON.parse(await readFile(path.join(directory, 'fetch-receipt.json'), 'utf8')).calls).toEqual([
       { url: PROJET, syntheticAuthorization: true }, { url: CLES, syntheticAuthorization: true },
     ]);
+  });
+
+  it('poursuit sur ACTIVE_UNHEALTHY avec un avertissement à libellé fixe', async () => {
+    const result = run('unhealthy');
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(result.stderr).toBe('');
+    expect(result.stdout.trim().split('\n')).toEqual([
+      '::warning::Projet staging signalé ACTIVE_UNHEALTHY par Supabase : poursuite, un échec suivant peut en venir.',
+      `::add-mask::sb_publishable_${canary}-pub`,
+      `::add-mask::sb_secret_${canary}-sec`,
+      'Accès staging résolus (clés publishable et secret) ; production exclue.',
+    ]);
+    expect(result.stdout.split('\n')[0]).not.toContain(canary);
   });
 });

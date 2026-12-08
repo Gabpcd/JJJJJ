@@ -22,6 +22,15 @@ test('seuls URL et ref exacts de staging sont autorisés', async () => {
     assert.equal(appels, 0);
   }
 });
+test('clé publishable absente ou mal formée : refus avant manifeste et avant tout SQL', async () => {
+  for (const STAGING_SUPABASE_PUBLISHABLE_KEY of [undefined, '', 'eyJ-jeton-legacy-fictif', 'sb_publishable_court', 'sb_secret_fausse-cle-test-longue']) {
+    const env = environnement({ STAGING_SUPABASE_PUBLISHABLE_KEY });
+    let appels = 0;
+    await assert.rejects(executerFixtures({ action: 'prepare', env, fetchImpl: () => { appels++; }, log: silence }), /Clé publishable staging requise/);
+    assert.equal(appels, 0);
+    assert.throws(() => readFileSync(env.LOAD_FIXTURE_MANIFEST), /ENOENT/);
+  }
+});
 test('taille bornée, run explicite et entrées non exécutables', () => {
   for (const LOAD_FIXTURE_COUNT of ['0', '99', '1001', '500;delete', 'NaN']) assert.throws(() => configuration(environnement({ LOAD_FIXTURE_COUNT })), /100 et 1000/);
   for (const LOAD_TEST_RUN_ID of ['', "run'; DROP TABLE", '../run', 'x\nrun']) assert.throws(() => configuration(environnement({ LOAD_TEST_RUN_ID })), /RUN_ID/);

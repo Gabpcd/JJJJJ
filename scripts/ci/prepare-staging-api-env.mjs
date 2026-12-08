@@ -57,7 +57,11 @@ const lire = async (chemin) => {
 // ne résout même plus. Le dire avant de chercher des clés évite un faux diagnostic.
 const projet = await lire('');
 if (!projet || typeof projet !== 'object' || Array.isArray(projet)) echec('réponse inattendue (pas un projet)');
-if (projet.status !== 'ACTIVE_HEALTHY') {
+// ACTIVE_UNHEALTHY : un service secondaire est signalé en mauvaise santé, mais Auth et
+// PostgREST peuvent répondre ; l'ancien script ne bloquait pas ce cas. On le signale et on poursuit.
+if (projet.status === 'ACTIVE_UNHEALTHY') {
+  console.log('::warning::Projet staging signalé ACTIVE_UNHEALTHY par Supabase : poursuite, un échec suivant peut en venir.');
+} else if (projet.status !== 'ACTIVE_HEALTHY') {
   const statut = STATUTS_PROJET.has(projet.status) ? projet.status : 'inconnu';
   if (STATUTS_EN_PAUSE.has(statut)) {
     echec(`projet staging en pause (statut ${statut}) : le restaurer (Dashboard Supabase, projet staging, Restore project) puis relancer le job`);

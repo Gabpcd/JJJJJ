@@ -1,10 +1,11 @@
 // Clés d'API Supabase publishable (sb_publishable_…) et secret (sb_secret_…).
 //
-// Ces clés ne sont pas des JWT : elles vont dans l'en-tête `apikey`, jamais dans
-// `Authorization: Bearer`. La passerelle Supabase tente de lire un Bearer comme un
-// JWT et rejette la requête (« Invalid JWT ») ; le `verify_jwt` des edge functions
-// ne reconnaît pas non plus ces clés. Un Bearer ne porte donc qu'un JWT de session
-// utilisateur obtenu par Supabase Auth.
+// Ces clés ne sont pas des JWT : elles vont dans l'en-tête `apikey`. Envoyées en
+// `Authorization: Bearer`, elles sont refusées (« Invalid JWT ») partout où la
+// plateforme vérifie un JWT, en particulier le `verify_jwt` des edge functions.
+// Auth et PostgREST tolèrent aujourd'hui un Bearer qui répète la clé (supabase-js le
+// fait sans session), mais rien ne l'exige : ici, un Bearer ne porte qu'un JWT de
+// session utilisateur obtenu par Supabase Auth.
 // Source : https://supabase.com/docs/guides/getting-started/migrating-to-new-api-keys
 //
 // Aucune fonction d'ici n'inclut une clé ou un extrait de réponse dans un message
@@ -63,7 +64,8 @@ export function enTetesProjet(cle, jetonUtilisateur) {
  */
 export function fetchSansCleEnBearer(fetcher = (...args) => globalThis.fetch(...args)) {
   return (input, init = {}) => {
-    const headers = new Headers(init.headers);
+    // Un `Request` sans `init.headers` porte ses propres en-têtes : les reprendre.
+    const headers = new Headers(init.headers ?? (input instanceof Request ? input.headers : undefined));
     const autorisation = headers.get('Authorization');
     if (autorisation && PREFIXE_CLE.test(autorisation.replace(/^Bearer\s+/i, ''))) headers.delete('Authorization');
     return fetcher(input, { ...init, headers });

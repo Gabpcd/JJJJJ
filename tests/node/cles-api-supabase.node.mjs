@@ -78,7 +78,11 @@ test('fetchSansCleEnBearer retire le Bearer qui répète une clé et garde celui
   await fetcher('https://exemple.supabase.co/rest/v1/t', { headers: new Headers({ apikey: PUB, authorization: `bearer ${PUB}` }) });
   await fetcher('https://exemple.supabase.co/rest/v1/t', { headers: [['apikey', PUB], ['Authorization', `Bearer ${JWT_UTILISATEUR}`]] });
   await fetcher('https://exemple.supabase.co/rest/v1/t');
-  assert.equal(vus.length, 4);
+  await fetcher(new Request('https://exemple.supabase.co/rest/v1/t', { headers: { apikey: SEC, Authorization: `Bearer ${SEC}`, 'X-Trace': 'garde' } }));
+  assert.equal(vus.length, 5);
+  assert.equal(vus[4].headers.get('Authorization'), null);
+  assert.equal(vus[4].headers.get('apikey'), SEC, 'les en-têtes d’un Request sans init sont repris');
+  assert.equal(vus[4].headers.get('X-Trace'), 'garde');
   assert.equal(vus[0].method, 'POST');
   assert.equal(vus[0].headers.get('Authorization'), null);
   assert.equal(vus[0].headers.get('apikey'), SEC);
