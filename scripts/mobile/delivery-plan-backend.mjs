@@ -15,6 +15,10 @@ const timestamp = value => {
   if (!Number.isFinite(result)) throw new Error('Invalid Supabase deployment timestamp');
   return result;
 };
+// GitHub cancels any workflow run after 35 days, waiting time included
+// (docs.github.com, "Actions limits", workflow run time). An attempt started
+// earlier than this before the evidence cannot have been running during it.
+export const maxRunDurationMs = 35 * 24 * 60 * 60 * 1000;
 
 async function pages(api, path, key) {
   const items = [];
@@ -55,11 +59,16 @@ export async function checkBackendDeployment({ sha, api, git = gitCommand }) {
         run.workflow_id !== workflow.id || run.repository?.full_name !== repository ||
         !validSha(run.head_sha) || typeof run.status !== 'string') throw new Error('Invalid Supabase run identity');
     timestamp(run.updated_at);
+    timestamp(run.run_started_at);
   }
   if (runs.some(run => run.status !== 'completed')) return wait('a deployment is still pending or running.');
   // An old run can be rerun today: run.id/created_at alone are not chronological
-  // evidence. Verify the newest update against the actual attempt's job times.
-  runs.sort((a, b) => timestamp(b.updated_at) - timestamp(a.updated_at));
+  // evidence. run_started_at is the start of the latest attempt and moves on a
+  // rerun. updated_at is not activity: GitHub also bumps it when it expires old
+  // logs (90-day retention), which made April-June runs look newer than the
+  // 28/11 deployment and blocked every delivery from 29/11 to 08/12/2026.
+  const started = run => timestamp(run.run_started_at);
+  runs.sort((a, b) => started(b) - started(a));
   const latest = runs[0];
   if (latest.conclusion !== 'success') return wait(`latest deployment ${latest.id} is not successful.`);
   if (latest.head_branch !== 'main' || !['push', 'workflow_dispatch'].includes(latest.event) ||
@@ -96,8 +105,22 @@ export async function checkBackendDeployment({ sha, api, git = gitCommand }) {
   // Include the original migration job when only Edge was rerun: another
   // deployment after that migration invalidates the combined evidence.
   const startedAt = Math.min(...jobs.map(job => timestamp(job.started_at)));
-  if (runs.slice(1).some(run => timestamp(run.updated_at) >= startedAt)) {
-    return wait('deployment attempt order is ambiguous or overlapping.');
+  // Each refusal names the run and its cause: one shared message hid the
+  // 29/11-08/12/2026 blockage behind "ambiguous" for nine days.
+  const overlapping = cause => wait(`deployment attempt order is ambiguous or overlapping: ${cause}`);
+  for (const run of runs.slice(1)) {
+    if (started(run) >= startedAt) return overlapping(`run ${run.id} started after the evidence of run ${latest.id} began.`);
+    if (timestamp(run.updated_at) < startedAt || started(run) < startedAt - maxRunDurationMs) continue;
+    // Started before the evidence but updated after it: still running then, or
+    // touched by GitHub housekeeping. Only its latest attempt's job times can
+    // tell; earlier attempts ended before that attempt started.
+    if (run.run_attempt > 100) throw new Error('Supabase attempt history exceeds the verification limit');
+    const runJobs = await pages(api, `actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`, 'jobs');
+    // No job at all (cancelled while queued, invalid workflow): nothing ran.
+    if (runJobs.some(job => job.run_id !== run.id || job.status !== 'completed' ||
+        timestamp(job.completed_at) >= startedAt)) {
+      return overlapping(`run ${run.id} may have been running during the evidence of run ${latest.id}.`);
+    }
   }
   try { git('merge-base', '--is-ancestor', latest.head_sha, sha); }
   catch { return wait('deployed source is not an ancestor of the mobile source.'); }
@@ -108,6 +131,7 @@ export async function checkBackendDeployment({ sha, api, git = gitCommand }) {
   // check, not an atomic lock against subsequent production mutations.
   const confirmed = await api(`actions/runs/${latest.id}`);
   if (confirmed.run_attempt !== latest.run_attempt || confirmed.updated_at !== latest.updated_at ||
+      confirmed.run_started_at !== latest.run_started_at ||
       confirmed.status !== 'completed' || confirmed.conclusion !== 'success' || confirmed.head_sha !== latest.head_sha) {
     return wait('deployment evidence changed during verification.');
   }
