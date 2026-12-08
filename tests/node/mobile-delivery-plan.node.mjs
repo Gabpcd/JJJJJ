@@ -484,10 +484,13 @@ test('overlapping attempts cannot establish the active backend', async (t) => {
   assert.match((await f.check()).reason, /ambiguous or overlapping/);
 });
 
-test('a run started after the evidence began is overlapping even if updated earlier', async (t) => {
+test('a run started after the reused migration is refused by its start, without reading its jobs', async (t) => {
   const f = backendFixture(t);
-  f.state.runs[0].run_started_at = f.iso(15);
-  assert.match((await f.check()).reason, /ambiguous or overlapping/);
+  preparePartialRerun(f); // Run 2: migration at 15 (attempt 1), Edge rerun at 40 (attempt 2, started 39).
+  f.state.runs.push(f.run(3, f.second)); // Started at 24, between the two.
+  const result = await f.check();
+  assert.match(result.reason, /ambiguous or overlapping: run 3 started after the evidence of run 2 began/);
+  assert.equal(f.requests.some(path => path.startsWith('actions/runs/3/')), false);
 });
 
 // Incident 08/12/2026: GitHub expired the logs of April-June deployments and
@@ -509,8 +512,43 @@ test('a recent run touched after the evidence is cleared only by its own job tim
   assert.ok(f.requests.includes('actions/runs/1/attempts/1/jobs?per_page=100&page=1'));
 });
 
+test('a recent run whose latest attempt has no job never ran and does not block', async (t) => {
+  const f = backendFixture(t);
+  Object.assign(f.state.runs[0], { updated_at: f.iso(100), conclusion: 'cancelled' });
+  f.state.runJobs['1/1'] = [];
+  const result = await f.check();
+  assert.equal(result.ready, true);
+  assert.match(result.reason, /verified by run 2,/);
+});
+
+test('only the latest attempt of a touched run is read, and it can still block', async (t) => {
+  const f = backendFixture(t);
+  Object.assign(f.state.runs[0], { run_attempt: 2, run_started_at: f.iso(8), updated_at: f.iso(100) });
+  const job = (attempt, completed) => [{ id: attempt * 1000, name: 'Deploy edge functions', run_id: 1, head_sha: f.first,
+    status: 'completed', conclusion: 'success', started_at: f.iso(8), completed_at: f.iso(completed) }];
+  f.state.runJobs['1/1'] = job(1, 7);
+  f.state.runJobs['1/2'] = job(2, 16);
+  assert.match((await f.check()).reason, /run 1 may have been running during the evidence of run 2/);
+  assert.ok(f.requests.includes('actions/runs/1/attempts/2/jobs?per_page=100&page=1'));
+  assert.equal(f.requests.includes('actions/runs/1/attempts/1/jobs?per_page=100&page=1'), false);
+});
+
+// Bounds of GitHub's 35-day run limit around the evidence start (iso(15)).
+for (const [days, read] of [[34, true], [36, false]]) {
+  test(`a touched run started ${days} days before the evidence ${read ? 'is checked by its jobs' : 'cannot have overlapped'}`, async (t) => {
+    const f = backendFixture(t);
+    const start = new Date(Date.parse(f.iso(15)) - days * 24 * 60 * 60 * 1000).toISOString();
+    Object.assign(f.state.runs[0], { run_started_at: start, updated_at: f.iso(100) });
+    // A job ending after the evidence only matters while the run could still be running.
+    f.state.runJobs['1/1'] = [{ id: 10, name: 'Deploy edge functions', run_id: 1, head_sha: f.first,
+      status: 'completed', conclusion: 'success', started_at: start, completed_at: f.iso(16) }];
+    const result = await f.check();
+    assert.equal(result.ready, !read);
+    assert.equal(f.requests.includes('actions/runs/1/attempts/1/jobs?per_page=100&page=1'), read);
+  });
+}
+
 for (const [fault, jobs] of Object.entries({
-  'no jobs': [],
   'an unfinished job': [{ id: 10, name: 'Apply SQL migrations', run_id: 1, status: 'in_progress', completed_at: null }],
   'a job from another run': [{ id: 10, name: 'Apply SQL migrations', run_id: 2, status: 'completed', completed_at: '2026-09-28T09:00:06Z' }],
 })) {
@@ -518,7 +556,7 @@ for (const [fault, jobs] of Object.entries({
     const f = backendFixture(t);
     f.state.runs[0].updated_at = f.iso(100);
     f.state.runJobs['1/1'] = jobs;
-    assert.match((await f.check()).reason, /ambiguous or overlapping/);
+    assert.match((await f.check()).reason, /ambiguous or overlapping: run 1 may have been running/);
   });
 }
 

@@ -105,16 +105,22 @@ export async function checkBackendDeployment({ sha, api, git = gitCommand }) {
   // Include the original migration job when only Edge was rerun: another
   // deployment after that migration invalidates the combined evidence.
   const startedAt = Math.min(...jobs.map(job => timestamp(job.started_at)));
-  const overlapping = wait('deployment attempt order is ambiguous or overlapping.');
+  // Each refusal names the run and its cause: one shared message hid the
+  // 29/11-08/12/2026 blockage behind "ambiguous" for nine days.
+  const overlapping = cause => wait(`deployment attempt order is ambiguous or overlapping: ${cause}`);
   for (const run of runs.slice(1)) {
-    if (started(run) >= startedAt) return overlapping;
+    if (started(run) >= startedAt) return overlapping(`run ${run.id} started after the evidence of run ${latest.id} began.`);
     if (timestamp(run.updated_at) < startedAt || started(run) < startedAt - maxRunDurationMs) continue;
     // Started before the evidence but updated after it: still running then, or
-    // touched by GitHub housekeeping. Only its own job times can tell.
+    // touched by GitHub housekeeping. Only its latest attempt's job times can
+    // tell; earlier attempts ended before that attempt started.
     if (run.run_attempt > 100) throw new Error('Supabase attempt history exceeds the verification limit');
     const runJobs = await pages(api, `actions/runs/${run.id}/attempts/${run.run_attempt}/jobs`, 'jobs');
-    if (!runJobs.length || runJobs.some(job => job.run_id !== run.id || job.status !== 'completed' ||
-        timestamp(job.completed_at) >= startedAt)) return overlapping;
+    // No job at all (cancelled while queued, invalid workflow): nothing ran.
+    if (runJobs.some(job => job.run_id !== run.id || job.status !== 'completed' ||
+        timestamp(job.completed_at) >= startedAt)) {
+      return overlapping(`run ${run.id} may have been running during the evidence of run ${latest.id}.`);
+    }
   }
   try { git('merge-base', '--is-ancestor', latest.head_sha, sha); }
   catch { return wait('deployed source is not an ancestor of the mobile source.'); }
