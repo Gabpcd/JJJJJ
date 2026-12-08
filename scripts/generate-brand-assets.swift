@@ -263,7 +263,7 @@ for destination in [
   "resources/icon.png",
   "public/app-icon-1024.png",
   "src/assets/icon-jolene.png",
-  "ios/App/App/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
+  "ios-native/Jolene/Assets.xcassets/AppIcon.appiconset/AppIcon-512@2x.png",
 ] {
   try copyCanonical(to: destination)
 }
@@ -285,11 +285,11 @@ try write(darkSplash, to: "resources/splash-dark.png")
 for scale in ["1x", "2x", "3x"] {
   try write(
     lightSplash,
-    to: "ios/App/App/Assets.xcassets/Splash.imageset/Default@\(scale)~universal~anyany.png"
+    to: "ios-native/Jolene/Assets.xcassets/Splash.imageset/Default@\(scale)~universal~anyany.png"
   )
   try write(
     darkSplash,
-    to: "ios/App/App/Assets.xcassets/Splash.imageset/Default@\(scale)~universal~anyany-dark.png"
+    to: "ios-native/Jolene/Assets.xcassets/Splash.imageset/Default@\(scale)~universal~anyany-dark.png"
   )
 }
 

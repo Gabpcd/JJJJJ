@@ -1,7 +1,7 @@
-// Wrapper unifié géolocalisation Capacitor / Web (Sprint 4 PR 5).
+// Wrapper unifié géolocalisation Capacitor / Web (Sprint 4 PR 5). Périmètre : Android seul depuis le lot 7 (iOS = app Swift ios-native/, docs/mobile-swift/LOT7.md).
 //
 // Routing automatique :
-//   - Capacitor native (iOS/Android) → @capacitor/geolocation
+//   - Capacitor native (Android seul depuis le lot 7) → @capacitor/geolocation
 //   - Browser web → navigator.geolocation
 //
 // Avantages natif Capacitor :

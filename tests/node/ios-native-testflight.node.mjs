@@ -493,7 +493,7 @@ test('l\'archive est signée par l\'identité et le profil attendus, et le trous
   assert.match(workflow, /JOLENE_SIGNING_IDENTITY: 'Apple Distribution: Jolene App \(GDU5AA28M9\)'/);
   assert.match(workflow, /JOLENE_PROFILE_NAME: 'Jolene App Store Distribution'/);
   assert.match(workflow, /-configuration Release/);
-  assert.match(workflow, /-exportOptionsPlist ios\/ExportOptions-AppStore\.plist/);
+  assert.match(workflow, /-exportOptionsPlist ios-native\/ExportOptions-AppStore\.plist/);
   const nettoyage = workflow.slice(workflow.indexOf('Supprimer le trousseau'));
   assert.match(nettoyage, /^ {8}if: always\(\)\n {8}run: \|\n.*security delete-keychain/m);
   assert.match(nettoyage, /rm -rf "\$RUNNER_TEMP\/jolene-signing"/);

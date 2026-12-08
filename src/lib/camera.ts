@@ -1,7 +1,7 @@
-// Wrapper unifié caméra Capacitor / Web (Sprint 4 PR 6).
+// Wrapper unifié caméra Capacitor / Web (Sprint 4 PR 6). Périmètre : Android seul depuis le lot 7 (iOS = app Swift ios-native/, docs/mobile-swift/LOT7.md).
 //
 // Routing automatique :
-//   - Capacitor native (iOS/Android) → @capacitor/camera Camera.getPhoto
+//   - Capacitor native (Android seul depuis le lot 7) → @capacitor/camera Camera.getPhoto
 //   - Browser web → input type=file capture=environment + fallback
 //     getUserMedia + canvas snap (gardé minimal)
 

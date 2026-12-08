@@ -28,7 +28,7 @@ def review_notes(app, marketing)
 end
 
 platform :ios do
-  # Verrou : la coquille Capacitor iOS (ios/, 1.0.7 build 24) n'est plus construite ni soumise.
+  # Verrou : la coquille Capacitor iOS (ios/, 1.0.7 build 24) n'est plus construite ni soumise ; son dossier est retiré au lot 7 (tag archive/ios-capacitor).
   # L'app iOS livrée est l'app Swift : lanes testflight_native et submit_native ci-dessous.
   desc 'Retired: the Capacitor iOS shell is no longer submitted'
   lane :submit do

@@ -1,6 +1,6 @@
 # Principes d'architecture de l'app iOS Swift (lot 0)
 
-Règles portées de `mobile-native/AGENTS.md` (pilote React Native, gelé) et du plan
+Règles portées de `mobile-native/AGENTS.md` (pilote React Native, gelé puis retiré au lot 7, tag `archive/mobile-native-pilote`) et du plan
 `docs/PLAN_APP_NATIVE_SWIFT.md` §4, adaptées à Swift, SwiftUI et supabase-swift. Les
 consignes de Gabrielle et de `CLAUDE.md` s'appliquent en plus : « livré ≠ mergé »,
 preuve par assertions, HARD STOP sur tout wording juridique exposé à l'utilisateur.
@@ -190,7 +190,7 @@ critères de sortie sont acquis. Aucun niveau ne prouve les autres.
 
 - La preuve est une **assertion** (XCTest, résumé xcresult relu, requête SQL STAGING),
   jamais une capture seule. Les captures sont des artefacts pour l'humain ; leur
-  orientation est contrôlée par `mobile-native/scripts/png-dimensions.mjs` repris tel quel.
+  orientation est contrôlée par `scripts/mobile/png-dimensions.mjs` repris tel quel du pilote (déplacé au lot 7).
 - Un run sans capture n'est pas une preuve d'orientation ; le résumé du job le dit.
 - Les logs publics ne contiennent jamais d'identifiant, de mot de passe ni de jeton :
   rédaction par `policy.redact`, masquage `::add-mask::` de chaque forme encodée,

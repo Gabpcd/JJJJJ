@@ -5,36 +5,65 @@ un déploiement Vercel ou la fin d'un contrôle ne déclenche ni build de distri
 ni soumission aux stores, ni publication OTA. Les builds de vérification CI,
 les tests et les déploiements web/backend continuent normalement.
 
-Depuis le lot 6 (`docs/mobile-swift/DECISIONS_LOT6.md`), chaque plateforme a sa chaîne :
+Depuis le lot 6 (`docs/mobile-swift/DECISIONS_LOT6.md`), chaque plateforme a sa chaîne, et
+ce document est scindé en deux parties : **iOS, app Swift** (partie 1) et **Android, coquille
+Capacitor** (partie 2). Les règles communes suivent.
 
 | Plateforme | Envoi | Soumission | OTA |
 |---|---|---|---|
-| Android, coquille Capacitor (`android/`) | `mobile-delivery.yml`, mode `native` | même run, Google Play | `mobile-delivery.yml`, mode `ota` |
 | iOS, app Swift (`ios-native/`) | `ios-native-testflight.yml` (`docs/mobile-swift/TESTFLIGHT.md`) | `ios-native-app-store.yml` (`docs/mobile-swift/APP_STORE.md`) | aucune (Apple 2.5.2) |
+| Android, coquille Capacitor (`android/`) | `mobile-delivery.yml`, mode `native` | même run, Google Play | `mobile-delivery.yml`, mode `ota` |
 
-La coquille Capacitor iOS (`ios/`, 1.0.7 build 24) est gelée : plus aucun workflow ne la
-construit ni ne la soumet. Le reste de ce document décrit `mobile-delivery.yml`, donc Android.
+La coquille Capacitor iOS (`ios/`, 1.0.7 build 24) n'est plus livrée depuis le lot 6 et son
+dossier est retiré du dépôt depuis le lot 7 (`docs/mobile-swift/LOT7.md`, tag
+`archive/ios-capacitor`, procédure de retour arrière).
+
+## Règles communes
+
+`config/mobile-release.json` est scindé par plateforme : la section `ios` porte la version de
+l'app Swift et son build minimal, la section `android` la version et le `versionCode` de la
+coquille. `npm run check:mobile-version` vérifie l'alignement avec `ios-native/Config/Base.xcconfig`
+et `android/app/build.gradle`, et refuse tout fichier suivi par git sous `ios/` hors procédure de
+retour arrière. Un résidu local non suivi (ancien `npx cap sync`, Pods) n'est pas livré : il ne
+donne qu'un avertissement, avec la consigne pour le retirer (`git status --ignored ios`, puis
+supprimer le dossier).
+
+Les tags sont scindés et aucun n'exige l'autre plateforme (détail dans chaque partie). Les tags
+communs `mobile-native-20` à `mobile-native-24` restent comme historique. Les tags
+`archive/…` (lot 7) ne sont pas des tags de livraison.
+
+« Soumis », « approuvé » et « disponible dans le store » sont des états distincts ; les tags de
+livraison prouvent la soumission, pas sa validation. `mobile-store-status.yml` lit l'état des deux
+stores en lecture seule.
+
+## Partie 1 — iOS, app Swift (`ios-native/`)
+
+- **Envoi TestFlight interne** : `ios-native-testflight.yml`, lancé à la main sur `main`. Il archive
+  la cible `Jolene`, exporte avec `ios-native/ExportOptions-AppStore.plist` (déplacé de `ios/` au
+  lot 7, contenu identique) et envoie aux testeurs internes ; le numéro de build est attribué à
+  l'envoi, au moins `ios.minimumBuildNumber`. Mode d'emploi et gardes : `docs/mobile-swift/TESTFLIGHT.md`.
+- **Soumission à la revue Apple** : `ios-native-app-store.yml`, d'un build déjà traité sur
+  TestFlight, en mode `verifier` puis `soumettre` avec la phrase de confirmation. Le tag
+  `mobile-native-ios-N` consigne la soumission du build `N`. Détail : `docs/mobile-swift/APP_STORE.md`.
+- **Aucune OTA** : un correctif iOS est toujours une nouvelle version soumise (Apple 2.5.2) ; le
+  planificateur de `mobile-delivery.yml` refuse iOS.
+- **Retour arrière** : par défaut une 2.0.x Swift corrigée ; en dernier recours la coquille Capacitor
+  restaurée depuis le tag `archive/ios-capacitor` (`docs/mobile-swift/LOT7.md` §5, non testé).
+- **Secrets** : voir « Secrets nécessaires », section Apple.
+
+## Partie 2 — Android, coquille Capacitor (`android/`)
+
+Le reste de ce document décrit `mobile-delivery.yml`, qui ne livre qu'Android.
 
 Le workflow `mobile-delivery.yml` attend Validate PR, Playwright, Lighthouse,
 Android native simulation et Vercel, sur le même commit de `main`.
 Il ignore les PR et un commit dépassé par un main
 plus récent. Les secrets de signature ne sont accessibles qu'aux jobs de livraison.
 
-## Versions et tags
+Tags Android : `mobile-native-source-android-N` fige le commit d'une livraison Android dès son
+début, `mobile-native-android-N` consigne sa soumission à Google Play et sert de base aux OTA.
 
-`config/mobile-release.json` est scindé par plateforme. La section `android` porte la version
-et le `versionCode` de la coquille ; la section `ios` porte la version de l'app Swift et son
-build minimal (le numéro de build iOS est attribué à l'envoi TestFlight).
-`npm run check:mobile-version` vérifie l'alignement avec `android/app/build.gradle` et
-`ios-native/Config/Base.xcconfig`, et le gel de `ios/`.
-
-Les tags sont scindés et aucun n'exige l'autre plateforme :
-`mobile-native-source-android-N` fige le commit d'une livraison Android dès son début,
-`mobile-native-android-N` consigne sa soumission à Google Play et sert de base aux OTA,
-`mobile-native-ios-N` consigne la soumission du build Swift `N` à la revue Apple.
-Les tags communs `mobile-native-20` à `mobile-native-24` restent comme historique.
-
-## Nouveau build Android
+### Nouveau build Android
 
 Incrémenter la section `android` de `config/mobile-release.json`, `versionCode` et
 `versionName` de `android/app/build.gradle`, et écrire le changelog Android
@@ -50,15 +79,14 @@ des stores n'est garanti par cette automatisation.
 Un workflow vert peut ne rien livrer : consulter le résumé `Delivery` pour
 identifier `native`, `ota` ou `none` et le commit concerné. Sans nouvel incrément
 de version native ni correction compatible revue `mobile:ota`, aucun build
-n'est soumis. « Soumis », « approuvé » et « disponible dans le store » sont des
-états distincts ; les tags de livraison prouvent la soumission, pas sa validation.
+n'est soumis.
 
 Le bundle AAB est conservé 30 jours dans les artefacts GitHub, pas dans les releases
 publiques. Google Play est interrogé avant chaque nouvel upload pour réutiliser un
 `versionCode` déjà reçu. Un échec après upload mais avant soumission reste
 une erreur visible à examiner ; il n'est jamais présenté comme une livraison.
 
-## Correctifs compatibles sans nouveau téléchargement du store (Android seul)
+### Correctifs compatibles sans nouveau téléchargement du store (Android seul)
 
 Le build 20 introduit le client Capawesome Live Update, auto-hébergé sur GitHub
 Releases. Il faut donc installer cette version native une première fois.
@@ -67,13 +95,20 @@ Le mode manuel `ota` publie seulement un correctif compatible. Il ne se transfor
 jamais en build natif si le runtime requis manque. Un merge, même avec le label,
 ne publie rien automatiquement.
 
+Aucune OTA n'a été publiée à ce jour (aucune release `mobile-ota-N`) : la coquille Android
+embarque le build web de sa version Google Play (`webDir: 'dist'`, pas de `server.url`), son
+front reste donc celui de la 1.0.8 (25). Depuis le lot 7, le diff depuis
+`mobile-native-android-25` touche `ios/`, `package.json` et la configuration : le planificateur
+refuse toute OTA tant qu'une nouvelle version Google Play n'a pas fixé un nouveau runtime
+(`docs/mobile-swift/DECISION_ANDROID.md`).
+
 Une OTA ne vise qu'Android. Elle est refusée :
 
 - sur un runtime que la coquille iOS a aussi porté (build 24 ou moins) : le client ne
   compare que le bundle, la version et le build, le manifeste atteindrait donc les iPhone
   restés en 1.0.7 ;
-- dès qu'un fichier a changé sous `ios-native/`, `ios/`, `android/`, la configuration ou
-  les dépendances depuis le runtime `mobile-native-android-N` ;
+- dès qu'un fichier a changé sous `ios-native/`, `ios/` (y compris sa suppression au lot 7),
+  `android/`, la configuration ou les dépendances depuis le runtime `mobile-native-android-N` ;
 - pour iOS natif, dans tous les cas.
 
 Le label de PR `mobile:ota` est une décision de revue explicite : uniquement des

@@ -189,7 +189,7 @@ Source : `ios-native/Jolene/PrivacyInfo.xcprivacy`, manifeste de l'app Swift
 native, celle de la version 2.0.0 soumise le 27/11/2026. Relu le 28/11/2026 :
 22 types de données collectées, tous liés à l'utilisateur, aucun utilisé pour
 le pistage. Il est à cette date identique, octet pour octet, à
-`ios/App/App/PrivacyInfo.xcprivacy` (coquille Capacitor gelée à 1.0.7, plus
+`ios/App/App/PrivacyInfo.xcprivacy` (coquille Capacitor 1.0.7, retirée du dépôt au lot 7 et plus
 livrée sur iOS). Les réponses « Confidentialité de l'app » saisies dans App
 Store Connect n'ont pas été relues (`docs/mobile-swift/LOT6_PLAN.md` §3,
 action 4) ; rien n'a été modifié chez Apple.

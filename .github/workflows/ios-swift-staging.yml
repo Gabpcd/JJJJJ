@@ -2,11 +2,11 @@ name: iOS Swift — STAGING manuel
 
 # Première preuve STAGING du lot 0 (docs/PLAN_APP_NATIVE_SWIFT.md §4.8, §11 jours 6-7,
 # décision 6 de docs/mobile-swift/DECISIONS_LOT0.md). Reprend le mécanisme réel de
-# native-auth-staging.yml : dispatch manuel sur main avec SHA relu, environnement
+# native-auth-staging.yml (pilote, retiré au lot 7) : dispatch manuel sur main avec SHA relu, environnement
 # protégé `native-staging-auth`, clé publishable STAGING en variable de dépôt
 # (vars.JOLENE_NATIVE_STAGING_PUBLISHABLE_KEY), cohorte de deux identités TEST en
 # secret d'environnement (secrets.JOLENE_NATIVE_AUTH_COHORT_TEMP) validée par
-# mobile-native/scripts/auth-staging/policy.mjs. Aucune valeur n'est écrite dans le
+# scripts/mobile/auth-staging/policy.mjs (repris de mobile-native/ au lot 7). Aucune valeur n'est écrite dans le
 # dépôt : URL et clé sont surchargées sur la ligne de commande xcodebuild.
 
 on:
@@ -20,8 +20,8 @@ on:
 permissions:
   contents: read
 
-# Même groupe que native-auth-staging.yml : la cohorte TEST est partagée, un seul
-# cycle de session à la fois.
+# Même groupe que l'ancien native-auth-staging.yml (pilote, retiré au lot 7), nom conservé :
+# la cohorte TEST est partagée, un seul cycle de session à la fois.
 concurrency:
   group: native-auth-staging-single-cohort
   cancel-in-progress: false
@@ -59,8 +59,7 @@ jobs:
         with:
           node-version: '24'
       - name: Contrôles canaris hors réseau de la politique de cohorte
-        working-directory: mobile-native
-        run: node --test scripts/auth-staging/policy.node.test.mjs
+        run: node --test scripts/mobile/auth-staging/policy.test.mjs
       - name: Les tests StagingConnexionTests doivent exister (lot 0 semaine 2)
         run: |
           if ! grep -rqE "final class StagingConnexionTests\s*:\s*(XCTestCase|JoleneUITestCase)" ios-native/JoleneUITests/; then
@@ -93,8 +92,7 @@ jobs:
         with:
           node-version: '24'
       - name: Admettre le SHA exact, le projet TEST et la clé publishable (policy.mjs)
-        working-directory: mobile-native
-        run: node scripts/auth-staging/admit.mjs
+        run: node scripts/mobile/auth-staging/admit.mjs
       - name: Sélectionner Xcode 26.4.1 sans repli
         run: |
           sudo xcode-select -s "$JOLENE_XCODE_APP/Contents/Developer"
@@ -108,7 +106,7 @@ jobs:
           runtimes="$(xcrun simctl list runtimes --json)"
           devices="$(xcrun simctl list devices available --json)"
           udid="$(RUNTIMES="$runtimes" DEVICES="$devices" node --input-type=module -e '
-            import { selectIosCiSimulator } from "./mobile-native/scripts/ios-ci-toolchain.mjs";
+            import { selectIosCiSimulator } from "./scripts/mobile/ios-ci-toolchain.mjs";
             const { device } = selectIosCiSimulator(JSON.parse(process.env.RUNTIMES).runtimes, JSON.parse(process.env.DEVICES).devices, "iphone");
             process.stdout.write(device.udid);
           ')"
@@ -149,8 +147,7 @@ jobs:
           grep -E "error: |\*\* TEST BUILD" "$JOLENE_UI_OUTPUT/build-for-testing.log" | tail -n 40 || true
           grep -q "TEST BUILD SUCCEEDED" "$JOLENE_UI_OUTPUT/build-for-testing.log" || { echo "::error::build-for-testing Jolene-Staging a échoué (code $code)."; exit 1; }
       - name: Canal privé éphémère des deux identités TEST (validation policy.mjs, fichier 0600)
-        working-directory: mobile-native
-        run: node scripts/auth-staging/stage-input.mjs
+        run: node scripts/mobile/auth-staging/stage-input.mjs
         env:
           JOLENE_NATIVE_AUTH_COHORT: ${{ secrets.JOLENE_NATIVE_AUTH_COHORT_TEMP }}
       - name: Connexion réelle STAGING — StagingConnexionTests
@@ -166,7 +163,7 @@ jobs:
           # shellcheck disable=SC2016
           FICHIER="$fichier" node --input-type=module -e '
             import { readFileSync } from "node:fs";
-            import { parseCohort, sensitiveForms } from "./mobile-native/scripts/auth-staging/policy.mjs";
+            import { parseCohort, sensitiveForms } from "./scripts/mobile/auth-staging/policy.mjs";
             const cohort = parseCohort(readFileSync(process.env.FICHIER));
             for (const form of sensitiveForms(cohort)) process.stdout.write(`::add-mask::${form}\n`);
           '
@@ -205,7 +202,7 @@ jobs:
           # Seules les lignes de bilan XCTest sont publiées, après rédaction (policy.redact).
           LOG="$RUNNER_TEMP/staging-test.private.log" OUT="$JOLENE_UI_OUTPUT" node --input-type=module -e '
             import { readFileSync, writeFileSync } from "node:fs";
-            import { redact } from "./mobile-native/scripts/auth-staging/policy.mjs";
+            import { redact } from "./scripts/mobile/auth-staging/policy.mjs";
             const lignes = readFileSync(process.env.LOG, "utf8").split("\n").filter(l => /Test Case|Test Suite|\*\* TEST|error: /.test(l));
             const texte = redact(lignes.join("\n"), []);
             writeFileSync(process.env.OUT + "/xctest-excerpt.redacted.log", texte + "\n");
@@ -239,8 +236,7 @@ jobs:
           '
       - name: Effacer l'entrée privée même si le driver n'a pas démarré
         if: always()
-        working-directory: mobile-native
-        run: node scripts/auth-staging/stage-input.mjs cleanup
+        run: node scripts/mobile/auth-staging/stage-input.mjs cleanup
       - name: Exporter seulement le résumé et l'extrait rédigé
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -279,7 +275,7 @@ jobs:
           node --input-type=module -e '
             import { writeFileSync, appendFileSync } from "node:fs";
             import { randomUUID, randomBytes } from "node:crypto";
-            import { redact } from "./mobile-native/scripts/auth-staging/policy.mjs";
+            import { redact } from "./scripts/mobile/auth-staging/policy.mjs";
             const url = process.env.AUTH_URL, key = process.env.AUTH_PUBLISHABLE_KEY, ref = process.env.AUTH_PROJECT_REF;
             if (!/^sb_publishable_[A-Za-z0-9_-]{16,}$/.test(key)) { console.error("Clé publishable STAGING absente ou invalide."); process.exit(1); }
             if (url !== `https://${ref}.supabase.co` || ref !== "mejpriaetwgtcstbgfid") { console.error("Seul STAGING est autorisé."); process.exit(1); }

@@ -3,7 +3,7 @@ name: iOS Swift — TestFlight interne
 # Livraison TestFlight de l'app Swift (ios-native/), testeurs internes uniquement.
 # Jamais de soumission à la revue Apple, jamais de testeurs externes, jamais de mise en vente.
 # La soumission à la revue d'un build envoyé ici passe par ios-native-app-store.yml (lot 6) ;
-# la coquille Capacitor iOS (ios/, 1.0.7) est gelée et mobile-delivery.yml ne livre plus qu'Android.
+# la coquille Capacitor iOS (ios/, 1.0.7) est retirée au lot 7 (docs/mobile-swift/LOT7.md) et mobile-delivery.yml ne livre plus qu'Android.
 # Mode d'emploi, numérotation et gardes : docs/mobile-swift/TESTFLIGHT.md.
 
 on:
@@ -182,7 +182,7 @@ jobs:
           xcodebuild -exportArchive \
             -archivePath "$RUNNER_TEMP/Jolene.xcarchive" \
             -exportPath "$RUNNER_TEMP/ios-export" \
-            -exportOptionsPlist ios/ExportOptions-AppStore.plist \
+            -exportOptionsPlist ios-native/ExportOptions-AppStore.plist \
             > "$RUNNER_TEMP/logs/export.log" 2>&1 \
             || { tail -n 40 "$RUNNER_TEMP/logs/export.log"; echo "::error::xcodebuild -exportArchive a échoué."; exit 1; }
           ipa="$(find "$RUNNER_TEMP/ios-export" -maxdepth 1 -name '*.ipa' -print)"

@@ -235,12 +235,12 @@ Critères de sortie :
 
 ### Lot 7 : nettoyage (environ 1 semaine, après un cycle de production stable de 2.x)
 
-Périmètre : suppression de `ios/` (projet Xcode Capacitor, `ios/App/CapApp-SPM/Package.swift`, `ios/debug.xcconfig`), déplacement de `ExportOptions-AppStore.plist` sous `ios-native/` ; `capacitor.config.ts`, dépendances Capacitor et wrappers `src/lib` conservés pour Android seul avec commentaire de périmètre ; docs périmées archivées avec en-tête « périmé, voir docs/mobile-swift/ » ; `docs/MOBILE_DELIVERY.md` scindé iOS Swift / Android Capacitor ; suppression de `mobile-native/` de main après tag d'archive ; suppression des workflows `native-*.yml` ; mémo Android.
+Périmètre : suppression de `ios/` (projet Xcode Capacitor, `ios/App/CapApp-SPM/Package.swift`, `ios/debug.xcconfig`), déplacement de `ExportOptions-AppStore.plist` sous `ios-native/` ; `capacitor.config.ts`, dépendances Capacitor et wrappers `src/lib` conservés pour Android seul avec commentaire de périmètre ; docs périmées archivées avec en-tête « périmé, voir docs/mobile-swift/ » ; `docs/MOBILE_DELIVERY.md` scindé iOS Swift / Android Capacitor ; suppression de `mobile-native/` de main après tag d'archive ; suppression des workflows `native-*.yml` ; mémo Android. *(Réalisé le 2026-12-08 : `docs/mobile-swift/LOT7.md` (retraits, tags d'archive, retour arrière) ; scripts du pilote encore utilisés par la CI Swift repris sous `scripts/mobile/`.)*
 
 Critères de sortie :
 - `mobile-delivery.yml` fonctionne séparément pour iOS Swift et Android Capacitor.
 - CI web inchangée verte ; aucune référence à `ios/App` dans `scripts/`.
-- Décision Android consignée.
+- Décision Android consignée. *(Fait le 2026-12-08 : `docs/mobile-swift/DECISION_ANDROID.md`, maintien de la coquille Capacitor.)*
 
 ## 6. Continuité store
 

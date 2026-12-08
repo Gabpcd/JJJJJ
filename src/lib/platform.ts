@@ -1,4 +1,4 @@
-import { Capacitor } from '@capacitor/core';
+import { Capacitor } from '@capacitor/core'; // Périmètre de la coquille Capacitor : Android seul depuis le lot 7 (iOS = app Swift ios-native/, docs/mobile-swift/LOT7.md). Les branches iOS servent Safari iOS et le retour arrière.
 import { toast } from 'sonner';
 import { activeEditableField, keepNativeFieldVisible } from './nativeKeyboardViewport';
 

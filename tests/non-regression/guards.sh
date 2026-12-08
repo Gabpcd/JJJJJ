@@ -118,9 +118,11 @@ fi
 
 echo "── Garde-fou 9 : mentions d’autorisation iOS exigées par les SDK natifs"
 # Les SDK natifs doivent avoir leurs purpose strings avant toute ouverture du
-# sélecteur système. Camera.getPhoto(source: Photos) exige notamment les trois
-# mentions caméra/photothèque, sinon Capacitor échoue avant d’afficher le picker.
-IOS_PLIST="ios/App/App/Info.plist"
+# sélecteur système (caméra, photothèque, position), sinon le sélecteur échoue
+# avant de s’afficher. Depuis le lot 7, l’app iOS livrée est l’app Swift
+# (ios-native/) : la coquille Capacitor iOS (ios/) est retirée, voir
+# docs/mobile-swift/LOT7.md. Les cinq mentions restent exigées sur l’app Swift.
+IOS_PLIST="ios-native/Jolene/Info.plist"
 MISSING_IOS_PURPOSE=0
 for key in \
   NSLocationWhenInUseUsageDescription \
@@ -182,7 +184,7 @@ else
   FAIL=1
 fi
 
-echo "── Garde-fou 15 : versions mobiles alignées par plateforme (Android, iOS Swift, coquille iOS gelée)"
+echo "── Garde-fou 15 : versions mobiles alignées par plateforme (Android, iOS Swift, coquille iOS retirée au lot 7)"
 if node scripts/check-mobile-build-alignment.mjs; then
   echo "   OK"
 else

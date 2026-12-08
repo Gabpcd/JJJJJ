@@ -1,3 +1,7 @@
+// Périmètre : Android seul depuis le lot 7. L'app iOS livrée est l'app Swift (ios-native/) ;
+// la coquille Capacitor iOS (ios/) et @capacitor/ios sont retirés (docs/mobile-swift/LOT7.md,
+// tag archive/ios-capacitor). `npx cap sync` ne synchronise que les plateformes dont le dossier
+// existe : il ne touche plus qu'android/.
 import type { CapacitorConfig } from '@capacitor/cli';
 import { KeyboardResize } from '@capacitor/keyboard';
 import { readFileSync } from 'node:fs';
@@ -45,6 +49,8 @@ const config: CapacitorConfig = {
     },
   },
   ios: {
+    // Inerte depuis le lot 7 (plus de dossier ios/) ; conservé pour le retour arrière décrit
+    // dans docs/mobile-swift/LOT7.md et gardé par src/test/mobile-shell.test.ts.
     // AuthLayout applique déjà env(safe-area-inset-*). Le réglage automatique
     // d'UIScrollView les ajoutait une seconde fois sur les iPhone Dynamic Island.
     contentInset: 'never',

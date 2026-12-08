@@ -1,6 +1,6 @@
 # Store readiness — préparation App Store et Play Store
 
-> **PÉRIMÉ (vérifié le 01/11/2026).** Ce document décrit l'état d'août 2026.
+> **Périmé — voir docs/mobile-swift/** (la coquille Capacitor iOS (`ios/`) est retirée du dépôt au lot 7, `docs/mobile-swift/LOT7.md`). Vérifié le 01/11/2026 : ce document décrit l'état d'août 2026.
 > L'application est publiée depuis sur les deux stores sous le compte
 > gabrielle@jolene.app : iOS 1.0.7 (24) READY_FOR_DISTRIBUTION et Android
 > 1.0.7 (24) PUBLISHED d'après le workflow `mobile-store-status` du 07/10/2026,

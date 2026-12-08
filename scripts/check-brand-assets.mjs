@@ -81,7 +81,7 @@ for (const relativePath of forbiddenLegacyFiles) {
 for (const directory of [
   'public',
   'resources',
-  'ios/App/App/Assets.xcassets',
+  'ios-native/Jolene/Assets.xcassets',
   'android/app/src/main/res',
 ]) {
   for (const path of walk(join(root, directory))) {
@@ -95,7 +95,7 @@ for (const directory of [
 for (const directory of [
   'public',
   'resources',
-  'ios/App/App/Assets.xcassets',
+  'ios-native/Jolene/Assets.xcassets',
   'android/app/src/main/res',
 ]) {
   for (const path of walk(join(root, directory))) {

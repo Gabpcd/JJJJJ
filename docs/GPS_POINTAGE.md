@@ -113,7 +113,7 @@ en natif :
 - Plugin Permissions runtime mieux géré
 
 Permissions déjà déclarées :
-- `ios/App/App/Info.plist` : `NSLocationWhenInUseUsageDescription`
+- `ios-native/Jolene/Info.plist` (app Swift ; la coquille Capacitor iOS `ios/` est retirée au lot 7) : `NSLocationWhenInUseUsageDescription`
 - `android/app/src/main/AndroidManifest.xml` : `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`
 
 ## Litige & contestation

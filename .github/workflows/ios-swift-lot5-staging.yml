@@ -155,7 +155,7 @@ jobs:
           runtimes="$(xcrun simctl list runtimes --json)"
           devices="$(xcrun simctl list devices available --json)"
           udid="$(RUNTIMES="$runtimes" DEVICES="$devices" node --input-type=module -e '
-            import { selectIosCiSimulator } from "./mobile-native/scripts/ios-ci-toolchain.mjs";
+            import { selectIosCiSimulator } from "./scripts/mobile/ios-ci-toolchain.mjs";
             const { device } = selectIosCiSimulator(JSON.parse(process.env.RUNTIMES).runtimes, JSON.parse(process.env.DEVICES).devices, "iphone");
             process.stdout.write(device.udid);
           ')"

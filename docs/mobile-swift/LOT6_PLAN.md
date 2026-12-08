@@ -172,7 +172,7 @@ aurait été une promesse, pas une preuve. Ce qu'il faut faire :
   CI n'utilise aujourd'hui que « iPhone 17 » et « iPad (A16) » : le second n'est pas un 13 pouces, et
   l'acceptation du format du premier n'a pas été vérifiée. La présence des deux autres simulateurs sur
   le runner est à vérifier.
-- **Un contrôle des dimensions** des PNG (`mobile-native/scripts/png-dimensions.mjs`, déjà repris par la
+- **Un contrôle des dimensions** des PNG (`scripts/mobile/png-dimensions.mjs` depuis le lot 7, déjà repris par la
   CI) avant de les proposer au téléversement.
 - **Des écrans qui montrent l'app en usage** (A1, 2.3.3) : tableau de bord, recherche, détail d'une
   mission, Mes missions, pointage, revenus ; pas l'écran de connexion.
