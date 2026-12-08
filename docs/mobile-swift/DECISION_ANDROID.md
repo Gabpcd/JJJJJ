@@ -28,15 +28,64 @@ qualitatifs suffisent à la décision :
   `mobile-native-source-android-25` et `mobile-native-android-25`).
 - **Aucune mise à jour OTA n'a jamais été publiée** : le dépôt n'a aucune release GitHub, alors que le
   client lit les archives signées sous `releases/download/` (`src/lib/mobileUpdates.ts`).
-- **Le planificateur refuse aujourd'hui toute OTA** : `scripts/mobile/delivery-plan.mjs` exige un build
-  store dès que le diff depuis `mobile-native-android-25` touche `ios`, `ios-native`, `android`,
-  `package.json`, `package-lock.json`, `capacitor.config.ts`, `config`, `vite.config.ts` ou
-  `scripts/mobile`, ou un fichier hors de `src/`, `public/`, `tests/`, `e2e/`, `docs/`. C'est le cas
-  sur `main` depuis le lot 6, et ce lot en ajoute.
-- Conséquence : les utilisateurs Android gardent le front du 25/11 face au serveur à jour. Une évolution
-  qui touche à la fois le serveur et `src/` (par exemple #1206) n'atteint Android qu'au prochain build
-  Google Play ; la compatibilité de l'ancien front avec le nouveau serveur se vérifie parcours par
-  parcours.
+- **Le planificateur refuse toute OTA depuis le 25/11/2026, pas depuis le lot 7.** Le mode `ota` de
+  `scripts/mobile/delivery-plan.mjs` part de la base `mobile-native-android-N` (N = `versionCode` de
+  `config/mobile-release.json`). Il rend `none` sans soumission Google Play consignée pour ce N, ou si
+  le commit lancé n'est pas le merge d'une PR étiquetée `mobile:ota`. Il refuse ensuite, en erreur, dès
+  qu'une de ces trois conditions est vraie depuis la base :
+  1. **chemin natif, de configuration ou de dépendance modifié** : `ios`, `ios-native`, `android`,
+     `package.json`, `package-lock.json`, `capacitor.config.ts`, `config`, `vite.config.ts`,
+     `scripts/mobile` ;
+  2. **fichier modifié hors du front** : hors de `src/`, `public/`, `tests/`, `e2e/`, `docs/` (par
+     exemple `supabase/`, `.github/`, `fastlane/`, `scripts/`), ou dont le chemin contient `auth`,
+     `inscription`, `connexion`, `consent`, `cgu`, `legal`, `payment`, `paiement`, `escrow`, `stripe`,
+     `sepa`, `mobileUpdates` ou `NativeUpdateReady` (casse ignorée) ;
+  3. **commit sans revue OTA** : un commit de premier parent qui touche `src/` ou `public/` sans être le
+     merge d'une PR étiquetée `mobile:ota`.
+
+  Depuis `mobile-native-android-25`, les trois sont vraies. Le premier commit de `main` après la 1.0.8,
+  #1185 (25/11/2026), touche `ios-native/` (condition 1) et `.github/` (condition 2) ; #1188, le même
+  jour, touche `src/` sans l'étiquette (condition 3). Le lot 7 n'a ajouté que des chemins à la
+  condition 1 (`ios/`, `package.json`, `package-lock.json`, `capacitor.config.ts`). Avec la condition 2,
+  une seule évolution serveur ou CI mergée après la base suffit à bloquer toute OTA jusqu'à la version
+  Google Play suivante.
+- Conséquence : les utilisateurs Android gardent le front du 25/11 face au serveur à jour, jusqu'à la
+  1.0.9 (26), préparée le 08/12/2026. Une évolution qui touche à la fois le serveur et `src/` (par
+  exemple #1206) n'atteint Android qu'au prochain build Google Play ; la compatibilité de l'ancien front
+  avec le nouveau serveur se vérifie parcours par parcours (inventaire ci-dessous).
+
+### Inventaire : front de la 1.0.8 face au serveur du 08/12/2026
+
+Méthode : appels du front au tag `mobile-native-android-25` (`src/` hors tests : RPC, tables en
+lecture et en écriture, fonctions edge, stockage), comparés au diff `supabase/` depuis ce tag (huit
+migrations du 25/11 au 28/11, toutes enregistrées en production, aucune autre depuis) et relus en
+lecture seule sur la production le 08/12/2026 (`has_function_privilege`, `has_table_privilege`,
+`has_column_privilege`, `pg_get_function_result`, déclencheurs, fonctions edge actives). Seuls les
+fichiers du front modifiés depuis le tag peuvent se comporter autrement que le site actuel ; les autres
+sont identiques sur `main`.
+
+| Parcours | Appel de la 1.0.8 | Changement serveur | Effet sur la 1.0.8 | Classement |
+|---|---|---|---|---|
+| Établissement : « Alerter le pool d'urgence » (`DetailMission`) | `fn_creer_notification`, une par soignant | EXECUTE retiré à `authenticated` (#1206, migration `20261128150000`) ; lu en production : `has_function_privilege('authenticated', …)` faux | refus non lu par l'écran : aucune notification dans l'application ; e-mail et SMS partent encore ; l'écran affiche « N soignants alertés ». La notification automatique à la création d'une mission urgente (`trg_auto_notify_mission_urgente`) n'est pas touchée | **cassé** |
+| Établissement : publication ou modification d'une mission salariée ou TOUS (`FormulaireMission`) | `fn_creer_mission_multi_jours_v4`, `fn_modifier_mission_etablissement_v5` | verrou différé du taux horaire minimal (#1188, migration `20261125120000`) ; le champ de la 1.0.8 accepte un taux sous ce plancher | mission non enregistrée, message du serveur affiché tel quel ; aucun état incohérent | dégradé |
+| Administration : relance du mandat de facturation (`AdminMandatsFacturation`) | `fn_creer_notification` | même retrait | e-mail envoyé, notification absente, l'écran affiche un envoi partiel | dégradé (administrateur) |
+| Soignant et établissement : contestation d'une présence (`PanneauContestation`) | `fn_creer_notification` après `fn_ouvrir_litige_rate_limited` | même retrait | refus ignoré ; l'autre partie reste notifiée par `trg_notifier_creation_litige` (présent, actif) ; seule la notification en double disparaît | sans effet |
+| Soignant : classement (`ClassementSoignants`) | `fn_top_soignants` | type de retour changé (#1206) : ni identifiant ni nombre d'évaluations, nom réduit à l'initiale | la page ne lit que les colonnes restantes, le rang est calculé côté client ; même affichage que le site | sans effet |
+| Missions de revue des stores et cohorte de test (#1198) ; suppression du compte soignant (#1200, #1207) | missions, `delete-account` | politique RESTRICTIVE limitée à `REVUE_STORE`, corps de fonctions serveur | rien ne change pour un compte réel ; code du front identique à `main` | sans effet |
+
+Le reste : toutes les autres RPC appelées existent et restent exécutables par `authenticated` ; le
+schéma de production n'a retiré ni colonne ni droit de table depuis le tag (diff de
+`supabase/schema/public.sql`) ; les fonctions edge appelées sont actives ; les compartiments de stockage
+existent. Les textes de la 1.0.8 gardent les mentions remplacées par #1188 (signature électronique,
+article de la DPAE, minimum du champ de taux) : pas un appel refusé, corrigé par la 1.0.9.
+
+Refus antérieurs à la 1.0.8, identiques sur le site actuel : `fn_calculer_bfa_safe` (`WidgetBFA`, non
+monté), `fn_admission_otp_signature_recette` (staging seul), `qr_codes_mission` (`QRPointageEtab`, non
+monté), `calendar_events_sync` (page non routée), sans effet ; et l'écriture directe dans
+`notifications` (aucun droit INSERT pour `authenticated`) de `BlocContratTravailMission` (dépôt du
+contrat de travail : le soignant ne reçoit pas la notification dans l'application, l'e-mail part) et
+d'`AdminImpayees` (relance d'impayé : envoi affiché partiel). Ces deux derniers parcours sont cassés
+sur le site comme dans l'app ; suivi à ouvrir hors de la 1.0.9.
 
 ## 3. Les trois options
 
@@ -70,7 +119,8 @@ elle a été construite du 01/11 au 27/11/2026 (le plan prévoyait environ 25 se
   L'autre voie est de rétablir un chemin OTA : après un nouveau build Google Play qui sert de runtime
   de base, revoir le planificateur pour ne compter comme natif, côté Android, que ce qui change le
   runtime Android (aujourd'hui, une modification sous `ios-native/`, `config/` ou `scripts/mobile/`
-  bloque aussi l'OTA Android) ; suivi à ouvrir, hors de ce lot. S'y ajoutent les montées de
+  bloque aussi l'OTA Android, comme tout fichier modifié hors du front, `supabase/` et `.github/`
+  compris : conditions 1 et 2 du §2) ; suivi à ouvrir, hors de ce lot. S'y ajoutent les montées de
   version Capacitor et des plugins (8.x aujourd'hui), le niveau d'API cible exigé chaque année par
   Google Play (`targetSdkVersion` 36 aujourd'hui) et la compatibilité des pages mémoire de 16 Ko
   exigée pour les mises à jour à partir du 01/02/2027, non vérifiée à ce jour (`LOT6_PLAN.md` §4).
@@ -100,7 +150,9 @@ pas encore. B a un coût réel (une version Google Play pour chaque évolution d
 qu'aucune OTA ne peut partir), mais ce coût est proportionnel à l'usage et ne crée aucun code de plus.
 L'effort est mieux placé sur ce qui reste ouvert : recette sur iPhone des liens universels et du push
 de production, mesure du crash-free, audit de connexion de l'app Swift (`LOT7.md` §6), et un build
-Android de resynchronisation dès qu'une évolution du front doit atteindre les utilisateurs Android.
+Android de resynchronisation dès qu'une évolution du front doit atteindre les utilisateurs Android. Le
+premier est la 1.0.9 (26), préparée le 08/12/2026 : elle embarque le front de `main` et rétablit
+l'alerte du pool d'urgence, cassée sur la 1.0.8 (inventaire du §2).
 
 Conséquences : interdiction maintenue d'ajouter un plugin natif Android sans décision écrite ; gardes
 `isNative()` du web conservées ; flows Maestro consultables au tag `archive/mobile-native-pilote` comme
