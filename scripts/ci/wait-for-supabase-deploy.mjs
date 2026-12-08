@@ -7,6 +7,11 @@ const DEPLOY_WORKFLOW_NAME = 'Deploy Supabase (migrations + edge functions)';
 const DEFAULT_MAX_WAIT_MS = 20 * 60 * 1000;
 const DEFAULT_POLL_INTERVAL_MS = 15 * 1000;
 const NULL_SHA = /^0+$/;
+// L'API compare ne liste jamais plus de 300 fichiers, sans pagination. L'API
+// d'un commit pagine ses fichiers par 300, jusqu'à 3 000.
+const COMPARE_FILES_LIMIT = 300;
+const COMMIT_FILES_PAGE = 300;
+const COMMIT_FILES_LIMIT = 3000;
 
 function requiredEnv(env, name) {
   const value = env[name]?.trim();
@@ -48,6 +53,30 @@ export function deployPathWasChanged(files) {
   ));
 }
 
+// Liste complète des fichiers d'un push dont la comparaison est tronquée :
+// union des fichiers de chacun de ses commits (sur-ensemble du diff net, donc
+// prudente). null si elle ne peut pas être complète (commits non tous listés,
+// ou commit au-delà de la limite de l'API) : l'appelant attend alors par prudence.
+export async function listAllPushFiles({ fetchImpl, apiUrl, repository, token, comparison }) {
+  const commits = Array.isArray(comparison.commits) ? comparison.commits : [];
+  if (commits.length === 0 || comparison.total_commits !== commits.length) return null;
+  const files = [];
+  for (const { sha } of commits) {
+    for (let page = 1; ; page += 1) {
+      const commit = await githubJson(
+        fetchImpl,
+        `${apiUrl}/repos/${repository}/commits/${sha}?per_page=${COMMIT_FILES_PAGE}&page=${page}`,
+        token,
+      );
+      const pageFiles = Array.isArray(commit.files) ? commit.files : [];
+      files.push(...pageFiles);
+      if (pageFiles.length < COMMIT_FILES_PAGE) break;
+      if (page * COMMIT_FILES_PAGE >= COMMIT_FILES_LIMIT) return null;
+    }
+  }
+  return files;
+}
+
 export async function waitForSupabaseDeploy({
   env = process.env,
   fetchImpl = globalThis.fetch,
@@ -77,7 +106,10 @@ export async function waitForSupabaseDeploy({
 
   // deploy-supabase.yml est déclenché par paths. Un push purement frontend ne
   // crée donc volontairement aucun run du même SHA et n'a rien à attendre.
-  // Si GitHub tronque la liste à 300 fichiers, on attend par prudence.
+  // Si la comparaison est tronquée à 300 fichiers, la liste complète est relue
+  // commit par commit ; on n'attend par prudence que si elle reste incomplète
+  // (incident du 08/12/2026 : #1210, 303 fichiers sans chemin Supabase, avait
+  // fait échouer Non-régression et Playwright sur main après 20 min d'attente).
   let requiresDeploy = NULL_SHA.test(beforeSha);
   if (!requiresDeploy) {
     const comparison = await githubJson(
@@ -86,7 +118,17 @@ export async function waitForSupabaseDeploy({
       token,
     );
     const files = Array.isArray(comparison.files) ? comparison.files : [];
-    requiresDeploy = files.length >= 300 || deployPathWasChanged(files);
+    if (files.length < COMPARE_FILES_LIMIT) {
+      requiresDeploy = deployPathWasChanged(files);
+    } else {
+      const allFiles = await listAllPushFiles({ fetchImpl, apiUrl, repository, token, comparison });
+      if (allFiles === null) {
+        log.log(`Liste des fichiers de ${headSha} incomplète au-delà de ${COMPARE_FILES_LIMIT}: attente par prudence.`);
+        requiresDeploy = true;
+      } else {
+        requiresDeploy = deployPathWasChanged(allFiles);
+      }
+    }
   }
 
   if (!requiresDeploy) {

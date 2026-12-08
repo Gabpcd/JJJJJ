@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -30,6 +31,8 @@ beforeEach(async () => {
       }));
       if (process.env.TEST_MODE === 'network') throw new Error(process.env.TEST_CANARY);
       if (process.env.TEST_MODE === 'malformed') return new Response(process.env.TEST_CANARY + '{', { status: 200 });
+      if (process.env.TEST_MODE === 'unauthorized') return new Response(process.env.TEST_CANARY, { status: 401 });
+      if (process.env.TEST_MODE === 'unavailable') return new Response(process.env.TEST_CANARY, { status: 503 });
       return new Response(JSON.stringify([
         { name: 'anon', api_key: process.env.TEST_CANARY + '-anon' },
         { name: 'service_role', api_key: process.env.TEST_CANARY + '-service' },
@@ -72,6 +75,19 @@ describe('sorties publiques de la résolution des accès staging', () => {
     expect(JSON.parse(await readFile(path.join(directory, 'fetch-receipt.json'), 'utf8'))).toEqual({
       called: true, stagingOnly: true, syntheticAuthorization: true,
     });
+  });
+
+  it.each([
+    ['unauthorized', 'STAGING_API_ENV_FAILED HTTP 401 (jeton STAGING_SUPABASE_ACCESS_TOKEN refusé : à renouveler dans Supabase, Account, Access Tokens)'],
+    ['unavailable', 'STAGING_API_ENV_FAILED HTTP 503'],
+  ])('ne publie que le code HTTP du refus %s, jamais le corps de la réponse', (mode, attendu) => {
+    const result = run(mode);
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr.trim()).toBe(attendu);
+    expect(result.stdout + result.stderr).not.toContain(canary);
+    expect(readFileSync(envFile, { encoding: 'utf8', flag: 'a+' })).toBe('');
   });
 
   it('conserve le protocole add-mask puis GITHUB_ENV sur le chemin nominal synthétique', async () => {

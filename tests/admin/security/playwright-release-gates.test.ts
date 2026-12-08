@@ -553,6 +553,88 @@ describe('gate déploiement Supabase main', () => {
     expect(String(fetchImpl.mock.calls[2][0])).toContain('branch=main&event=push');
   });
 
+  describe('comparaison tronquée à 300 fichiers (incident #1210 du 08/12/2026)', () => {
+    const sha = 'a'.repeat(40);
+    const env = {
+      GITHUB_TOKEN: 'token-test',
+      GITHUB_REPOSITORY: 'Gabpcd/JJJJJ',
+      GITHUB_SHA: sha,
+      GITHUB_EVENT_BEFORE: 'b'.repeat(40),
+      SUPABASE_DEPLOY_MAX_WAIT_MS: '1000',
+      SUPABASE_DEPLOY_POLL_INTERVAL_MS: '10',
+    };
+    const fichiers = (n: number, prefixe: string) =>
+      Array.from({ length: n }, (_, i) => ({ filename: `${prefixe}/f${i}.ts` }));
+    const routeur = (routes: Array<[RegExp, unknown]>) => vi.fn(async (url: string) => {
+      const route = routes.find(([motif]) => motif.test(String(url)));
+      if (!route) throw new Error(`URL inattendue : ${url}`);
+      return jsonResponse(route[1]);
+    });
+    const lancer = (fetchImpl: ReturnType<typeof vi.fn>) => {
+      let clock = 0;
+      return waitForSupabaseDeploy({
+        env,
+        fetchImpl,
+        sleep: async (milliseconds: number) => { clock += milliseconds; },
+        now: () => clock,
+        log: { log: vi.fn() },
+      });
+    };
+
+    it('relit les fichiers du commit au-delà de 300 et n’attend rien sans chemin Supabase', async () => {
+      const fetchImpl = routeur([
+        [/\/compare\//, { files: fichiers(300, 'ios'), commits: [{ sha }], total_commits: 1 }],
+        [/\/commits\/a+\?per_page=300&page=1$/, { files: fichiers(300, 'ios') }],
+        [/\/commits\/a+\?per_page=300&page=2$/, { files: fichiers(3, 'docs') }],
+      ]);
+
+      await lancer(fetchImpl);
+
+      expect(fetchImpl).toHaveBeenCalledTimes(3);
+      expect(fetchImpl.mock.calls.some(([url]) => /actions\/workflows/.test(String(url)))).toBe(false);
+    });
+
+    it('attend le déploiement quand un chemin Supabase n’apparaît qu’après les 300 premiers fichiers', async () => {
+      const fetchImpl = routeur([
+        [/\/compare\//, { files: fichiers(300, 'ios'), commits: [{ sha }], total_commits: 1 }],
+        [/\/commits\/a+\?per_page=300&page=1$/, { files: fichiers(300, 'ios') }],
+        [/\/commits\/a+\?per_page=300&page=2$/, { files: [{ filename: 'supabase/migrations/20261208.sql' }] }],
+        [/\/actions\/workflows\/deploy-supabase\.yml$/, { id: 99, name: 'Deploy Supabase (migrations + edge functions)' }],
+        [/\/actions\/workflows\/99\/runs/, { workflow_runs: [{ id: 100, head_sha: sha, status: 'completed', conclusion: 'success' }] }],
+      ]);
+
+      await lancer(fetchImpl);
+
+      expect(fetchImpl.mock.calls.some(([url]) => /actions\/workflows\/99\/runs/.test(String(url)))).toBe(true);
+    });
+
+    it('attend par prudence si tous les commits du push ne sont pas listés', async () => {
+      const fetchImpl = routeur([
+        [/\/compare\//, { files: fichiers(300, 'ios'), commits: [{ sha }], total_commits: 251 }],
+        [/\/actions\/workflows\/deploy-supabase\.yml$/, { id: 99, name: 'Deploy Supabase (migrations + edge functions)' }],
+        [/\/actions\/workflows\/99\/runs/, { workflow_runs: [] }],
+      ]);
+
+      await expect(lancer(fetchImpl)).rejects.toThrow(/Aucun déploiement Supabase réussi/);
+      expect(fetchImpl.mock.calls.some(([url]) => /\/commits\/a+\?/.test(String(url)))).toBe(false);
+    });
+
+    it('attend par prudence au-delà des 3 000 fichiers que l’API d’un commit sait lister', async () => {
+      const fetchImpl = routeur([
+        [/\/compare\//, { files: fichiers(300, 'ios'), commits: [{ sha }], total_commits: 1 }],
+        [/\/commits\/a+\?per_page=300&page=\d+$/, { files: fichiers(300, 'ios') }],
+        [/\/actions\/workflows\/deploy-supabase\.yml$/, { id: 99, name: 'Deploy Supabase (migrations + edge functions)' }],
+        [/\/actions\/workflows\/99\/runs/, { workflow_runs: [{ id: 100, head_sha: sha, status: 'completed', conclusion: 'success' }] }],
+      ]);
+
+      await lancer(fetchImpl);
+
+      const pagesLues = fetchImpl.mock.calls.filter(([url]) => /\/commits\/a+\?/.test(String(url))).length;
+      expect(pagesLues).toBe(10);
+      expect(fetchImpl.mock.calls.some(([url]) => /actions\/workflows\/99\/runs/.test(String(url)))).toBe(true);
+    });
+  });
+
   it('teste réellement le schéma PROD après le deploy du même SHA', () => {
     const deployGateIndex = validateWorkflow.indexOf('node scripts/ci/wait-for-supabase-deploy.mjs');
     const schemaGuardIndex = validateWorkflow.indexOf('npm run test:schema');
