@@ -103,14 +103,17 @@ toute OTA depuis `mobile-native-android-25` dès le premier commit de `main` qui
 (#1185, 25/11/2026, qui touche `ios-native/` et `.github/`), pas depuis le lot 7. Conditions
 exactes et inventaire de compatibilité du front de la 1.0.8 : `docs/mobile-swift/DECISION_ANDROID.md` §2.
 
-Une OTA ne vise qu'Android. La base est le tag `mobile-native-android-N`, N étant le `versionCode`
-de `config/mobile-release.json` au commit lancé. Le mode `ota` rend `none` sans soumission Google
-Play consignée pour ce N, ou si le commit lancé n'est pas le merge d'une PR étiquetée `mobile:ota`.
-Il est ensuite refusé, en erreur (`scripts/mobile/delivery-plan.mjs`) :
+Une OTA ne vise qu'Android : iOS natif est refusé avant tout contrôle, dans tous les modes. La
+base est le tag `mobile-native-android-N`, N étant le `versionCode` de `config/mobile-release.json`
+au commit lancé. Dans l'ordre de `scripts/mobile/delivery-plan.mjs`, le mode `ota` :
 
-- sur un runtime que la coquille iOS a aussi porté (build 24 ou moins) : le client ne
-  compare que le bundle, la version et le build, le manifeste atteindrait donc les iPhone
-  restés en 1.0.7 ;
+1. rend `none` sans soumission Google Play consignée pour ce N ;
+2. est refusé, en erreur, sur un runtime que la coquille iOS a aussi porté (build 24 ou moins) :
+   le client ne compare que le bundle, la version et le build, le manifeste atteindrait donc les
+   iPhone restés en 1.0.7 (sans objet depuis la 1.0.8) ;
+3. rend `none` si le commit lancé n'est pas le merge d'une PR étiquetée `mobile:ota` ;
+4. est enfin refusé, en erreur, dans chacun des cas suivants.
+
 - **chemin natif, de configuration ou de dépendance** : un fichier modifié depuis la base sous
   `ios/` (y compris sa suppression au lot 7), `ios-native/`, `android/`, `config/`,
   `scripts/mobile/`, ou `package.json`, `package-lock.json`, `capacitor.config.ts`,
@@ -122,8 +125,7 @@ Il est ensuite refusé, en erreur (`scripts/mobile/delivery-plan.mjs`) :
   Une seule évolution serveur ou CI mergée après la base bloque donc toute OTA jusqu'à la
   version Google Play suivante ;
 - **sans revue OTA** : un commit de premier parent depuis la base qui touche `src/` ou `public/`
-  sans être le merge d'une PR étiquetée `mobile:ota` ;
-- pour iOS natif, dans tous les cas.
+  sans être le merge d'une PR étiquetée `mobile:ota`.
 
 Le label de PR `mobile:ota` est une décision de revue explicite : uniquement des
 correctifs compatibles et des ajustements visuels, sans nouvelle fonctionnalité.
