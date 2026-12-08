@@ -36,8 +36,16 @@ beforeEach(async () => {
       if (process.env.TEST_MODE === 'unavailable') return new Response(process.env.TEST_CANARY, { status: 503 });
       if (process.env.TEST_MODE === 'shape') return new Response(JSON.stringify({ message: process.env.TEST_CANARY }), { status: 200 });
       if (process.env.TEST_MODE === 'newkeys') return new Response(JSON.stringify([
-        { name: 'publishable', api_key: process.env.TEST_CANARY + '-pub' },
-        { name: 'secret', api_key: process.env.TEST_CANARY + '-sec' },
+        { name: 'default', type: 'publishable', api_key: process.env.TEST_CANARY + '-pub' },
+        { name: 'default', type: 'secret', api_key: process.env.TEST_CANARY + '-sec' },
+      ]), { status: 200 });
+      if (process.env.TEST_MODE === 'disabledlegacy') return new Response(JSON.stringify([
+        { name: 'anon', type: 'legacy', disabled: true, api_key: process.env.TEST_CANARY + '-anon' },
+        { name: 'service_role', type: 'legacy', disabled: true, api_key: process.env.TEST_CANARY + '-service' },
+      ]), { status: 200 });
+      if (process.env.TEST_MODE === 'newline') return new Response(JSON.stringify([
+        { name: 'anon', type: 'legacy', api_key: process.env.TEST_CANARY + '\\n-anon' },
+        { name: 'service_role', type: 'legacy', api_key: process.env.TEST_CANARY + '-service' },
       ]), { status: 200 });
       return new Response(JSON.stringify([
         { name: 'anon', api_key: process.env.TEST_CANARY + '-anon' },
@@ -48,19 +56,22 @@ beforeEach(async () => {
 });
 afterEach(async () => { await rm(directory, { recursive: true, force: true }); });
 
-function run(mode: string) {
+function run(mode: string, overrides: Record<string, string | undefined> = {}) {
+  const env: Record<string, string | undefined> = {
+    STAGING_SUPABASE_PROJECT_REF: 'mejpriaetwgtcstbgfid',
+    STAGING_SUPABASE_ACCESS_TOKEN: `${canary}-access`,
+    GITHUB_ENV: envFile,
+    TEST_CANARY: canary,
+    TEST_MODE: mode,
+    TEST_FETCH_RECEIPT: path.join(directory, 'fetch-receipt.json'),
+    ...overrides,
+  };
+  for (const key of Object.keys(env)) if (env[key] === undefined) delete env[key];
   return spawnSync(process.execPath, ['--import', pathToFileURL(preload).href, script], {
     cwd: directory,
     encoding: 'utf8', timeout: 10_000,
     // Deliberately do not inherit process.env or any production secret.
-    env: {
-      STAGING_SUPABASE_PROJECT_REF: 'mejpriaetwgtcstbgfid',
-      STAGING_SUPABASE_ACCESS_TOKEN: `${canary}-access`,
-      GITHUB_ENV: envFile,
-      TEST_CANARY: canary,
-      TEST_MODE: mode,
-      TEST_FETCH_RECEIPT: path.join(directory, 'fetch-receipt.json'),
-    },
+    env: env as NodeJS.ProcessEnv,
   });
 }
 
@@ -74,7 +85,8 @@ describe('sorties publiques de la résolution des accès staging', () => {
     ['forbidden', 'HTTP 403 : jeton STAGING_SUPABASE_ACCESS_TOKEN sans droit sur le projet staging'],
     ['unavailable', 'HTTP 503'],
     ['shape', 'réponse inattendue (pas une liste de clés)'],
-    ['newkeys', 'clés anon ou service_role absentes de la réponse (anon : non, service_role : non, 2 clé(s) reçue(s))'],
+    ['newkeys', 'clés legacy anon ou service_role absentes ou désactivées sur le projet staging (anon : non, service_role : non ; reçues : legacy 0, publishable 1, secret 1, autre 0, dont désactivées 0). Réactiver les clés legacy du staging (Settings, API Keys) ou migrer les scripts staging vers les clés publishable et secret'],
+    ['disabledlegacy', 'clés legacy anon ou service_role absentes ou désactivées sur le projet staging (anon : non, service_role : non ; reçues : legacy 2, publishable 0, secret 0, autre 0, dont désactivées 2). Réactiver les clés legacy du staging (Settings, API Keys) ou migrer les scripts staging vers les clés publishable et secret'],
   ])('ferme l’erreur %s par son libellé fixe, sans extrait, message ni pile', async (mode, libelle) => {
     if (mode === 'filesystem') {
       // EISDIR would otherwise expose this synthetic path in its exception.
@@ -92,6 +104,30 @@ describe('sorties publiques de la résolution des accès staging', () => {
     expect(JSON.parse(await readFile(path.join(directory, 'fetch-receipt.json'), 'utf8'))).toEqual({
       called: true, stagingOnly: true, syntheticAuthorization: true,
     });
+  });
+
+  it.each([
+    ['projet absent', { STAGING_SUPABASE_PROJECT_REF: undefined }, 'secret STAGING_SUPABASE_PROJECT_REF absent ou différent du staging Jolene'],
+    ['projet production', { STAGING_SUPABASE_PROJECT_REF: 'flripxtsyegjshnhzjkz' }, 'secret STAGING_SUPABASE_PROJECT_REF absent ou différent du staging Jolene'],
+    ['jeton absent', { STAGING_SUPABASE_ACCESS_TOKEN: undefined }, 'secret STAGING_SUPABASE_ACCESS_TOKEN absent'],
+    ['GITHUB_ENV absent', { GITHUB_ENV: undefined }, 'fichier GITHUB_ENV absent'],
+  ])('refuse avant tout appel réseau : %s', async (_cas, overrides, libelle) => {
+    const result = run('normal', overrides);
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr.trim()).toBe(`STAGING_API_ENV_FAILED : ${libelle}`);
+    expect(result.stdout + result.stderr).not.toContain(canary);
+    await expect(readFile(path.join(directory, 'fetch-receipt.json'), 'utf8')).rejects.toThrow();
+  });
+
+  it('refuse une clé à saut de ligne avant tout masquage, sans jamais l’imprimer', () => {
+    const result = run('newline');
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe('');
+    expect(result.stderr.trim()).toBe('STAGING_API_ENV_FAILED : valeur de STAGING_SUPABASE_ANON_KEY invalide');
+    expect(result.stdout + result.stderr).not.toContain(canary);
+    expect(readFileSync(envFile, 'utf8')).toBe('STAGING_SUPABASE_URL=https://mejpriaetwgtcstbgfid.supabase.co\n');
   });
 
   it('conserve le protocole add-mask puis GITHUB_ENV sur le chemin nominal synthétique', async () => {

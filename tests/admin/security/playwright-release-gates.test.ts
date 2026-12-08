@@ -659,6 +659,34 @@ describe('gate déploiement Supabase main', () => {
       expect(appelsRuns(fetchImpl).length).toBeGreaterThan(0);
     });
 
+    it('attend par prudence si le dossier des migrations manque à la nouvelle tête (liste incomplète)', async () => {
+      const fetchImpl = routeur([
+        [/\/contents\/supabase\?ref=b+$/, supabase()],
+        [/\/contents\/supabase\?ref=a+$/, supabase().filter(({ name }) => name !== 'migrations')],
+        [/\/contents\/\.github\/workflows\?ref=[ab]+$/, workflows()],
+        deployWorkflow,
+        runReussi,
+      ]);
+
+      await lancer(fetchImpl);
+
+      expect(appelsRuns(fetchImpl)).toHaveLength(1);
+    });
+
+    it('attend par prudence si la nouvelle tête est illisible', async () => {
+      const fetchImpl = routeur([
+        [/\/contents\/supabase\?ref=b+$/, supabase()],
+        [/\/contents\/\.github\/workflows\?ref=b+$/, workflows()],
+        [/\/contents\/supabase\?ref=a+$/, 404],
+        deployWorkflow,
+        runReussi,
+      ]);
+
+      await lancer(fetchImpl);
+
+      expect(appelsRuns(fetchImpl)).toHaveLength(1);
+    });
+
     it('attend par prudence si une entrée n’a pas de SHA', async () => {
       const fetchImpl = routeur([
         [/\/contents\/supabase\?ref=b+$/, [{ name: 'migrations' }]],

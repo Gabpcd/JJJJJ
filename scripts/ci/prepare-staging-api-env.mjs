@@ -44,10 +44,17 @@ try {
   echec('réponse illisible');
 }
 if (!Array.isArray(keys)) echec('réponse inattendue (pas une liste de clés)');
-const anon = keys.find(k => k?.name === 'anon')?.api_key;
-const service = keys.find(k => k?.name === 'service_role')?.api_key;
+// Une clé désactivée n'est jamais retenue.
+const active = keys.filter(k => k && k.disabled !== true);
+const anon = active.find(k => k.name === 'anon')?.api_key;
+const service = active.find(k => k.name === 'service_role')?.api_key;
 if (!anon || !service) {
-  echec(`clés anon ou service_role absentes de la réponse (anon : ${anon ? 'oui' : 'non'}, service_role : ${service ? 'oui' : 'non'}, ${keys.length} clé(s) reçue(s))`);
+  // Seuls des compteurs par type connu sont publiés, jamais un nom ni une valeur de clé.
+  const types = ['legacy', 'publishable', 'secret'];
+  const compte = type => keys.filter(k => k?.type === type).length;
+  const autres = keys.length - types.reduce((total, type) => total + compte(type), 0);
+  const desactivees = keys.filter(k => k?.disabled === true).length;
+  echec(`clés legacy anon ou service_role absentes ou désactivées sur le projet staging (anon : ${anon ? 'oui' : 'non'}, service_role : ${service ? 'oui' : 'non'} ; reçues : legacy ${compte('legacy')}, publishable ${compte('publishable')}, secret ${compte('secret')}, autre ${autres}, dont désactivées ${desactivees}). Réactiver les clés legacy du staging (Settings, API Keys) ou migrer les scripts staging vers les clés publishable et secret`);
 }
 const vars = {
   STAGING_SUPABASE_URL: `https://${ref}.supabase.co`,

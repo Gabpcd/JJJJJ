@@ -13,6 +13,9 @@ export const DEPLOY_TRIGGERS = [
   ['supabase', ['migrations', 'functions', 'config.toml']],
   ['.github/workflows', [DEPLOY_WORKFLOW_FILE]],
 ];
+// Entrées toujours présentes dans ce dépôt : leur absence à la nouvelle tête signale
+// une liste incomplète (au-delà de 1 000 entrées par dossier) plutôt qu'une suppression.
+const ALWAYS_PRESENT = new Set(['supabase/migrations', 'supabase/functions', `.github/workflows/${DEPLOY_WORKFLOW_FILE}`]);
 
 function requiredEnv(env, name) {
   const value = env[name]?.trim();
@@ -49,7 +52,7 @@ async function githubJson(fetchImpl, url, token) {
 // chaque dossier (arbre) ou fichier (blob), null s'il n'existe pas. Deux empreintes
 // égales ⇔ contenu identique : c'est le diff net entre l'ancienne et la nouvelle
 // tête, celui qu'évalue le filtre `paths`, sans limite de fichiers ni de commits.
-export async function deployFingerprint({ fetchImpl, apiUrl, repository, token, sha }) {
+export async function deployFingerprint({ fetchImpl, apiUrl, repository, token, sha, requireAll = false }) {
   const fingerprint = {};
   for (const [folder, names] of DEPLOY_TRIGGERS) {
     const entries = await githubJson(
@@ -62,6 +65,9 @@ export async function deployFingerprint({ fetchImpl, apiUrl, repository, token, 
       const entry = entries.find((candidate) => candidate?.name === name);
       if (entry && typeof entry.sha !== 'string') throw new Error(`SHA de ${folder}/${name} absent au commit ${sha}.`);
       fingerprint[`${folder}/${name}`] = entry ? entry.sha : null;
+      if (!entry && requireAll && ALWAYS_PRESENT.has(`${folder}/${name}`)) {
+        throw new Error(`${folder}/${name} absent au commit ${sha}.`);
+      }
     }
   }
   return fingerprint;
@@ -105,7 +111,7 @@ export async function waitForSupabaseDeploy({
   if (!requiresDeploy) {
     try {
       const before = await deployFingerprint({ fetchImpl, apiUrl, repository, token, sha: beforeSha });
-      const after = await deployFingerprint({ fetchImpl, apiUrl, repository, token, sha: headSha });
+      const after = await deployFingerprint({ fetchImpl, apiUrl, repository, token, sha: headSha, requireAll: true });
       const changed = Object.keys(after).filter((path) => before[path] !== after[path]);
       requiresDeploy = changed.length > 0;
       if (requiresDeploy) log.log(`Chemins de déploiement Supabase modifiés : ${changed.join(', ')}.`);
