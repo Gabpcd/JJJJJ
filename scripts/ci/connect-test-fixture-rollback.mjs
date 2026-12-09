@@ -10,10 +10,12 @@ import { newManifest, validateManifest, validateSnapshot, readOnlySql, PROJECT }
 import { catalogueSqlFixture, snapshotSql, literal } from './connect-test-fixture-sql.mjs';
 
 export const SEED_SHA256='57dd7f97e8cc7c0996a108abe51c62cbdf5a0218e775ddb14558c9badc4020ab';
-// Read-only review 2026-10-16: docs/recettes/2026-10-16-catalogue-fixture-connect.md.
-// Exact deployed metadata after the seven reviewed migrations and closed V2.
-// The earlier SMS reconciliation remains recorded separately. No automatic repin.
-export const REVIEWED_CATALOGUE=Object.freeze({routines:'487105aa42c50a5127ad408d5b62a249',triggers:'3d6ef14ab83acb02a8ca0df3bc36231d',columns:'b715fc97721c97f9a788b8cdc45a5e09'});
+// Read-only review 2026-12-09: docs/recettes/2026-10-16-catalogue-fixture-connect.md,
+// « Recalage du 9 décembre 2026 ». Every change since the 2026-10-16 lock is traced to
+// versioned migrations, the honoraires STAGE supplement or Supabase Auth/Storage, and
+// docs/recettes/2026-12-09-recalage-catalogue-connect.sql rebuilds the old lock exactly.
+// No automatic repin: the next staging migration is refused until a new review.
+export const REVIEWED_CATALOGUE=Object.freeze({routines:'dbd53600ca5b597db92bda7237845218',triggers:'709edc8129a153cb20cd34b35815907f',columns:'79d1a31741f690a651a66f1abce9f767'});
 const ROOT=fileURLToPath(new URL('../../',import.meta.url));
 const ENDPOINT=`https://api.supabase.com/v1/projects/${PROJECT}/database/query`;
 const sha=value=>createHash('sha256').update(value).digest('hex');
