@@ -152,14 +152,18 @@ async function privateDirectory(path) {
 export async function executePreparation({manifest:m,contract:c,env,seed,local,fetcher=fetch,save=async()=>{}}) {
   checkContract(c,m,seed);
   requireThat(local?.sha===c.sourceSha&&local.clean===true,'TRUSTED_SOURCE_REQUIRED');
-  requireThat(['STAGING_SUPABASE_ACCESS_TOKEN','STAGING_SUPABASE_SERVICE_ROLE_KEY','STAGING_SUPABASE_ANON_KEY'].every(k=>typeof env[k]==='string'&&env[k].length>10)
+  // Clés publishable/secret (sb_…) : en-tête apikey seulement ; un Bearer ne porte qu'un jeton de session.
+  requireThat(typeof env.STAGING_SUPABASE_ACCESS_TOKEN==='string'&&env.STAGING_SUPABASE_ACCESS_TOKEN.length>10
+    &&/^sb_secret_[A-Za-z0-9_-]{16,}$/.test(env.STAGING_SUPABASE_SECRET_KEY??'')&&/^sb_publishable_[A-Za-z0-9_-]{16,}$/.test(env.STAGING_SUPABASE_PUBLISHABLE_KEY??'')
     &&/^(?:sk|rk)_test_[A-Za-z0-9]+$/.test(env.STRIPE_TEST_SECRET_KEY??''),'TEST_CREDENTIALS_REQUIRED');
-  const request=async(scope,path,{method='GET',body,idempotencyKey,account,token}={})=>{
+  const request=async(scope,path,{method='GET',body,idempotencyKey,account,token,publique=false}={})=>{
     let base,headers;
     if(scope==='management'){base=MANAGEMENT;headers={Authorization:`Bearer ${env.STAGING_SUPABASE_ACCESS_TOKEN}`};}
     else if(scope==='github'){base='https://api.github.com/repos/Gabpcd/JJJJJ';headers={Accept:'application/vnd.github+json','User-Agent':'Jolene-connect-test-fixture'};}
     else if(scope==='stripe'){base='https://api.stripe.com/v1';headers={Authorization:`Bearer ${env.STRIPE_TEST_SECRET_KEY}`,'Stripe-Version':'2026-02-25.clover',...(idempotencyKey?{'Idempotency-Key':idempotencyKey}:{}),...(account?{'Stripe-Account':account}:{})};}
-    else {base=ORIGIN;headers={apikey:env.STAGING_SUPABASE_ANON_KEY,Authorization:`Bearer ${token??env.STAGING_SUPABASE_SERVICE_ROLE_KEY}`};}
+    else {base=ORIGIN;requireThat(token===undefined||typeof token==='string'&&token.length>20&&!/^sb_/.test(token),'SESSION_TOKEN_ONLY');
+      headers=token!==undefined?{apikey:env.STAGING_SUPABASE_PUBLISHABLE_KEY,Authorization:`Bearer ${token}`}
+        :{apikey:publique?env.STAGING_SUPABASE_PUBLISHABLE_KEY:env.STAGING_SUPABASE_SECRET_KEY};}
     try {
       const response=await fetcher(base+path,{method,redirect:'error',signal:AbortSignal.timeout(55000),headers:{...headers,'Content-Type':scope==='stripe'?'application/x-www-form-urlencoded':'application/json'},
         ...(body===undefined?{}:{body:scope==='stripe'?new URLSearchParams(body).toString():JSON.stringify(body)})});
@@ -215,7 +219,7 @@ export async function executePreparation({manifest:m,contract:c,env,seed,local,f
   await step('link',async()=>{await snapshot('seeded');const r=await query(transactionSql(m,c.catalogue,linkSql(m.sql,customer,account)),false);requireThat(r?.linked===true,'LINK_RECEIPT');return r;});
   await snapshot(m.steps.generate?'generated':'seeded');
   await step('generate',async()=>{
-    const auth=await request('auth','/auth/v1/token?grant_type=password',{method:'POST',token:env.STAGING_SUPABASE_ANON_KEY,body:{email:m.members[0].email,password:m.members[0].password}});
+    const auth=await request('auth','/auth/v1/token?grant_type=password',{method:'POST',publique:true,body:{email:m.members[0].email,password:m.members[0].password}});
     validateAuth(auth.user,m.members[0],m);requireThat(typeof auth.access_token==='string'&&auth.access_token.length>20,'GENERATOR_AUTH');
     const r=m.steps.seed.result,start=new Date(`${r.periodeDebut}T00:00:00Z`),end=new Date(`${r.periodeFin}T00:00:00Z`);
     requireThat(start.getUTCDay()===1&&end.getUTCDay()===0&&+end-+start===6*86400000&&+end<Date.now(),'SEED_PERIOD');

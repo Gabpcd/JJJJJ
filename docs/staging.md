@@ -61,8 +61,7 @@ lecture par le workflow staging pour dumper le schéma :
 | `STAGING_SUPABASE_ACCESS_TOKEN` | `sbp_...` | Dashboard Supabase → Account → Access Tokens → Generate |
 | `STAGING_SUPABASE_DB_PASSWORD` | `********` | Dashboard staging → Project Settings → Database → Connection string |
 | `STAGING_SUPABASE_URL` | `https://mejpriaetwgtcstbgfid.supabase.co` | Dashboard staging → Project Settings → API |
-| `STAGING_SUPABASE_ANON_KEY` | `eyJhbG...` | Dashboard staging → Project Settings → API → anon public |
-| `STAGING_SUPABASE_SERVICE_ROLE_KEY` | `eyJhbG...` | Dashboard staging → Project Settings → API → service_role (secret) |
+| *(aucun secret de clé API)* | — | Depuis le 08/12/2026, les jobs staging ne lisent plus de clé `anon` ni `service_role` en secret GitHub. `scripts/ci/prepare-staging-api-env.mjs` lit les clés **publishable** et **secret** nommées `default` du staging par l'API de gestion (`/api-keys?reveal=true`, avec `STAGING_SUPABASE_ACCESS_TOKEN`), les masque dans le journal et les expose aux étapes suivantes sous `STAGING_SUPABASE_PUBLISHABLE_KEY` et `STAGING_SUPABASE_SECRET_KEY`. Ces clés ne vont que dans l'en-tête `apikey`, jamais en `Authorization: Bearer` (seul un jeton de session utilisateur y va). Créer ou réactiver les clés : Dashboard staging → Settings → API Keys → Publishable and secret API keys. Plan de bascule de la production : `docs/MIGRATION_CLES_API_SUPABASE.md`. |
 | `PLAYWRIGHT_TEST_PASSWORD` → `LOAD_TEST_PASSWORD` | Secret privé existant, jamais copié dans le dépôt | Le workflow load-tests injecte ce secret GitHub dans `LOAD_TEST_PASSWORD`. Toute rotation staging exige une synchronisation dédiée des fixtures ; le présent correctif ne le modifie pas. |
 
 ### 2. Lancer le bootstrap staging
@@ -143,8 +142,10 @@ ne permettent de lever sa suspension.
 
 ## Sécurité
 
-- Le service_role key staging **ne doit JAMAIS être commité** ni utilisé côté
-  browser. Uniquement dans secrets GitHub Actions.
+- La clé secret staging (`sb_secret_…`) **ne doit JAMAIS être commitée**, ni
+  imprimée dans un journal Actions (public), ni utilisée côté navigateur
+  (Supabase la refuse d'ailleurs avec un User-Agent de navigateur). Elle n'est
+  lue qu'à l'exécution par l'API de gestion, puis masquée (`::add-mask::`).
 - L'URL staging peut être partagée publiquement (rien de sensible) — mais
   préférer la garder discrète pour éviter le scraping.
 - Pas de production data ⇒ pas de risque RGPD si une fuite arrive.
@@ -172,7 +173,8 @@ désactiver/ré-écrire vers no-op pour ne pas polluer les mesures de tests.
 | `psql: password authentication failed` | `STAGING_SUPABASE_DB_PASSWORD` wrong | Re-copier depuis Dashboard staging → Settings → Database → Reset password si oublié |
 | `supabase db dump` fail sur prod | `SUPABASE_DB_PASSWORD` (prod) erroné | Vérifier secret prod, pas staging |
 | Edge fn deploy fail "permission denied" | `STAGING_SUPABASE_ACCESS_TOKEN` insuffisant | Régénérer un token avec scope full |
-| k6 fail "401 Unauthorized" | `STAGING_SUPABASE_ANON_KEY` faux | Re-copier depuis dashboard staging → API |
+| k6 fail "401 Unauthorized" | Clé publishable `default` du staging absente ou désactivée | Le job « Résoudre les accès du staging » nomme la cause ; recréer ou réactiver la clé (Settings → API Keys) |
+| « projet staging en pause » au job de résolution des accès | Projet gratuit mis en pause après une période d'inactivité | Dashboard Supabase → projet staging → Restore project, puis relancer le job |
 | Scenario D fail "playwright-etab non seedé" | Step "Re-execute playwright seed migration" a planté | Re-run deploy-staging — vérifier que la migration 20260503050000 finit OK |
 | Scénario F suspendu | Lot facturable et transports non isolés | Conserver le refus ; préparer un banc dédié, sans seed/reset/cron global |
 | `duplicate key violates unique constraint` au step apply schema | Staging déjà bootstrap — re-run sans `reset_first` | Lancer avec `reset_first=true` pour partir propre |

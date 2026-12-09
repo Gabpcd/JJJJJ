@@ -114,7 +114,7 @@ export async function executeAuthOnlyPreparation({manifest:m,contract:c,env,loca
   requireThat(Object.keys(m.steps).length===0,'AUTH_ONLY_NO_RETRY');
   requireThat(typeof save==='function','AUTH_ONLY_CHECKPOINT_REQUIRED');
   requireThat(typeof env.STAGING_SUPABASE_ACCESS_TOKEN==='string'&&env.STAGING_SUPABASE_ACCESS_TOKEN.length>10
-    &&typeof env.STAGING_SUPABASE_SERVICE_ROLE_KEY==='string'&&env.STAGING_SUPABASE_SERVICE_ROLE_KEY.length>10
+    &&/^sb_secret_[A-Za-z0-9_-]{16,}$/.test(env.STAGING_SUPABASE_SECRET_KEY??'')
     &&typeof env.GITHUB_TOKEN==='string'&&env.GITHUB_TOKEN.length>10&&!env.STRIPE_TEST_SECRET_KEY,'AUTH_ONLY_CREDENTIALS');
   const request=async(kind,path,body)=>{
     const management=kind==='management',github=kind==='github';
@@ -122,9 +122,10 @@ export async function executeAuthOnlyPreparation({manifest:m,contract:c,env,loca
     const method=body===undefined?'GET':'POST';
     requireThat(method!=='POST'||management&&path==='/database/query'||!management&&!github&&path==='/auth/v1/admin/users','AUTH_ONLY_ENDPOINT');
     try {
-      const token=management?env.STAGING_SUPABASE_ACCESS_TOKEN:github?env.GITHUB_TOKEN:env.STAGING_SUPABASE_SERVICE_ROLE_KEY;
       const base=management?MANAGEMENT:github?'https://api.github.com/repos/Gabpcd/JJJJJ':ORIGIN;
-      const response=await fetcher(base+path,{method,redirect:'error',signal:AbortSignal.timeout(30000),headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json',...(management||github?{}:{apikey:token})},...(body===undefined?{}:{body:JSON.stringify(body)})});
+      // La clé secret (sb_secret_…) n'est pas un JWT : en-tête apikey seulement, jamais en Bearer.
+      const auth=management?{Authorization:`Bearer ${env.STAGING_SUPABASE_ACCESS_TOKEN}`}:github?{Authorization:`Bearer ${env.GITHUB_TOKEN}`}:{apikey:env.STAGING_SUPABASE_SECRET_KEY};
+      const response=await fetcher(base+path,{method,redirect:'error',signal:AbortSignal.timeout(30000),headers:{...auth,'Content-Type':'application/json'},...(body===undefined?{}:{body:JSON.stringify(body)})});
       requireThat(response.ok&&!response.redirected,'AUTH_ONLY_HTTP_UNCERTAIN');
       const value=await response.text();requireThat(Buffer.byteLength(value)<2_000_000,'AUTH_ONLY_RESPONSE_SIZE');return JSON.parse(value);
     }catch(error){if(error instanceof Refusal)throw error;throw new Refusal('AUTH_ONLY_TRANSPORT_UNCERTAIN');}

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { MOTIF_CLE_PUBLISHABLE, enTetesProjet } from './cles-api-supabase.mjs';
 
 export const STAGING_REF = 'mejpriaetwgtcstbgfid';
 export const STAGING_URL = `https://${STAGING_REF}.supabase.co`;
@@ -267,7 +268,8 @@ export async function executerFixtures({ action, env = process.env, fetchImpl = 
     log(`Nettoyage confirmé : 0 mission et 0 établissement du run ${config.runId} restants.`);
     return result;
   }
-  if (!env.STAGING_SUPABASE_ANON_KEY) throw new Error('Clé anonyme staging requise pour vérifier le vrai parcours public.');
+  // Format vérifié avant le manifeste et le SQL : une clé invalide ne laisse aucune fixture en base.
+  if (!MOTIF_CLE_PUBLISHABLE.test(env.STAGING_SUPABASE_PUBLISHABLE_KEY ?? '')) throw new Error('Clé publishable staging requise pour vérifier le vrai parcours public.');
   const manifest = creerManifeste(config);
   mkdirSync(dirname(config.manifestPath), { recursive: true });
   // Écrit avant le réseau. Un HTTP ambigu n’efface jamais les IDs à nettoyer.
@@ -275,7 +277,8 @@ export async function executerFixtures({ action, env = process.env, fetchImpl = 
   const [result] = await requete(sqlPreparation(manifest));
   if (result?.missions_preparees !== config.count || result?.etablissements_prepares !== manifest.etabs.length) throw new Error('Quantité de fixtures non confirmée.');
   const response = await fetchImpl(`${STAGING_URL}/rest/v1/rpc/fn_missions_publiques_recherche`, {
-    method: 'POST', headers: { apikey: env.STAGING_SUPABASE_ANON_KEY, Authorization: `Bearer ${env.STAGING_SUPABASE_ANON_KEY}`, 'Content-Type': 'application/json' },
+    // Parcours public : clé publishable dans apikey seulement, sans Bearer (ce n'est pas un JWT).
+    method: 'POST', headers: { ...enTetesProjet(env.STAGING_SUPABASE_PUBLISHABLE_KEY), 'Content-Type': 'application/json' },
     body: '{}', signal: AbortSignal.timeout(15_000),
   });
   if (!response.ok) throw new Error(`Catalogue public de recette inaccessible (HTTP ${response.status}).`);

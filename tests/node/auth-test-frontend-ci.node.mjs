@@ -40,7 +40,9 @@ const env=()=>({GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'workflow_dispatch',GITH
   GITHUB_TOKEN:'github-secret-canary-never-export',RECIPIENT_PUBLIC_KEY:publicPem,RECIPIENT_SHA256:fingerprint,
   STAGING_SUPABASE_ACCESS_TOKEN:'management-secret-canary-never-export'});
 const local={sha:mainSha,clean:true};
-const resolvedKeys={STAGING_SUPABASE_ANON_KEY:'anon-secret-canary-never-export',STAGING_SUPABASE_SERVICE_ROLE_KEY:'service-secret-canary-never-export'};
+const resolvedKeys={STAGING_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_anon-secret-canary-never-export',STAGING_SUPABASE_SECRET_KEY:'sb_secret_service-secret-canary-never-export'};
+const pub=(api_key=resolvedKeys.STAGING_SUPABASE_PUBLISHABLE_KEY,extra={})=>({name:'default',type:'publishable',api_key,...extra});
+const sec=(api_key=resolvedKeys.STAGING_SUPABASE_SECRET_KEY,extra={})=>({name:'default',type:'secret',api_key,...extra});
 
 test('fresh frontend manifest contains exactly two different Auth TEST intentions without a business role or seed',()=>{
   const m=manifest(),other=manifest();
@@ -147,8 +149,9 @@ function harness(m,options={}) {
       }else assert.fail(`Forbidden management endpoint ${u.pathname}`);
     }else {
       assert.equal(u.origin,`https://${PROJECT}.supabase.co`);
-      assert.equal(init.headers.Authorization,`Bearer ${resolvedKeys.STAGING_SUPABASE_SERVICE_ROLE_KEY}`);
-      assert.equal(init.headers.apikey,resolvedKeys.STAGING_SUPABASE_SERVICE_ROLE_KEY);
+      // Clé secret dans apikey seulement : ce n'est pas un JWT, jamais un Bearer.
+      assert.equal(init.headers.Authorization,undefined);
+      assert.equal(init.headers.apikey,resolvedKeys.STAGING_SUPABASE_SECRET_KEY);
       if(u.pathname==='/auth/v1/admin/users'&&init.method==='POST') {
         const body=JSON.parse(init.body),actor=m.members.find(x=>x.id===body.id);assert.ok(actor);
         assert.deepEqual(Object.keys(body).sort(),['app_metadata','email','email_confirm','id','password']);
@@ -301,8 +304,8 @@ function management(options={}) {
     else if(url===`${base}/database/query`) {
       const body=JSON.parse(init.body);assert.match(body.query,/^BEGIN READ ONLY;/);assert.match(body.query,/ROLLBACK;$/);
       value=[{receipt:options.catalogue??catalogue()}];
-    }else if(url===`${base}/api-keys`)value=options.rows??[
-      {name:'anon',api_key:resolvedKeys.STAGING_SUPABASE_ANON_KEY},{name:'service_role',api_key:resolvedKeys.STAGING_SUPABASE_SERVICE_ROLE_KEY},
+    }else if(url===`${base}/api-keys?reveal=true`)value=options.rows??[
+      {name:'anon',type:'legacy',api_key:'legacy-anon-ignored'},pub(),sec(),sec('sb_secret_other-named-key-ignored',{name:'ci'}),
     ];
     else assert.fail(`Forbidden management endpoint ${new URL(url).pathname}`);
     return {ok:true,redirected:false,text:async()=>options.invalidJson?'private-provider-body-canary':JSON.stringify(value)};
@@ -353,20 +356,18 @@ test('fixed staging identity, hooks and catalogue are verified before API key re
     {catalogue:{...catalogue(),queuedRequests:1}},
   ]) {
     const refused=ciRunner({management:change,prepare:async()=>assert.fail('A refused preflight must not prepare actors')});
-    await assert.rejects(runAuthOnlyCi(refused.args));assert.ok(!refused.mgmt.calls.some(x=>x.url.endsWith('/api-keys')));
+    await assert.rejects(runAuthOnlyCi(refused.args));assert.ok(!refused.mgmt.calls.some(x=>x.url.includes('/api-keys')));
     assert.equal(refused.summaries.at(-1).preparationAttempted,false);
   }
 });
 
 test('API key resolution rejects missing, duplicate and shared provider keys without inherited-key fallback',async()=>{
   assert.deepEqual(await resolveStagingApiKeys(env(),management().fetcher),resolvedKeys);
-  for(const rows of [[],[{name:'anon',api_key:resolvedKeys.STAGING_SUPABASE_ANON_KEY}],
-    [{name:'service_role',api_key:resolvedKeys.STAGING_SUPABASE_SERVICE_ROLE_KEY}],
-    [{name:'anon',api_key:'same-private-key'},{name:'service_role',api_key:'same-private-key'}],
-    [{name:'anon',api_key:resolvedKeys.STAGING_SUPABASE_ANON_KEY},{name:'anon',api_key:'duplicate-anon-private-key'},
-      {name:'service_role',api_key:resolvedKeys.STAGING_SUPABASE_SERVICE_ROLE_KEY}],
-    [{name:'anon',api_key:resolvedKeys.STAGING_SUPABASE_ANON_KEY},{name:'service_role',api_key:resolvedKeys.STAGING_SUPABASE_SERVICE_ROLE_KEY},
-      {name:'service_role',api_key:'duplicate-service-private-key'}],
+  for(const rows of [[],[pub()],[sec()],
+    [{name:'anon',type:'legacy',api_key:'legacy-anon-private-key'},{name:'service_role',type:'legacy',api_key:'legacy-service-private-key'}],
+    [pub(),pub('sb_publishable_duplicate-anon-private-key'),sec()],
+    [pub(),sec(),sec('sb_secret_duplicate-service-private-key')],
+    [pub(undefined,{disabled:true}),sec()],[pub(),sec('sb_secret_masked\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7\u00b7')],
   ])await assert.rejects(resolveStagingApiKeys({...env(),...resolvedKeys},management({rows}).fetcher));
   for(const options of [{failure:true},{failure:'api-keys'},{invalidJson:true}])
     await assert.rejects(resolveStagingApiKeys(env(),management(options).fetcher),error=>!error.message.includes('private-provider-body'));
@@ -376,7 +377,7 @@ test('CI encrypts both actor intentions before each real preparer POST; all cred
   let executed;
   const r=ciRunner({prepare:async args=>{
     assert.deepEqual(args.env,{STAGING_SUPABASE_ACCESS_TOKEN:env().STAGING_SUPABASE_ACCESS_TOKEN,
-      STAGING_SUPABASE_SERVICE_ROLE_KEY:resolvedKeys.STAGING_SUPABASE_SERVICE_ROLE_KEY,GITHUB_TOKEN:env().GITHUB_TOKEN});
+      STAGING_SUPABASE_SECRET_KEY:resolvedKeys.STAGING_SUPABASE_SECRET_KEY,GITHUB_TOKEN:env().GITHUB_TOKEN});
     executed=harness(args.manifest,{beforeRequest:async(url,init,state)=>{
       if(url.endsWith('/auth/v1/admin/users')&&init.method==='POST') {
         const checkpoint=openAuthOnlyJournal(r.checkpoints.at(-1),privatePem,fingerprint);
@@ -397,7 +398,7 @@ test('CI encrypts both actor intentions before each real preparer POST; all cred
   }
   for(const actor of opened.manifest.members)for(const privateValue of [actor.id,actor.email,actor.password,actor.intention])assert.ok(!publicFiles.includes(privateValue));
   assert.ok(r.summaries.every(value=>Object.values(value).every(x=>typeof x==='boolean'||Number.isSafeInteger(x))));
-  assert.equal(r.args.env.STAGING_SUPABASE_SERVICE_ROLE_KEY,undefined);assert.equal(r.args.env.STAGING_SUPABASE_ANON_KEY,undefined);
+  assert.equal(r.args.env.STAGING_SUPABASE_SECRET_KEY,undefined);assert.equal(r.args.env.STAGING_SUPABASE_PUBLISHABLE_KEY,undefined);
 });
 
 test('failed CI checkpoint stops the next effect and uncertain provider failure preserves its encrypted intent with confirmed count only',async()=>{
@@ -457,9 +458,9 @@ test('versioned readiness stays closed until review evidence, and manual workflo
   assert.match(workflow,/AUTH_ONLY_FRONTEND_V1\) node scripts\/ci\/auth-test-frontend-ci\.mjs check-auth-only/);
   const authStep=workflow.slice(workflow.lastIndexOf('- name:',workflow.indexOf('run: node scripts/ci/auth-test-frontend-ci.mjs run-auth-only')),
     workflow.indexOf('- name: Conserver'));
-  assert.match(authStep,/if: inputs\.purpose == 'AUTH_ONLY_FRONTEND_V1'/);assert.doesNotMatch(authStep,/STRIPE|ANON_KEY|SERVICE_ROLE_KEY/);
+  assert.match(authStep,/if: inputs\.purpose == 'AUTH_ONLY_FRONTEND_V1'/);assert.doesNotMatch(authStep,/STRIPE|ANON_KEY|SERVICE_ROLE_KEY|PUBLISHABLE_KEY|SUPABASE_SECRET_KEY/);
   assert.ok(workflow.indexOf('node --test')<workflow.indexOf('secrets.STAGING_SUPABASE_ACCESS_TOKEN'));
-  assert.doesNotMatch(workflow,/secrets\.STAGING_SUPABASE_SERVICE_ROLE_KEY|secrets\.STAGING_SUPABASE_ANON_KEY|GITHUB_ENV|manifest\.private|journal\.private|recipient_private/);
+  assert.doesNotMatch(workflow,/secrets\.STAGING_SUPABASE_(?:SERVICE_ROLE|ANON|SECRET|PUBLISHABLE)_KEY|GITHUB_ENV|manifest\.private|journal\.private|recipient_private/);
   assert.match(workflow,/connect-test-fixture-proof\/fixture\.encrypted\.json/);assert.match(workflow,/connect-test-fixture-proof\/result\.json/);
 });
 

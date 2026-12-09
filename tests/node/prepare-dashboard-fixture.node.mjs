@@ -12,8 +12,8 @@ const silence = () => {};
 function environnement(extra={}) {
   const dir=mkdtempSync(join(tmpdir(),'jolene-dashboard-node-'));
   return { STAGING_SUPABASE_PROJECT_REF:STAGING_REF,STAGING_SUPABASE_URL:STAGING_URL,
-    STAGING_SUPABASE_ACCESS_TOKEN:'management-fictif',STAGING_SUPABASE_SERVICE_ROLE_KEY:'service-fictif',
-    STAGING_SUPABASE_ANON_KEY:'anon-fictif',LOAD_TEST_RUN_ID:'dashboard-123-1',
+    STAGING_SUPABASE_ACCESS_TOKEN:'management-fictif',STAGING_SUPABASE_SECRET_KEY:'sb_secret_service-fictif-cle-longue',
+    STAGING_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_anon-fictif-cle-longue',LOAD_TEST_RUN_ID:'dashboard-123-1',
     LOAD_DASHBOARD_MANIFEST:join(dir,'manifest.json'),GITHUB_ENV:join(dir,'github-env'),...extra };
 }
 const profil = { profession:'AS',identite_verifiee:false,tous_documents_valides:false };
@@ -28,6 +28,12 @@ function transport(env, overrides={}) {
     state.calls.push({url,method,body});
     assert.equal(options.redirect,'error');assert.ok(options.signal instanceof AbortSignal);
     assert.ok(url.startsWith(STAGING_URL+'/') || url===`https://api.supabase.com/v1/projects/${STAGING_REF}/database/query`);
+    if(url.startsWith(STAGING_URL+'/')){
+      // Clés sb_ dans apikey seulement : secret pour l'administration Auth, publishable sinon ;
+      // un Bearer ne porte que le jeton de session de l'appel RPC.
+      assert.equal(options.headers.apikey,url.includes('/auth/v1/admin/')?'sb_secret_service-fictif-cle-longue':'sb_publishable_anon-fictif-cle-longue');
+      if(!url.endsWith('/rpc/fn_dashboard_soignant_complet'))assert.equal(options.headers.Authorization,undefined);
+    }
     if(url.endsWith('/database/query')){
       assert.equal(options.headers.Authorization,'Bearer management-fictif');
       if(body.query.includes('SELECT true AS pret'))return response([{pret:true}]);
@@ -77,7 +83,9 @@ const cleanup = (env,fetchImpl)=>executerFixtureDashboard({action:'cleanup',env,
 
 test('destination stage exacte et run non injectable requis avant tout réseau',async()=>{
   for(const extra of [{STAGING_SUPABASE_PROJECT_REF:'flripxtsyegjshnhzjkz'}, {STAGING_SUPABASE_URL:STAGING_URL+'.evil.invalid'},
-    {LOAD_TEST_RUN_ID:"x';delete"},{LOAD_TEST_RUN_ID:''},{STAGING_SUPABASE_SERVICE_ROLE_KEY:''}]){
+    {LOAD_TEST_RUN_ID:"x';delete"},{LOAD_TEST_RUN_ID:''},{STAGING_SUPABASE_SECRET_KEY:''},
+    // Une clé legacy (JWT) n'est plus admise : elle partirait en Bearer.
+    {STAGING_SUPABASE_SECRET_KEY:'eyJ-jeton-legacy-fictif'}]){
     let calls=0;await assert.rejects(prepare(environnement(extra),()=>{calls++;}));assert.equal(calls,0);
   }
   assert.throws(()=>configurationDashboard(environnement({LOAD_TEST_RUN_ID:'x\nY'})));

@@ -11,7 +11,8 @@ import { readOnlySql, PROJECT } from './connect-test-fixture.mjs';
 
 export const REVIEWED_INSTALLATION = Object.freeze({
   sourceSha: 'be0673dbe5533d2b4dc63b687fdb6f8a1f7f34ec',
-  catalogue: { routines: '487105aa42c50a5127ad408d5b62a249', triggers: '3d6ef14ab83acb02a8ca0df3bc36231d', columns: 'b715fc97721c97f9a788b8cdc45a5e09' },
+  // Same reviewed catalogue as the seed witness (recalage 2026-12-09, docs/recettes/2026-10-16-catalogue-fixture-connect.md).
+  catalogue: { routines: 'dbd53600ca5b597db92bda7237845218', triggers: '709edc8129a153cb20cd34b35815907f', columns: '79d1a31741f690a651a66f1abce9f767' },
   migrations: [
     ['20261016125441_aligner_relances_commission_echeance.sql', '3d3de03113eab292b81f6ae04c7e82cf932f3e6ca6b8c29c816e72ec42512c2c', 8],
     ['20261016125451_diagnostic_disponibilite_connect.sql', 'ed5f1ae477f221ebd32a5088b769fb533fd4527695e4d3dcc8e0fa009fe255d6', 7],

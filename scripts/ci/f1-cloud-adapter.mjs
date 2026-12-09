@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { STAGING, ORIGIN, sha256, refuse, requireReady, requireTimeReserveF1, originalBody } from './f1-cloud-core.mjs';
 import { catalogueSqlF1, reconcileSqlF1, transactionF1, sqlManifestF1, supportResponseSqlF1 } from './f1-cloud-sql.mjs';
 import { validateDocumentSet, documentTransportF1, analyzeXmlF1 } from './f1-cloud-documents.mjs';
+import { enTetesProjet } from './cles-api-supabase.mjs';
 
 const API = `https://api.supabase.com/v1/projects/${STAGING}`;
 const MAIN = 'https://api.github.com/repos/Gabpcd/JJJJJ/git/ref/heads/main';
@@ -135,10 +136,13 @@ export function createAdapterF1({ env, contract, fetcher = fetch, analyzePdf, ve
   let directory, current, baseline, preflight, templates, finalizing = false;
   const save = async () => privateWrite(join(directory, 'manifest.private.json'), current, true);
   async function json(url, { method = 'GET', body, token, scope = 'management', nullable = false } = {}) {
-    const headers = scope === 'public' ? { Accept: 'application/json', 'User-Agent': 'Jolene-F1-staging' }
-      : scope === 'management' ? { Authorization: `Bearer ${env.STAGING_SUPABASE_ACCESS_TOKEN}` }
-        : { apikey: scope === 'admin' ? env.STAGING_SUPABASE_SERVICE_ROLE_KEY : env.STAGING_SUPABASE_ANON_KEY,
-          Authorization: `Bearer ${token ?? (scope === 'admin' ? env.STAGING_SUPABASE_SERVICE_ROLE_KEY : env.STAGING_SUPABASE_ANON_KEY)}` };
+    let headers;
+    try {
+      // Clés publishable/secret dans apikey seulement ; un Bearer ne porte qu'un jeton de session.
+      headers = scope === 'public' ? { Accept: 'application/json', 'User-Agent': 'Jolene-F1-staging' }
+        : scope === 'management' ? { Authorization: `Bearer ${env.STAGING_SUPABASE_ACCESS_TOKEN}` }
+          : enTetesProjet(scope === 'admin' ? env.STAGING_SUPABASE_SECRET_KEY : env.STAGING_SUPABASE_PUBLISHABLE_KEY, token);
+    } catch { refuse('F1_CREDENTIALS_REQUIRED'); }
     try {
       const r = await fetcher(url, { method, headers: { ...headers, 'Content-Type': 'application/json' }, redirect: 'error',
         signal: AbortSignal.timeout(finalizing ? 20000 : 55000), ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
@@ -162,7 +166,7 @@ export function createAdapterF1({ env, contract, fetcher = fetch, analyzePdf, ve
   const adapter = {
     async preflight(ctx) {
       requireReady(contract, ctx);
-      check(['STAGING_SUPABASE_ACCESS_TOKEN','STAGING_SUPABASE_SERVICE_ROLE_KEY','STAGING_SUPABASE_ANON_KEY'].every(k => typeof env[k] === 'string' && env[k].length), 'F1_CREDENTIALS_REQUIRED');
+      check(['STAGING_SUPABASE_ACCESS_TOKEN','STAGING_SUPABASE_SECRET_KEY','STAGING_SUPABASE_PUBLISHABLE_KEY'].every(k => typeof env[k] === 'string' && env[k].length), 'F1_CREDENTIALS_REQUIRED');
       check(typeof analyzePdf === 'function' && typeof verifyUiEffects === 'function', 'F1_ADAPTER_CONTRACT_PENDING');
       templates = await loadSqlTemplatesF1();
       const main = await json(MAIN, { scope: 'public' });
@@ -230,7 +234,7 @@ export function createAdapterF1({ env, contract, fetcher = fetch, analyzePdf, ve
     },
     async verifyDownloads() {
       const transport = documentTransportF1({ documents: current.documents, soignantId: current.members[0].id,
-        anonKey: env.STAGING_SUPABASE_ANON_KEY, fetcher });
+        anonKey: env.STAGING_SUPABASE_PUBLISHABLE_KEY, fetcher });
       const parties = { seller: 'Łukasz İpek TEST García & d’Élodie', buyer: 'TEST Clinique Łódź & d’Élodie',
         sellerSiren: current.sql.identifiants.siretSoignant.slice(0, 9), buyerSiren: current.sql.identifiants.siretEtablissement.slice(0, 9), original: current.documents[0] };
       const semantic = [];

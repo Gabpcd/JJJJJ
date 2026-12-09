@@ -109,6 +109,9 @@ jobs:
       - name: Tester la préparation Connect staging fermée sans réseau
         run: node --test tests/node/connect-staging-closed.node.mjs tests/node/connect-staging-admission.node.mjs tests/node/connect-staging-standard-v2.node.mjs tests/node/connect-staging-catalogue.node.mjs tests/node/connect-staging-installed.node.mjs tests/node/connect-test-fixture.node.mjs tests/node/connect-test-fixture-ci.node.mjs tests/node/auth-test-frontend-ci.node.mjs
 
+      - name: Clés d'API Supabase publishable et secret — choix, en-têtes, jamais en Bearer
+        run: node --test tests/node/cles-api-supabase.node.mjs
+
       - name: Gardes du témoin seed Connect sans réseau
         run: node --test tests/node/connect-test-fixture-rollback.node.mjs
 

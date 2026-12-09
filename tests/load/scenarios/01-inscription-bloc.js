@@ -15,7 +15,7 @@ import { creerOptionsCharge } from '../helpers/options.js';
  *
  * Lancer :
  *   k6 run tests/load/scenarios/01-inscription-bloc.js \
- *     -e STAGING_SUPABASE_URL=... -e STAGING_SUPABASE_ANON_KEY=...
+ *     -e STAGING_SUPABASE_URL=... -e STAGING_SUPABASE_PUBLISHABLE_KEY=...
  */
 
 import { sleep } from 'k6';

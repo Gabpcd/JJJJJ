@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } fr
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { STAGING_REF, STAGING_URL } from './prepare-load-fixtures.mjs';
+import { enTetesProjet } from './cles-api-supabase.mjs';
 import { dashboardFixtureValide, exigerDashboardMetier } from '../../tests/load/helpers/contrats.js';
 
 const literal = value => `'${String(value).replaceAll("'", "''")}'`;
@@ -145,19 +146,22 @@ export async function executerFixtureDashboard({ action, env=process.env, fetchI
   genererMotDePasse=()=>`Aa1!${randomBytes(36).toString('base64url')}`, transmettreIdentite }={}) {
   if (!['prepare','cleanup'].includes(action)) throw new Error('Action dashboard attendue : prepare ou cleanup.');
   const c=configurationDashboard(env); const m=manifesteDashboard(c);
-  const management=env.STAGING_SUPABASE_ACCESS_TOKEN, service=env.STAGING_SUPABASE_SERVICE_ROLE_KEY, anon=env.STAGING_SUPABASE_ANON_KEY;
-  if (!management || !service || !anon) throw new Error('Accès staging incomplets.');
+  const management=env.STAGING_SUPABASE_ACCESS_TOKEN, secret=env.STAGING_SUPABASE_SECRET_KEY, publishable=env.STAGING_SUPABASE_PUBLISHABLE_KEY;
+  if (!management || !secret || !publishable) throw new Error('Accès staging incomplets.');
+  // Clés publishable/secret dans apikey seulement ; un Bearer ne porte que le jeton de gestion ou de session.
+  let admin, publique;
+  try { admin=enTetesProjet(secret); publique=enTetesProjet(publishable); } catch { throw new Error('Clés staging publishable et secret attendues.'); }
   const save = status => writeFileSync(c.manifestPath,JSON.stringify({...m,status},null,2)+'\n',{mode:0o600});
-  const request = async (url,{method='GET',body,auth=service,apikey=service,absent=false}={}) => {
+  const request = async (url,{method='GET',body,headers=admin,absent=false}={}) => {
     let r;
-    try { r=await fetchImpl(url,{method,redirect:'error',headers:{Authorization:`Bearer ${auth}`,apikey,'Content-Type':'application/json'},
+    try { r=await fetchImpl(url,{method,redirect:'error',headers:{...headers,'Content-Type':'application/json'},
       ...(body===undefined?{}:{body:JSON.stringify(body)}),signal:AbortSignal.timeout(35_000)}); }
     catch { throw new Error('Réponse staging ambiguë : manifeste conservé, aucun succès déduit.'); }
     if (absent && r.status===404) return null;
     if (!r.ok) throw new Error(`Requête staging refusée (HTTP ${Number(r.status)||0}), manifeste conservé.`);
     try { return await r.json(); } catch { throw new Error('Réponse JSON staging invalide.'); }
   };
-  const sql = query => request(`https://api.supabase.com/v1/projects/${STAGING_REF}/database/query`,{method:'POST',body:{query},auth:management,apikey:management});
+  const sql = query => request(`https://api.supabase.com/v1/projects/${STAGING_REF}/database/query`,{method:'POST',body:{query},headers:{Authorization:`Bearer ${management}`}});
   const userURL=`${STAGING_URL}/auth/v1/admin/users/${m.userId}`;
   if (action==='cleanup') {
     if (!existsSync(c.manifestPath)) { log('Aucun manifeste dashboard : aucun compte supprimé.'); return {skipped:true}; }
@@ -196,9 +200,9 @@ export async function executerFixtureDashboard({ action, env=process.env, fetchI
   save('auth-created');
   const [profil]=await sql(sqlPreparerDashboard(m));
   if (profil?.profil_prepare!==true) throw new Error('Profil dashboard non confirmé.');
-  const session=await request(`${STAGING_URL}/auth/v1/token?grant_type=password`,{method:'POST',body:{email:m.email,password},auth:anon,apikey:anon});
+  const session=await request(`${STAGING_URL}/auth/v1/token?grant_type=password`,{method:'POST',body:{email:m.email,password},headers:publique});
   if (!session?.access_token || !utilisateurFixtureValide(session.user,m)) throw new Error('Login du compte dédié non confirmé.');
-  const dashboard=await request(`${STAGING_URL}/rest/v1/rpc/fn_dashboard_soignant_complet`,{method:'POST',body:{},auth:session.access_token,apikey:anon});
+  const dashboard=await request(`${STAGING_URL}/rest/v1/rpc/fn_dashboard_soignant_complet`,{method:'POST',body:{},headers:enTetesProjet(publishable,session.access_token)});
   exigerDashboardMetier(dashboard);
   if (!dashboardFixtureValide(dashboard,m.userId)) throw new Error('Profil de recette minimal du run attendu.');
   if (transmettreIdentite) transmettreIdentite({runId:m.runId,userId:m.userId,email:m.email,password});

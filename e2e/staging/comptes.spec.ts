@@ -7,16 +7,20 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test, expect, type Page } from '@playwright/test';
 import { createClient } from '@supabase/supabase-js';
 import { createDeletionSafetyGate } from '../../scripts/ci/staging-delete-account-safety.mjs';
+import { fetchSansCleEnBearer } from '../../scripts/ci/cles-api-supabase.mjs';
 import { withPreservedPscCanary } from '../helpers/staging-psc-canary.mjs';
 
 const url = process.env.STAGING_SUPABASE_URL;
-const anon = process.env.STAGING_SUPABASE_ANON_KEY;
-const service = process.env.STAGING_SUPABASE_SERVICE_ROLE_KEY;
-if (url !== 'https://mejpriaetwgtcstbgfid.supabase.co' || !anon || !service) {
+// Clés publishable et secret (sb_…) : jamais un JWT, donc jamais en Bearer.
+const anon = process.env.STAGING_SUPABASE_PUBLISHABLE_KEY;
+const service = process.env.STAGING_SUPABASE_SECRET_KEY;
+if (url !== 'https://mejpriaetwgtcstbgfid.supabase.co' || !anon?.startsWith('sb_publishable_') || !service?.startsWith('sb_secret_')) {
   throw new Error('Recette comptes réservée au staging, accès réels obligatoires.');
 }
 const options = { auth: { persistSession: false, autoRefreshToken: false }, global: {
-  fetch: (input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, signal: AbortSignal.timeout(20_000) }),
+  // Sans session, supabase-js recopie sa clé en Bearer : ce Bearer est retiré, la clé
+  // reste dans apikey ; le Bearer d'un jeton de session passe tel quel.
+  fetch: fetchSansCleEnBearer((input: RequestInfo | URL, init?: RequestInit) => fetch(input, { ...init, signal: AbortSignal.timeout(20_000) })),
 } };
 const admin = createClient(url, service, options);
 const client = () => createClient(url!, anon!, options);

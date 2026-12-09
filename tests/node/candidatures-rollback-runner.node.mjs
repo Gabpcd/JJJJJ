@@ -64,6 +64,7 @@ test('destination, déclenchement, run/SHA et combinaisons invalides refusent av
     { DASHBOARD_FIXTURE_ONLY: 'true' }, { DIAGNOSTIC_SQL: 'true' }, { LOAD_TEST_VUS: '2' },
     { LOAD_TEST_DURATION: '1s' }, { LOAD_FIXTURE_COUNT: '3' }, { STAGING_SUPABASE_ACCESS_TOKEN: '' },
     { STAGING_SUPABASE_SERVICE_ROLE_KEY: 'CANARI-service' }, { STAGING_SUPABASE_ANON_KEY: 'CANARI-anon' },
+    { STAGING_SUPABASE_SECRET_KEY: 'CANARI-secret' }, { STAGING_SUPABASE_PUBLISHABLE_KEY: 'CANARI-publishable' },
     { LOAD_CANDIDATURES_JSON: 'CANARI-identites' }, { LOAD_D_EXECUTION_APPROUVEE: 'DEUX_PROFILS' },
   ];
   for (const mutation of mutations) {

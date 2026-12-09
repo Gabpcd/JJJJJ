@@ -8,7 +8,7 @@ import { configuration, creerManifeste, executerFixtures, sqlNettoyage, sqlPrepa
 function environnement(extra = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'jolene-fixtures-node-'));
   return { STAGING_SUPABASE_PROJECT_REF: STAGING_REF, STAGING_SUPABASE_URL: STAGING_URL,
-    STAGING_SUPABASE_ACCESS_TOKEN: 'faux-token-test-ne-jamais-utiliser', STAGING_SUPABASE_ANON_KEY: 'fausse-cle-test',
+    STAGING_SUPABASE_ACCESS_TOKEN: 'faux-token-test-ne-jamais-utiliser', STAGING_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_fausse-cle-test-longue',
     LOAD_TEST_RUN_ID: 'node-test-123-1', LOAD_FIXTURE_COUNT: '100', LOAD_FIXTURE_MANIFEST: join(dir, 'manifest.json'),
     GITHUB_ENV: join(dir, 'github-env'), ...extra };
 }
@@ -20,6 +20,15 @@ test('seuls URL et ref exacts de staging sont autorisés', async () => {
     let appels = 0;
     await assert.rejects(executerFixtures({ action: 'prepare', env: environnement(extra), fetchImpl: () => { appels++; }, log: silence }), /Destination refusée/);
     assert.equal(appels, 0);
+  }
+});
+test('clé publishable absente ou mal formée : refus avant manifeste et avant tout SQL', async () => {
+  for (const STAGING_SUPABASE_PUBLISHABLE_KEY of [undefined, '', 'eyJ-jeton-legacy-fictif', 'sb_publishable_court', 'sb_secret_fausse-cle-test-longue']) {
+    const env = environnement({ STAGING_SUPABASE_PUBLISHABLE_KEY });
+    let appels = 0;
+    await assert.rejects(executerFixtures({ action: 'prepare', env, fetchImpl: () => { appels++; }, log: silence }), /Clé publishable staging requise/);
+    assert.equal(appels, 0);
+    assert.throws(() => readFileSync(env.LOAD_FIXTURE_MANIFEST), /ENOENT/);
   }
 });
 test('taille bornée, run explicite et entrées non exécutables', () => {
@@ -94,7 +103,8 @@ test('manifeste écrit avant SQL, validation anonyme réelle du nombre et enviro
       return reponse([{ missions_preparees: 100, etablissements_prepares: 10 }]);
     }
     assert.equal(url, `${STAGING_URL}/rest/v1/rpc/fn_missions_publiques_recherche`);
-    assert.equal(options.headers.apikey, env.STAGING_SUPABASE_ANON_KEY);
+    assert.equal(options.headers.apikey, env.STAGING_SUPABASE_PUBLISHABLE_KEY);
+    assert.equal(options.headers.Authorization, undefined);
     assert.equal(options.body, '{}');
     return reponse(manifest.missions.map(m => ({ id: m.id })));
   } });

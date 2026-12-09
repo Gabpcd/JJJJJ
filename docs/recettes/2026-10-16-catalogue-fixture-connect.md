@@ -240,3 +240,171 @@ Cette relecture du staging n’atteste ni paiement Stripe, ni virement bancaire,
 ni validation complète du parcours. Le témoin PG17 couvre séparément les claims
 et la simulation frontend couvre la déclaration du complément avec réponses
 simulées. Leurs résultats doivent être vérifiés sur le candidat final.
+
+
+## Recalage du 9 décembre 2026
+
+Le témoin seed a refusé la PR #1213 (`STAGING_PREFLIGHT_REFUSED`, run
+`48159576988`, tentative 3, 9 décembre 03:26 UTC). Son catalogue ne
+correspondait plus au verrou du 16 octobre. Le staging porte depuis toutes les
+migrations versionnées jusqu'à `20261128140100` incluse : le registre est égal
+au dépôt jusqu'à cette version, et `20261128150000` n'y est pas appliquée. Il
+porte aussi des mises à jour d'Auth et de Storage gérées par Supabase. Aucun
+repin automatique n'est introduit et aucun contrôle n'est désactivé. Les
+nouvelles valeurs sont posées à la main après la revue ci-dessous.
+
+### Méthode
+
+Le MCP Supabase n'a pas accès au staging. Les lectures passent donc par
+l'éditeur SQL du projet staging, avec des SELECT seulement, le 9 décembre 2026
+avant 04:10 UTC. Rien n'est écrit sur le staging. Les preuves locales du
+16 octobre ne sont pas disponibles. Le recalage ne s'appuie donc pas sur un
+diff entre deux lectures, mais sur une **reconstruction**. On part de l'état
+actuel, on retire ce qui a été ajouté depuis le verrou, et on remet ce qui a été
+modifié ou retiré, à partir des sources versionnées. Si la reconstruction
+redonne **exactement** les trois anciennes empreintes, aucun autre changement
+n'a eu lieu : un MD5 ne retombe pas sur sa valeur par hasard.
+
+La requête complète est versionnée dans
+[`2026-12-09-recalage-catalogue-connect.sql`](2026-12-09-recalage-catalogue-connect.sql).
+Elle désigne les objets par signature et par nom, jamais par OID. Elle
+s'exécute dans une transaction `BEGIN READ ONLY` et a renvoyé
+`lecture_seule = on`. Sa partie hors commentaires est celle exécutée sur le
+staging. Résultat :
+
+| Élément | Verrou du 16 octobre | Reconstruit le 9 décembre | Actuel = nouveau verrou |
+| --- | --- | --- | --- |
+| routines | `487105aa42c50a5127ad408d5b62a249` | identique (1 135 routines) | `dbd53600ca5b597db92bda7237845218` (1 221) |
+| triggers | `3d6ef14ab83acb02a8ca0df3bc36231d` | identique (301 triggers) | `709edc8129a153cb20cd34b35815907f` (325) |
+| columns | `b715fc97721c97f9a788b8cdc45a5e09` | identique (4 212 entrées) | `79d1a31741f690a651a66f1abce9f767` (4 424) |
+
+Les trois valeurs actuelles sont celles relevées par le run refusé. Le
+constructeur exact `catalogueSqlFixture()`, relancé à part, les redonne. Il
+donne aussi :
+
+- un helper de commission inchangé, `c736c66d76001b64ba425484f77c6ea2` ;
+- `queuedRequests`, `activeCrons` et `runningCrons` à zéro ;
+- `generationUrlAbsent` et `supportStagingExact` vrais.
+
+Les comptes de contrôle de la requête trouvent chaque objet listé : 83 routines
+ajoutées, 97 définitions remises, 24 triggers, 56 relations et 13 colonnes.
+
+### Routines : 86 ajoutées, 97 redéfinies, une ACL modifiée
+
+- **83 routines ajoutées**, toutes créées par des migrations versionnées
+  postérieures au verrou. Ces migrations sont `20261017064942`,
+  `20261018140952`, `20261018180050`, `20261029080849`, `20261030000100`,
+  `20261108223500`, `20261109102500`, `20261109140000`, `20261116143942`,
+  `20261124123500`, `20261124170000`, `20261125120000`, `20261126100000`,
+  `20261126100100` et `20261128140100`.
+- **3 routines du complément de recette honoraires STAGE.**
+  `public.fn_demande_honoraires_recette` et
+  `private.fn_honoraires_test_immutable` viennent de
+  `scripts/ci/honoraires-staging-test.sql`.
+  `private.fn_honoraires_test_reprise_unique` est une garde de reprise unique
+  de cette recette, exécutable par son seul propriétaire, et n'est **pas
+  versionnée** (voir les limites).
+- **97 routines préexistantes redéfinies après le verrou.** La reconstruction
+  remet leur définition du 16 octobre :
+  - 91 définitions sont recalculées depuis les sources antérieures au verrou.
+    Ce calcul rejoue les réécritures dynamiques de `20260712230000` (hôte des
+    URL), `20260714011105` (fragments de `fn_email_factures_impayees`) et
+    `20260714125948` (retrait AAL2).
+  - 6 définitions de fonctions privées de crons Edge sont obtenues en inversant
+    exactement les remplacements dynamiques de `20261018180050`. Leurs corps
+    retombent sur les empreintes de garde de cette migration.
+  - Les 17 empreintes de définition gardées par `20261029080849` concordent.
+  - Ces routines sont redéfinies par 21 migrations versionnées :
+    `20261017064942`, `20261017165819`, `20261017191635`, `20261018140952`,
+    `20261018180050`, `20261019100000`, `20261019113000`, `20261029080849`,
+    `20261102040000`, `20261102204820`, `20261102205212`, `20261102205808`,
+    `20261102210943`, `20261108223500`, `20261109010957`, `20261109102500`,
+    `20261118152150`, `20261126100000`, `20261126100100`, `20261127100000` et
+    `20261128140100`.
+- **Une ACL modifiée** : `fn_generer_facture(uuid)` perd EXECUTE pour
+  `authenticated` (`20261109020404`).
+
+Aucune routine n'est supprimée ni renommée. Aucun autre propriétaire ou droit
+ne change.
+
+### Triggers : 24 ajoutés, aucun modifié ni retiré
+
+- **18 triggers viennent des migrations versionnées** :
+  - `20261017064942` : émission de paiement commission ;
+  - `20261018140952` : 7 triggers d'imputation des avoirs ;
+  - `20261029080849` : 5 triggers internat ;
+  - `20261125120000` : 2 triggers de taux minimum salarié ;
+  - `20261126100000` : 3 triggers de revue store.
+- **2 triggers viennent de la recette honoraires STAGE** :
+  `honoraires_test_immutable`, versionné, et `honoraires_test_reprise_unique`,
+  non versionné.
+- **4 triggers viennent de Storage**, sur `storage.buckets` : migrations
+  Supabase `0074-unlock-object-versioning` et `0079-lifecycle-writer-coordination`,
+  exécutées le 8 décembre à 22:05 UTC d'après `storage.migrations`.
+
+### Colonnes : 56 relations et 13 colonnes ajoutées, un index retiré
+
+La projection compte aussi les colonnes d'index et de séquence.
+
+- **56 relations nouvelles**, avec leurs index :
+  - 41 viennent des migrations versionnées : unique d'événement des emails de
+    facturation, avoirs commission, demandes de facturation honoraires,
+    qualifications médicales et internat, agents de croissance, revue store,
+    purges RGPD de stockage ;
+  - 5 viennent de la recette honoraires STAGE : la table des capacités, sa clé
+    et `honoraires_test_one_active` sont versionnées, mais pas les index
+    `honoraires_test_mission_reserved` et
+    `honoraires_test_mission_single_successor` ;
+  - 1 vient d'Auth : l'index `one_time_tokens_link_token_hash_hash_idx` ;
+  - 9 viennent de Storage, migrations `0076` à `0081`.
+- **13 colonnes ajoutées à des tables existantes** :
+  - `facturation_email_livraisons.evenement` (`20261017064942`) ;
+  - trois colonnes de `factures` (`20261018140952`) ;
+  - trois colonnes de `missions` et une de `soignants` (`20261029080849`) ;
+  - `prospects_etablissements.email_provenance` (`20261124170000`) ;
+  - quatre colonnes Auth, ajoutées par les versions GoTrue `20260911120000`
+    (`link_token_hash`), `20261030120000` (`dedicated_scope`) et
+    `20261116120000` (`client_auth_method`, `client_assertion_audience`).
+- **Un index retiré** : l'unique `(famille, document_id, destinataire_id)` de
+  `facturation_email_livraisons`, avec son nom par défaut PostgreSQL. Il est
+  supprimé par `20261017064942` et remplacé par
+  `facturation_email_evenement_unique`.
+
+Aucune colonne existante ne change de type, de contrainte NOT NULL ou de
+valeur par défaut.
+
+La version GoTrue `20260911120000` est antérieure au verrou par sa date, mais
+sa colonne et son index n'existaient pas le 16 octobre :
+
+- la reconstruction ne retombe sur `b715fc97…` que sans eux ;
+- l'index porte un OID postérieur à ceux créés par `20261109140000`.
+
+Elle a donc été appliquée au staging après le verrou. Le registre Auth ne date
+pas ses applications.
+
+### Nouveaux verrous et limites
+
+`REVIEWED_CATALOGUE` devient :
+
+- routines `dbd53600ca5b597db92bda7237845218` ;
+- triggers `709edc8129a153cb20cd34b35815907f` ;
+- colonnes `79d1a31741f690a651a66f1abce9f767`.
+
+L'assistant PR1063 `paiements-staging-installed.mjs` partage ce verrou : son
+test l'exige égal à celui du témoin seed. Il est donc aligné. Il ne s'applique
+qu'à une PR qui modifie exactement les sept migrations PR1063. Son contrôle
+du registre (base et sept versions seulement) ne peut plus réussir sur le
+staging actuel : le retirer ou le réécrire reste à faire.
+
+Les limites :
+
+- Le garde de reprise de la recette honoraires du 20 octobre n'est pas
+  versionné : une fonction, un trigger et deux index. Il faut soit le versionner
+  dans `scripts/ci/honoraires-staging-test.sql`, soit le retirer du staging par
+  un chemin revu. Rien n'est fait ici, puisque rien ne doit être écrit sur le
+  staging.
+- Ces verrous décrivent le staging lu le 9 décembre. La prochaine migration
+  appliquée au staging, à commencer par `20261128150000`, sera de nouveau
+  refusée jusqu'à une nouvelle revue.
+- Cette lecture ne prouve ni l'exécution du seed sous rollback, ni une recette
+  frontend, ni un paiement Stripe TEST. Le témoin doit encore tourner en CI.

@@ -34,7 +34,7 @@ export async function executerPoolDashboard({ action, env = process.env, fetchIm
   };
   const membreEnv = slot => ({ ...env, LOAD_TEST_RUN_ID: attendu.membres[slot].runId, LOAD_DASHBOARD_MANIFEST: chemin(slot) });
   if (action === 'prepare') {
-    if (!env.GITHUB_ENV || !env.STAGING_SUPABASE_ACCESS_TOKEN || !env.STAGING_SUPABASE_SERVICE_ROLE_KEY || !env.STAGING_SUPABASE_ANON_KEY) {
+    if (!env.GITHUB_ENV || !env.STAGING_SUPABASE_ACCESS_TOKEN || !env.STAGING_SUPABASE_SECRET_KEY || !env.STAGING_SUPABASE_PUBLISHABLE_KEY) {
       throw new Error('Accès staging et canal privé GITHUB_ENV requis.');
     }
     if (existsSync(dossier)) throw new Error('Pool déjà commencé : aucune réutilisation.');

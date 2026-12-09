@@ -19,7 +19,7 @@ const triggers = {
 };
 export function configurationUI(env) {
   if (env.STAGING_SUPABASE_PROJECT_REF !== STAGING_REF || env.STAGING_SUPABASE_URL !== STAGING_URL
-    || !env.STAGING_SUPABASE_ACCESS_TOKEN || !env.STAGING_SUPABASE_ANON_KEY) throw new Error('UI réservée au staging, accès existants requis.');
+    || !env.STAGING_SUPABASE_ACCESS_TOKEN || !env.STAGING_SUPABASE_PUBLISHABLE_KEY) throw new Error('UI réservée au staging, accès existants requis.');
   const pool = lirePoolDashboard(env.LOAD_DASHBOARD_POOL_JSON, env.LOAD_TEST_RUN_ID);
   const attendus = manifestePoolDashboard(env.LOAD_TEST_RUN_ID).membres;
   if (pool.some((m, i) => m.userId !== attendus[i].userId)) throw new Error('Pool UI différent du manifeste déterministe.');

@@ -297,22 +297,20 @@ jobs:
       - name: Aligner le routage Vault sur le staging sans copier de secret PROD
         run: |
           set -euo pipefail
-          api_keys_json="$(supabase projects api-keys \
-            --project-ref "$STAGING_REF" \
-            --output json)"
+          # Le staging n'a plus de clé legacy `service_role` : le secret Vault
+          # `service_role_key` reçoit la clé secret `default` (sb_secret_…), comme en
+          # production. `reveal=true` : sans lui, la clé secret revient masquée.
+          # Règle de choix identique à scripts/ci/cles-api-supabase.mjs.
+          api_keys_json="$(curl -fsS --max-time 30 \
+            -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+            "https://api.supabase.com/v1/projects/$STAGING_REF/api-keys?reveal=true")"
           service_role_key="$(jq -er '
-            (if type == "array" then .
-             elif (.api_keys | type) == "array" then .api_keys
-             elif (.data | type) == "array" then .data
-             else error("format de clés API Supabase inattendu")
-             end)
-            | map(select(
-                (.name // .type // "") == "service_role"
-              ))
-            | first
-            | (.api_key // .key // .value)
-            | select(type == "string" and length >= 32)
+            if type != "array" then error("format de clés API Supabase inattendu") else . end
+            | map(select(type == "object" and .type == "secret" and .name == "default" and (.disabled // false) != true))
+            | if length == 1 then .[0].api_key else error("clé secret « default » absente, désactivée ou en double") end
+            | select(type == "string" and test("^sb_secret_[A-Za-z0-9_-]{16,}$"))
           ' <<<"$api_keys_json")"
+          unset api_keys_json
           echo "::add-mask::$service_role_key"
 
           psql "${{ steps.staging-url.outputs.url }}" -v ON_ERROR_STOP=1 <<'SQL'
@@ -342,7 +340,7 @@ jobs:
             id,
             :'service_role_key',
             'service_role_key',
-            'Clé service_role du projet Jolene staging'
+            'Clé secret (default) du projet Jolene staging'
           )
           FROM vault.secrets
           WHERE name = 'service_role_key';
@@ -350,7 +348,7 @@ jobs:
           SELECT vault.create_secret(
             :'service_role_key',
             'service_role_key',
-            'Clé service_role du projet Jolene staging'
+            'Clé secret (default) du projet Jolene staging'
           )
           WHERE NOT EXISTS (
             SELECT 1 FROM vault.secrets WHERE name = 'service_role_key'

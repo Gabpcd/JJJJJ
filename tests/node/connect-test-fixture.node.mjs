@@ -16,7 +16,7 @@ const contract=()=>({...CLOSED_CONTRACT,ready:true,sourceSha:sha,seedSha256:hash
 const auth=(a,m)=>({id:a.id,email:a.email,email_confirmed_at:'2026-01-01T00:00:00Z',app_metadata:{role:a.role,est_compte_test:true,jolene_connect_fixture_owner:m.sql.ownerMarker,...(a.role==='ADMIN_ETABLISSEMENT'?{etablissement_id:a.id}:{})}});
 const customer=m=>({id:'cus_fixture',object:'customer',livemode:false,name:'TEST Clinique Connect Synthétique',email:m.members[1].email,metadata:{etablissement_id:m.members[1].id,jolene_connect_fixture_owner:m.sql.ownerMarker}});
 const account=m=>({id:'acct_fixture',object:'account',type:'express',country:'FR',email:m.members[0].email,details_submitted:false,charges_enabled:false,payouts_enabled:false,settings:{payouts:{schedule:{interval:'manual'}}},metadata:{soignant_id:m.members[0].id,jolene_connect_fixture_owner:m.sql.ownerMarker}});
-const env={STAGING_SUPABASE_ACCESS_TOKEN:'management-test-fixture-token',STAGING_SUPABASE_SERVICE_ROLE_KEY:'service-test-fixture-token',STAGING_SUPABASE_ANON_KEY:'anon-test-fixture-token',STRIPE_TEST_SECRET_KEY:'rk_test_fixture'};
+const env={STAGING_SUPABASE_ACCESS_TOKEN:'management-test-fixture-token',STAGING_SUPABASE_SECRET_KEY:'sb_secret_service-test-fixture-key',STAGING_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_anon-test-fixture-key',STRIPE_TEST_SECRET_KEY:'rk_test_fixture'};
 const invoiceId='10000000-0000-4000-8000-000000000001',commissionId='10000000-0000-4000-8000-000000000002';
 function harness(m,options={}) {
   const state={auth:[],seeded:false,linked:false,generated:false,calls:[],writes:[],...options.state};
@@ -36,6 +36,12 @@ function harness(m,options={}) {
     const u=new URL(url);state.calls.push({url,init});let result;
     if(init.method==='POST'&&!(u.pathname.endsWith('/database/query')&&JSON.parse(init.body).query.startsWith('BEGIN READ ONLY;')))state.writes.push({url,init});
     if(options.before)await options.before(url,init,state);
+    if(u.hostname===`${PROJECT}.supabase.co`) {
+      // Clés sb_ dans apikey seulement : secret pour l'administration Auth, publishable sinon ;
+      // un Bearer ne porte que le jeton de session, pour generate-invoice.
+      assert.equal(init.headers.apikey,u.pathname.startsWith('/auth/v1/admin/')?env.STAGING_SUPABASE_SECRET_KEY:env.STAGING_SUPABASE_PUBLISHABLE_KEY);
+      assert.equal(init.headers.Authorization,u.pathname==='/functions/v1/generate-invoice'?'Bearer private-login-token-never-save':undefined);
+    }
     if(u.hostname==='api.github.com')result={ref:'refs/heads/main',object:{type:'commit',sha}};
     else if(u.hostname==='api.supabase.com') {
       if(u.pathname.endsWith('/functions'))result=Object.entries(edges).map(([slug,pin])=>({slug,status:'ACTIVE',...pin}));

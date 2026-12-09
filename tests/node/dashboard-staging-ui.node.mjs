@@ -21,7 +21,7 @@ test('les coupures se limitent au RPC staging puis cessent avant la reprise rée
  assert.throws(()=>p.phase('inconnue'));assert(!JSON.stringify(p.preuve()).includes('canari'));
 });
 const env = { STAGING_SUPABASE_PROJECT_REF:STAGING_REF, STAGING_SUPABASE_URL:STAGING_URL, STAGING_SUPABASE_ACCESS_TOKEN:'secret-test',
-  STAGING_SUPABASE_ANON_KEY:'anon-test', LOAD_TEST_RUN_ID:'ui-123-1', LOAD_DASHBOARD_POOL_JSON:JSON.stringify(membres) };
+  STAGING_SUPABASE_PUBLISHABLE_KEY:'sb_publishable_anon-test-cle', LOAD_TEST_RUN_ID:'ui-123-1', LOAD_DASHBOARD_POOL_JSON:JSON.stringify(membres) };
 const avant = [0,1].map(slot => ({ slot,auth:1,profils:1,preferences:1,preferences_off:1,sessions:1,identites:1,
   profil_empreinte:'a'.repeat(32),activite:null,notifications:0,presences:0,audits:0,audits_connexion:0 }));
 const apres = avant.map(r => ({ ...r,sessions:2,activite:'2026-09-30T10:00:00Z',audits:1,audits_connexion:1 }));
