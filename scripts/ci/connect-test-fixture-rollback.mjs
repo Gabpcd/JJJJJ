@@ -11,7 +11,7 @@ import { catalogueSqlFixture, snapshotSql, literal } from './connect-test-fixtur
 
 export const SEED_SHA256='57dd7f97e8cc7c0996a108abe51c62cbdf5a0218e775ddb14558c9badc4020ab';
 // Read-only review 2026-12-09: docs/recettes/2026-10-16-catalogue-fixture-connect.md,
-// « Recalage du 9 décembre 2026 ». The provenance of every object added or redefined since
+// « Recalage du 9 décembre 2026 ». The provenance of every object added, redefined or removed since
 // the 2026-10-16 lock is traced to versioned migrations, the honoraires STAGE supplement or
 // Supabase Auth/Storage, and docs/recettes/2026-12-09-recalage-catalogue-connect.sql rebuilds
 // the old lock exactly. The current content of those objects is not re-verified (doc limits).

@@ -270,8 +270,8 @@ La requête complète est versionnée dans
 Elle désigne les objets par signature et par nom, jamais par OID. Elle
 s'exécute dans une transaction `BEGIN READ ONLY` et a renvoyé
 `lecture_seule = on`. Sa partie hors commentaires est celle exécutée sur le
-staging. Aucune empreinte brute de cette lecture n'est conservée : la requête
-versionnée permet de la rejouer. Résultat :
+staging. La sortie brute de cette lecture n'est pas conservée : la requête
+versionnée permet de la rejouer, tant que le staging n'a pas changé. Résultat :
 
 | Élément | Verrou du 16 octobre | Reconstruit le 9 décembre | Actuel = nouveau verrou |
 | --- | --- | --- | --- |
@@ -280,7 +280,8 @@ versionnée permet de la rejouer. Résultat :
 | columns | `b715fc97721c97f9a788b8cdc45a5e09` | identique (4 212 entrées) | `79d1a31741f690a651a66f1abce9f767` (4 424) |
 
 Les trois valeurs actuelles viennent de cette lecture du staging. Le rapport
-du run refusé ne les publie pas : il ne donne que son code de refus. Le
+du run refusé ne publie aucune empreinte : seulement sa phase, son code de
+refus et des indicateurs. Le
 constructeur exact `catalogueSqlFixture()`, relancé à part, les redonne. Il
 donne aussi :
 
@@ -332,8 +333,9 @@ ajoutées, 97 définitions remises, 24 triggers, 56 relations et 13 colonnes.
 
 Aucune routine n'est supprimée ni renommée, et aucun autre droit ne change.
 Les propriétaires ne figurent pas à part dans l'empreinte des routines : ils
-n'y apparaissent qu'à travers les ACL. « Aucun autre propriétaire ne change »
-n'est donc prouvé que par elles.
+n'y apparaissent qu'à travers les ACL. L'absence de changement de propriétaire
+n'est donc établie qu'à travers elles, et seulement pour les routines dont
+l'ACL n'est pas vide.
 
 ### Triggers : 24 ajoutés, aucun modifié ni retiré
 
@@ -407,11 +409,16 @@ staging actuel : le retirer ou le réécrire reste à faire.
 Les limites :
 
 - La reconstruction prouve qu'aucun objet hors des listes ci-dessus n'a
-  changé. Elle ne vérifie pas le contenu actuel des objets ajoutés ou
-  redéfinis, puisqu'elle les retire ou remplace leur empreinte : leur
-  **provenance** est tracée, pas leur contenu. Une modification manuelle de
-  l'un d'eux sur le staging, faite avant le 9 décembre, serait figée par le
-  nouveau verrou.
+  changé, dans le périmètre des trois empreintes : routines de `public` et
+  `private`, triggers et colonnes de `public`, `private`, `auth` et `storage`.
+  Les policies, les droits sur les tables et les définitions de vues n'y sont
+  pas.
+- Elle ne vérifie pas le contenu actuel des objets ajoutés ou redéfinis,
+  puisqu'elle retire les premiers et remplace l'empreinte de définition des
+  seconds : leur **provenance** est tracée, pas leur contenu. L'ACL actuelle
+  des 97 routines redéfinies reste, elle, vérifiée. Une modification manuelle
+  de l'un de ces objets sur le staging, faite avant le 9 décembre, serait
+  figée par le nouveau verrou.
 - Le garde de reprise de la recette honoraires du 20 octobre n'est pas
   versionné : une fonction, un trigger et deux index. Il faut soit le versionner
   dans `scripts/ci/honoraires-staging-test.sql`, soit le retirer du staging par
