@@ -12,6 +12,8 @@ const LIMIT = 2 * 1024 * 1024;
 const digest = value => createHash('sha256').update(value).digest('hex');
 const fail = code => { throw new Error(`DELETE_ACCOUNT_SAFETY_${code}`); };
 const validSha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
+const SAFETY_CODE = /^DELETE_ACCOUNT_SAFETY_[A-Z_]+$/;
+export const isSafetyCode = error => error instanceof Error && SAFETY_CODE.test(error.message);
 
 export function sourceFromGit(env = process.env, cwd = process.cwd()) {
   const git = args => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 15_000,
@@ -127,7 +129,12 @@ export function createDeletionSafetyGate({ env = process.env, source = sourceFro
         ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       if (!response.ok) fail('HTTP');
       return await readResponse(response, files);
-    } catch { fail('READ_REFUSED'); }
+    } catch (error) {
+      // Codes fixes de cette garde (HTTP, BODY_*, SIZE, MULTIPART) conservés ;
+      // toute autre erreur (réseau, délai, message tiers) reste READ_REFUSED.
+      if (isSafetyCode(error)) throw error;
+      fail('READ_REFUSED');
+    }
   }
   return async function verify() {
     checkMetadata(await request('/functions'), source.manifest.edge);

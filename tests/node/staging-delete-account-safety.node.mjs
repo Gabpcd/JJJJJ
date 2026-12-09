@@ -130,6 +130,20 @@ test('missing secret, wrong project/job/SHA refuse before requests; raw network 
   }
   await assert.rejects(harness({ throw: true }).run(), error => error.message === 'DELETE_ACCOUNT_SAFETY_READ_REFUSED');
 });
+test('HTTP refusé ou réponse illisible : code fixe de la garde, jamais le contenu', async () => {
+  const env = { GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: 'Gabpcd/JJJJJ', GITHUB_JOB: 'comptes',
+    GITHUB_EVENT_NAME: 'pull_request', JOLENE_E2E_EXPECTED_SHA: SHA,
+    STAGING_SUPABASE_PROJECT_REF: PROJECT, STAGING_SUPABASE_URL: `https://${PROJECT}.supabase.co`,
+    STAGING_SUPABASE_ACCESS_TOKEN: SECRET };
+  for (const [reponse, attendu] of [
+    [() => new Response(SECRET, { status: 401 }), 'DELETE_ACCOUNT_SAFETY_HTTP'],
+    [() => new Response(`not json ${SECRET}`, { status: 200, headers: { 'content-type': 'application/json' } }), 'DELETE_ACCOUNT_SAFETY_BODY_FORMAT'],
+  ]) {
+    const gate = createDeletionSafetyGate({ env, source: source(), fetchImpl: async () => reponse() });
+    await assert.rejects(gate(), error => error.message === attendu && !error.message.includes(SECRET));
+  }
+});
+
 
 function database(options = {}) {
   const rows = new Map([['independent', { state: 'independent', nonce: 'NEVER_READ', expire_le: '2020-01-01' }]]);
