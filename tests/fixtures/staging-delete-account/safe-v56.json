@@ -5,7 +5,7 @@
   "edge": {
     "id": "3f9903db-2d89-436e-9630-d2d348ee6d11",
     "slug": "delete-account",
-    "version": 55,
+    "version": 56,
     "ezbr_sha256": "85050e9c3150db51a100a0e95285289d04d106da556a0713b5737b3ccc158a89",
     "status": "ACTIVE",
     "verify_jwt": false,

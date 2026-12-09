@@ -6,7 +6,7 @@ import { createDeletionSafetyGate, PROJECT, publicValue } from '../../scripts/ci
 import { withPreservedPscCanary } from '../../e2e/helpers/staging-psc-canary.mjs';
 
 const SHA = 'a'.repeat(40), SECRET = 'PRIVATE_MANAGEMENT_CANARY';
-const fixture = JSON.parse(readFileSync(new URL('../fixtures/staging-delete-account/safe-v55.json', import.meta.url), 'utf8'));
+const fixture = JSON.parse(readFileSync(new URL('../fixtures/staging-delete-account/safe-v56.json', import.meta.url), 'utf8'));
 const query = readFileSync(new URL('../fixtures/staging-delete-account/catalogue.sql', import.meta.url), 'utf8');
 const hash = value => createHash('sha256').update(value).digest('hex');
 function source() {
@@ -228,8 +228,8 @@ test('business error is preserved after own canary cleanup', async () => {
 });
 
 test('diagnostic : champs épinglés qui ont changé, puis code de chaque contrôle', async () => {
-  const redeploye = harness({ metadata: (_, edge) => ({ ...edge, version: 56, ezbr_sha256: 'b'.repeat(64) }) });
-  assert.deepEqual(await redeploye.diagnose(), { metadata: { version: 56, ezbr_sha256: 'b'.repeat(64) }, body: 'OK', catalogue: 'OK' });
+  const redeploye = harness({ metadata: (_, edge) => ({ ...edge, version: 57, ezbr_sha256: 'b'.repeat(64) }) });
+  assert.deepEqual(await redeploye.diagnose(), { metadata: { version: 57, ezbr_sha256: 'b'.repeat(64) }, body: 'OK', catalogue: 'OK' });
   assert.equal(redeploye.calls.length, 3);
   const conforme = harness();
   assert.deepEqual(await conforme.diagnose(), { metadata: {}, body: 'OK', catalogue: 'OK' });

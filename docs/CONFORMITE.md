@@ -399,9 +399,12 @@ d'inactivité par une décision documentée.
 4. **Écritures système** : `fn_ecrire_audit_safe` refuse un appelant sans identité ni rôle de
    service ; l'audit d'un changement d'identité fait par un cron ou une migration reste muet.
 5. **Copies de bulletins de paie** : durée de conservation à instruire.
-6. **Garde du staging** `tests/fixtures/staging-delete-account/safe-v55.json` : empreinte de
+6. **Garde du staging** `tests/fixtures/staging-delete-account/safe-v56.json` : empreinte de
    `fn_supprimer_mon_compte` recalée le 28/11/2026 (#1206). Le catalogue audité intègre le corps
    établissement de #1198 ; le corps de #1207 est le seul successeur déclaré ; aucun autre corps n'est admis.
+   Le 09/12/2026 (#1216), `delete-account` est passée de la version 55 à la version 56 sur le staging sans
+   autre changement : même paquet (`ezbr_sha256`), même chemin d'entrée, mêmes réglages, source des quatre
+   fichiers et catalogue identiques. Seul le numéro de version épinglé change.
 7. **Justificatifs de réclamation et d'annulation** : les fichiers sont effacés, mais
    `reclamations_score.justificatif_storage_path` et `evenements_score_soignant.justificatif_storage_path`
    gardent leur chemin (nom d'origine assaini) et `reclamations_score.texte_libre` reste (catégories

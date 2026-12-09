@@ -10,7 +10,7 @@ test('admission acceptée : code OK, aucun diagnostic', async () => {
 });
 
 test('refus de la garde : son code fixe et le diagnostic contrôle par contrôle', async () => {
-  const diagnostic = { metadata: { version: 56 }, body: 'OK', catalogue: 'OK' };
+  const diagnostic = { metadata: { version: 57 }, body: 'OK', catalogue: 'OK' };
   for (const code of ['DELETE_ACCOUNT_SAFETY_DEPLOYMENT_DRIFT', 'DELETE_ACCOUNT_SAFETY_HTTP', 'DELETE_ACCOUNT_SAFETY_RPC_DRIFT']) {
     assert.deepEqual(await admettre({ creer: garde(async () => { throw new Error(code); }, async () => diagnostic) }), { code, diagnostic });
   }

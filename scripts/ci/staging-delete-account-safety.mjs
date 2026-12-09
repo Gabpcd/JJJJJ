@@ -23,15 +23,18 @@ export function sourceFromGit(env = process.env, cwd = process.cwd()) {
     const sha = git(['rev-parse', 'HEAD']).trim();
     if (!validSha(env.JOLENE_E2E_EXPECTED_SHA) || sha !== env.JOLENE_E2E_EXPECTED_SHA) fail('SHA');
     const read = path => git(['show', `${sha}:${path}`]);
-    return { sha, manifest: JSON.parse(read(`${FIXTURE}safe-v55.json`)), query: read(`${FIXTURE}catalogue.sql`),
+    return { sha, manifest: JSON.parse(read(`${FIXTURE}safe-v56.json`)), query: read(`${FIXTURE}catalogue.sql`),
       files: new Map(FILES.map(path => [path, read(path)])) };
   } catch { fail('COMMITTED_SOURCE'); }
 }
 
+// Version 56 depuis le 9 décembre 2026 : seul le numéro a changé (paquet ezbr, chemin
+// d'entrée, réglages, source des quatre fichiers et catalogue identiques à la v55 revue),
+// constat du diagnostic d'admission de la PR #1216. Toute autre dérive reste refusée.
 export function checkSource(source) {
   const m = source.manifest;
   if (!validSha(source.sha) || m?.schemaVersion !== 1 || m.projectRef !== PROJECT
-    || m.edge?.slug !== 'delete-account' || m.edge.version !== 55 || m.edge.status !== 'ACTIVE'
+    || m.edge?.slug !== 'delete-account' || m.edge.version !== 56 || m.edge.status !== 'ACTIVE'
     || m.edge.verify_jwt !== false || m.edge.import_map !== false || m.edge.import_map_path !== null
     || !isDeepStrictEqual(Object.keys(m.files ?? {}).sort(), FILES.slice().sort())
     || !(source.files instanceof Map) || source.files.size !== FILES.length
