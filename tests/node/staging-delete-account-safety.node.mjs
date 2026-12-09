@@ -56,10 +56,23 @@ test('pins exact Edge, shared files and seven-routine catalogue; only fixed read
 });
 
 test('old deployment and drift after source read both refuse', async () => {
-  for (const at of [1, 2]) {
-    const h = harness({ metadata: (n, row) => n === at ? { ...row, version: 54 } : row });
+  for (const version of [54, 55, 57]) for (const at of [1, 2]) {
+    const h = harness({ metadata: (n, row) => n === at ? { ...row, version } : row });
     await assert.rejects(h.run(), /DELETE_ACCOUNT_SAFETY_DEPLOYMENT_DRIFT/);
     assert.equal(h.calls.length, at === 1 ? 1 : 4);
+  }
+});
+
+test('manifeste revu : la version épinglée est 56, toute autre est refusée avant lecture', async () => {
+  assert.equal(fixture.edge.version, 56);
+  for (const version of [55, 57]) {
+    const s = source(); s.manifest.edge.version = version;
+    const env = { GITHUB_ACTIONS: 'true', GITHUB_REPOSITORY: 'Gabpcd/JJJJJ', GITHUB_JOB: 'comptes',
+      GITHUB_EVENT_NAME: 'pull_request', JOLENE_E2E_EXPECTED_SHA: SHA,
+      STAGING_SUPABASE_PROJECT_REF: PROJECT, STAGING_SUPABASE_URL: `https://${PROJECT}.supabase.co`,
+      STAGING_SUPABASE_ACCESS_TOKEN: SECRET };
+    assert.throws(() => createDeletionSafetyGate({ env, source: s, fetchImpl: async () => assert.fail('aucune lecture') }),
+      error => error.message === 'DELETE_ACCOUNT_SAFETY_SOURCE');
   }
 });
 
@@ -239,8 +252,16 @@ test('diagnostic : champs épinglés qui ont changé, puis code de chaque contr�
   assert.deepEqual(await refus.diagnose(), { metadata: 'READ_REFUSED', body: 'READ_REFUSED', catalogue: 'READ_REFUSED' });
 });
 
-test('diagnostic : une valeur de métadonnée non publiable est masquée', () => {
-  assert.equal(publicValue(56), 56); assert.equal(publicValue(false), false); assert.equal(publicValue(null), null);
-  assert.equal(publicValue('file:///tmp/user_fn_x_1/source/index.ts'), 'file:///tmp/user_fn_x_1/source/index.ts');
-  for (const value of [`Bearer ${SECRET} x`, { a: 1 }, ['x'], 'a'.repeat(301), 'é']) assert.equal(publicValue(value), '<non publiable>');
+test('diagnostic : chaque valeur publiée a la forme attendue de sa clé, sinon elle est masquée', () => {
+  assert.equal(publicValue('version', 56), 56); assert.equal(publicValue('verify_jwt', false), false);
+  assert.equal(publicValue('import_map_path', null), null); assert.equal(publicValue('import_map_path', undefined), null);
+  assert.equal(publicValue('ezbr_sha256', 'b'.repeat(64)), 'b'.repeat(64));
+  assert.equal(publicValue('status', 'ACTIVE'), 'ACTIVE');
+  assert.equal(publicValue('entrypoint_path', fixture.edge.entrypoint_path), fixture.edge.entrypoint_path);
+  assert.equal(publicValue('id', fixture.edge.id), fixture.edge.id);
+  for (const [key, value] of [['version', '56'], ['version', 1.5], ['ezbr_sha256', `sb_secret_${'a'.repeat(30)}`],
+    ['entrypoint_path', `sbp_${'a'.repeat(40)}`], ['status', `Bearer ${SECRET}`], ['slug', { a: 1 }],
+    ['verify_jwt', 'false'], ['autre', 56], ['entrypoint_path', 'file:///tmp/user_fn_x/source/é.ts']]) {
+    assert.equal(publicValue(key, value), '<non publiable>');
+  }
 });

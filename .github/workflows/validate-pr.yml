@@ -115,6 +115,9 @@ jobs:
       - name: Gardes du témoin seed Connect sans réseau
         run: node --test tests/node/connect-test-fixture-rollback.node.mjs
 
+      - name: Garde de suppression staging et son admission — transports fictifs sans réseau
+        run: node --test tests/node/staging-delete-account-safety.node.mjs tests/node/staging-delete-account-admission.node.mjs
+
       - name: Contrats du pilote documentaire F1 sans réseau ni credentials
         run: node --test tests/node/f1-cloud-pilot.node.mjs tests/node/f1-cloud-adapter.node.mjs tests/node/f1-cloud-documents.node.mjs tests/node/f1-cloud-network.node.mjs tests/node/f1-cloud-workflow.node.mjs
 

@@ -1,7 +1,9 @@
 // Admission lisible de la garde de suppression staging, lancée seule avant Playwright.
-// Mêmes lectures que la garde (API de gestion, lecture seule) ; n'imprime qu'un code
-// fixe, jamais un message, une réponse ou une valeur. Le rapport public de Playwright
-// ne publie aucun message : sans cette étape, un refus de la garde reste anonyme.
+// Mêmes lectures que la garde (API de gestion, lecture seule). Imprime un code fixe et,
+// après un refus, le diagnostic de la garde : champs épinglés changés (valeurs filtrées
+// par publicValue), code du source et du catalogue. Jamais un message ni une réponse.
+// Le rapport public de Playwright ne publie aucun message : sans cette étape, un refus
+// de la garde reste anonyme.
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { createDeletionSafetyGate, isSafetyCode } from './staging-delete-account-safety.mjs';

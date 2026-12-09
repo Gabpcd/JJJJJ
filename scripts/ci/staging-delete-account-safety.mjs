@@ -133,8 +133,8 @@ export function createDeletionSafetyGate({ env = process.env, source = sourceFro
       if (!response.ok) fail('HTTP');
       return await readResponse(response, files);
     } catch (error) {
-      // Codes fixes de cette garde (HTTP, BODY_*, SIZE, MULTIPART) conservés ;
-      // toute autre erreur (réseau, délai, message tiers) reste READ_REFUSED.
+      // Codes fixes de cette garde (HTTP, BODY_FORMAT, SIZE…) conservés ; toute autre
+      // erreur (réseau, délai, message tiers) reste READ_REFUSED.
       if (isSafetyCode(error)) throw error;
       fail('READ_REFUSED');
     }
@@ -163,7 +163,7 @@ export function createDeletionSafetyGate({ env = process.env, source = sourceFro
         const expected = source.manifest.edge;
         report.metadata = Object.fromEntries(Object.keys(expected)
           .filter(key => !isDeepStrictEqual(matching[0][key] ?? null, expected[key]))
-          .map(key => [key, publicValue(matching[0][key])]));
+          .map(key => [key, publicValue(key, matching[0][key])]));
       }
     } catch (error) { report.metadata = code(error); }
     try { checkBody(await request('/functions/delete-account/body', undefined, true), source); report.body = 'OK'; }
@@ -175,12 +175,21 @@ export function createDeletionSafetyGate({ env = process.env, source = sourceFro
   return verify;
 }
 
-// Valeur de métadonnée publiable : nombre, booléen, null, ou chaîne courte de
-// caractères de chemin et d'empreinte. Toute autre forme est masquée.
-export function publicValue(value) {
-  if (value === null || value === undefined) return null;
-  if (typeof value === 'number' && Number.isFinite(value)) return value;
-  if (typeof value === 'boolean') return value;
-  if (typeof value === 'string' && value.length <= 300 && /^[A-Za-z0-9_:./-]*$/.test(value)) return value;
-  return '<non publiable>';
+// Valeur de métadonnée publiable, par clé épinglée : forme attendue de chaque champ de
+// déploiement. Toute autre forme, ou une clé inconnue, est masquée.
+const PUBLIC_FORMS = {
+  id: value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value),
+  slug: value => typeof value === 'string' && /^[a-z0-9-]{1,64}$/.test(value),
+  version: value => Number.isInteger(value) && value >= 0,
+  ezbr_sha256: value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value),
+  status: value => typeof value === 'string' && /^[A-Z_]{1,32}$/.test(value),
+  verify_jwt: value => typeof value === 'boolean',
+  import_map: value => typeof value === 'boolean',
+  import_map_path: value => value === null || (typeof value === 'string' && /^[A-Za-z0-9_./-]{1,200}$/.test(value)),
+  entrypoint_path: value => typeof value === 'string' && value.length <= 300
+    && /^file:\/\/\/tmp\/user_fn_[A-Za-z0-9_-]+\/source\/[A-Za-z0-9_./-]+$/.test(value),
+};
+export function publicValue(key, value) {
+  const normalised = value === undefined ? null : value;
+  return Object.hasOwn(PUBLIC_FORMS, key) && PUBLIC_FORMS[key](normalised) ? normalised : '<non publiable>';
 }

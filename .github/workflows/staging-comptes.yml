@@ -67,7 +67,9 @@ jobs:
           VITE_TURNSTILE_SITE_KEY: ''
           VITE_ENV: test
       # Même garde que chaque suppression du parcours, lancée seule : son code fixe
-      # (jamais un message) dit quelle lecture refuse. N'arrête pas le parcours.
+      # et, après un refus, son diagnostic (champs épinglés changés, code du source
+      # et du catalogue ; jamais un message ni une réponse) disent ce qui refuse.
+      # N'arrête pas le parcours, qui reste l'étape décisive du job.
       - name: Admission de la suppression staging — code fixe de la garde
         continue-on-error: true
         run: node scripts/ci/staging-delete-account-admission.mjs

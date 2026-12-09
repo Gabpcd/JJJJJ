@@ -402,9 +402,11 @@ d'inactivité par une décision documentée.
 6. **Garde du staging** `tests/fixtures/staging-delete-account/safe-v56.json` : empreinte de
    `fn_supprimer_mon_compte` recalée le 28/11/2026 (#1206). Le catalogue audité intègre le corps
    établissement de #1198 ; le corps de #1207 est le seul successeur déclaré ; aucun autre corps n'est admis.
-   Le 09/12/2026 (#1216), `delete-account` est passée de la version 55 à la version 56 sur le staging sans
-   autre changement : même paquet (`ezbr_sha256`), même chemin d'entrée, mêmes réglages, source des quatre
-   fichiers et catalogue identiques. Seul le numéro de version épinglé change.
+   Constaté le 09/12/2026 (#1216) : `delete-account` est en version 56 sur le staging au lieu de 55, sans
+   autre changement (même paquet `ezbr_sha256`, même chemin d'entrée, mêmes réglages, source des quatre
+   fichiers et catalogue identiques). Aucun workflow du dépôt ne l'a redéployée (dernier
+   `deploy-supabase-staging` le 03/09) ; cause probable, non vérifiée : la restauration du projet mis en
+   pause. Seul le numéro de version épinglé change.
 7. **Justificatifs de réclamation et d'annulation** : les fichiers sont effacés, mais
    `reclamations_score.justificatif_storage_path` et `evenements_score_soignant.justificatif_storage_path`
    gardent leur chemin (nom d'origine assaini) et `reclamations_score.texte_libre` reste (catégories
