@@ -11,9 +11,10 @@ import { catalogueSqlFixture, snapshotSql, literal } from './connect-test-fixtur
 
 export const SEED_SHA256='57dd7f97e8cc7c0996a108abe51c62cbdf5a0218e775ddb14558c9badc4020ab';
 // Read-only review 2026-12-09: docs/recettes/2026-10-16-catalogue-fixture-connect.md,
-// « Recalage du 9 décembre 2026 ». Every change since the 2026-10-16 lock is traced to
-// versioned migrations, the honoraires STAGE supplement or Supabase Auth/Storage, and
-// docs/recettes/2026-12-09-recalage-catalogue-connect.sql rebuilds the old lock exactly.
+// « Recalage du 9 décembre 2026 ». The provenance of every object added, redefined or removed since
+// the 2026-10-16 lock is traced to versioned migrations, the honoraires STAGE supplement or
+// Supabase Auth/Storage, and docs/recettes/2026-12-09-recalage-catalogue-connect.sql rebuilds
+// the old lock exactly. The current content of those objects is not re-verified (doc limits).
 // No automatic repin: the next staging migration is refused until a new review.
 export const REVIEWED_CATALOGUE=Object.freeze({routines:'dbd53600ca5b597db92bda7237845218',triggers:'709edc8129a153cb20cd34b35815907f',columns:'79d1a31741f690a651a66f1abce9f767'});
 const ROOT=fileURLToPath(new URL('../../',import.meta.url));

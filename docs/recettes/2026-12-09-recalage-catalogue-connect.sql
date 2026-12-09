@@ -15,7 +15,9 @@
 --     20260714011105 (fragments de fn_email_factures_impayees) et 20260714125948 (retrait AAL2) ; 6 sont obtenues en
 --     inversant exactement les remplacements dynamiques de 20261018180050 (crons Edge), dont les corps retombent sur
 --     les empreintes de garde de cette migration. L'égalité exacte du verrou reconstruit confirme chaque valeur ;
---     les 17 empreintes de définition gardées par 20261029080849 concordent aussi.
+--     les 17 empreintes de définition gardées par 20261029080849 concordent aussi. Cette migration garde en outre
+--     fn_calculer_tous_documents_valides et fn_documents_ok_pour_mission, dans leur état d'après 20261019113000
+--     (postérieure au verrou) : ces deux gardes ne décrivent pas l'état du 16/10, ce qui est attendu.
 --   * r_acl_avant : seule ACL modifiée sur une routine préexistante (REVOKE authenticated, 20261109020404).
 --   * r_ajoutees : 83 routines créées par 15 migrations versionnées postérieures au verrou.
 --   * r_stage : 3 routines du complément de recette honoraires STAGE (scripts/ci/honoraires-staging-test.sql pour
