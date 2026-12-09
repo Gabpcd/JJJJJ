@@ -9,19 +9,25 @@ import { createDeletionSafetyGate, isSafetyCode } from './staging-delete-account
 export const ADMISSION_OK = 'DELETE_ACCOUNT_SAFETY_OK';
 
 export async function admettre({ creer = createDeletionSafetyGate } = {}) {
+  let verify;
   try {
-    await creer()();
-    return ADMISSION_OK;
+    verify = creer();
+    await verify();
+    return { code: ADMISSION_OK };
   } catch (error) {
-    return isSafetyCode(error) ? error.message : 'DELETE_ACCOUNT_SAFETY_UNKNOWN';
+    const code = isSafetyCode(error) ? error.message : 'DELETE_ACCOUNT_SAFETY_UNKNOWN';
+    // Refus après création de la garde : chaque contrôle est relu pour dire lequel refuse.
+    if (typeof verify?.diagnose !== 'function') return { code };
+    try { return { code, diagnostic: await verify.diagnose() }; } catch { return { code }; }
   }
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const code = await admettre();
-  console.log(code);
+  const { code, diagnostic } = await admettre();
+  const ligne = diagnostic ? `${code} ${JSON.stringify(diagnostic)}` : code;
+  console.log(ligne);
   if (process.env.GITHUB_STEP_SUMMARY) {
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Admission de la suppression staging : \`${code}\`\n`);
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Admission de la suppression staging : \`${ligne}\`\n`);
   }
   process.exitCode = code === ADMISSION_OK ? 0 : 1;
 }

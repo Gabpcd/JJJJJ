@@ -136,12 +136,48 @@ export function createDeletionSafetyGate({ env = process.env, source = sourceFro
       fail('READ_REFUSED');
     }
   }
-  return async function verify() {
-    checkMetadata(await request('/functions'), source.manifest.edge);
-    checkBody(await request('/functions/delete-account/body', undefined, true), source);
-    const rows = await request('/database/query', { query: source.query, read_only: true });
+  const checkCatalogue = rows => {
     if (!Array.isArray(rows) || rows.length !== 1
       || !acceptedCatalogues(source.manifest).some(catalogue => isDeepStrictEqual(rows[0]?.catalogue, catalogue))) fail('RPC_DRIFT');
-    checkMetadata(await request('/functions'), source.manifest.edge);
   };
+  async function verify() {
+    checkMetadata(await request('/functions'), source.manifest.edge);
+    checkBody(await request('/functions/delete-account/body', undefined, true), source);
+    checkCatalogue(await request('/database/query', { query: source.query, read_only: true }));
+    checkMetadata(await request('/functions'), source.manifest.edge);
+  }
+  // Diagnostic de l'admission seulement, jamais une autorisation : mêmes lectures,
+  // chaque contrôle mené jusqu'au bout. Publie les seuls champs épinglés qui ont
+  // changé (valeurs de déploiement simples) et un code fixe par contrôle.
+  verify.diagnose = async function diagnose() {
+    const code = error => (isSafetyCode(error) ? error.message.slice('DELETE_ACCOUNT_SAFETY_'.length) : 'UNKNOWN');
+    const report = {};
+    try {
+      const rows = await request('/functions');
+      const matching = Array.isArray(rows) ? rows.filter(row => row?.slug === 'delete-account') : [];
+      if (matching.length !== 1) report.metadata = 'METADATA';
+      else {
+        const expected = source.manifest.edge;
+        report.metadata = Object.fromEntries(Object.keys(expected)
+          .filter(key => !isDeepStrictEqual(matching[0][key] ?? null, expected[key]))
+          .map(key => [key, publicValue(matching[0][key])]));
+      }
+    } catch (error) { report.metadata = code(error); }
+    try { checkBody(await request('/functions/delete-account/body', undefined, true), source); report.body = 'OK'; }
+    catch (error) { report.body = code(error); }
+    try { checkCatalogue(await request('/database/query', { query: source.query, read_only: true })); report.catalogue = 'OK'; }
+    catch (error) { report.catalogue = code(error); }
+    return report;
+  };
+  return verify;
+}
+
+// Valeur de métadonnée publiable : nombre, booléen, null, ou chaîne courte de
+// caractères de chemin et d'empreinte. Toute autre forme est masquée.
+export function publicValue(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'number' && Number.isFinite(value)) return value;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'string' && value.length <= 300 && /^[A-Za-z0-9_:./-]*$/.test(value)) return value;
+  return '<non publiable>';
 }

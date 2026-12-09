@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { createDeletionSafetyGate, PROJECT } from '../../scripts/ci/staging-delete-account-safety.mjs';
+import { createDeletionSafetyGate, PROJECT, publicValue } from '../../scripts/ci/staging-delete-account-safety.mjs';
 import { withPreservedPscCanary } from '../../e2e/helpers/staging-psc-canary.mjs';
 
 const SHA = 'a'.repeat(40), SECRET = 'PRIVATE_MANAGEMENT_CANARY';
@@ -38,7 +38,8 @@ function harness(options = {}) {
     if (url.endsWith('/database/query')) return Response.json([{ catalogue: options.catalogue?.(s.manifest.catalogue) ?? s.manifest.catalogue }]);
     throw new Error('Unexpected request');
   };
-  return { calls, run: async () => createDeletionSafetyGate({ env, source: s, fetchImpl })() };
+  return { calls, run: async () => createDeletionSafetyGate({ env, source: s, fetchImpl })(),
+    diagnose: async () => createDeletionSafetyGate({ env, source: s, fetchImpl }).diagnose() };
 }
 
 test('pins exact Edge, shared files and seven-routine catalogue; only fixed read endpoints', async () => {
@@ -224,4 +225,22 @@ test('business error is preserved after own canary cleanup', async () => {
   const h = database();
   await assert.rejects(h.run(async () => {}, async () => { throw new Error('business refusal'); }), /business refusal/);
   assert.equal(h.rows.size, 1);
+});
+
+test('diagnostic : champs épinglés qui ont changé, puis code de chaque contrôle', async () => {
+  const redeploye = harness({ metadata: (_, edge) => ({ ...edge, version: 56, ezbr_sha256: 'b'.repeat(64) }) });
+  assert.deepEqual(await redeploye.diagnose(), { metadata: { version: 56, ezbr_sha256: 'b'.repeat(64) }, body: 'OK', catalogue: 'OK' });
+  assert.equal(redeploye.calls.length, 3);
+  const conforme = harness();
+  assert.deepEqual(await conforme.diagnose(), { metadata: {}, body: 'OK', catalogue: 'OK' });
+  const source = harness({ body: rows => rows.map(row => ({ ...row, content: `${row.content}// autre\n` })), catalogue: c => ({ ...c, routines: [] }) });
+  assert.deepEqual(await source.diagnose(), { metadata: {}, body: 'BODY_SOURCE', catalogue: 'RPC_DRIFT' });
+  const refus = harness({ throw: true });
+  assert.deepEqual(await refus.diagnose(), { metadata: 'READ_REFUSED', body: 'READ_REFUSED', catalogue: 'READ_REFUSED' });
+});
+
+test('diagnostic : une valeur de métadonnée non publiable est masquée', () => {
+  assert.equal(publicValue(56), 56); assert.equal(publicValue(false), false); assert.equal(publicValue(null), null);
+  assert.equal(publicValue('file:///tmp/user_fn_x_1/source/index.ts'), 'file:///tmp/user_fn_x_1/source/index.ts');
+  for (const value of [`Bearer ${SECRET} x`, { a: 1 }, ['x'], 'a'.repeat(301), 'é']) assert.equal(publicValue(value), '<non publiable>');
 });
