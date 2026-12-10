@@ -112,6 +112,12 @@ jobs:
       - name: Clés d'API Supabase publishable et secret — choix, en-têtes, jamais en Bearer
         run: node --test tests/node/cles-api-supabase.node.mjs
 
+      - name: Sonde des clés du runtime Edge — catégories seulement, lecture seule, sans réseau
+        run: node --test tests/node/sonde-cles-runtime-edge.node.mjs
+
+      - name: Clés du runtime Edge — helper, appel de service et gardes (lots A et B), sans réseau
+        run: node --test tests/node/cles-supabase-edge.node.mjs
+
       - name: Gardes du témoin seed Connect sans réseau
         run: node --test tests/node/connect-test-fixture-rollback.node.mjs
 

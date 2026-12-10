@@ -6,8 +6,9 @@
 // FRANCE_TRAVAIL_CLIENT_SECRET.
 
 import { createClient } from "npm:@supabase/supabase-js@2.99.2";
-import { verifyAdminOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyAdminOrServiceRole } from "../_shared/appel-service.ts";
 import { jsonResponse, preflightResponse } from "../_shared/cors.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 
 const SOURCE_CODE = "FRANCE_TRAVAIL_OFFRES";
 const SOURCE_PAGE = "https://www.data.gouv.fr/dataservices/api-offres-demploi";
@@ -177,7 +178,7 @@ Deno.serve(async (req) => {
   let runId: string | null = null;
   const admin = createClient(
     Deno.env.get("SUPABASE_URL") || "",
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "",
+    cleSecrete(),
     { auth: { persistSession: false } },
   );
 

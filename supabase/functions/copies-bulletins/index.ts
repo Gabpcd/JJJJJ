@@ -4,13 +4,14 @@ import { creerHandlerCopies, type AccesCopie } from './handler.ts';
 import { verifierPdfOfficiel } from './pdf.ts';
 import { authentifierCopie } from './auth.ts';
 import { installerAvertissementsCopies } from './avertissements.ts';
+import { clePublique, cleSecrete } from '../_shared/cles-supabase.ts';
 
 // Frontière permanente de cette Edge, avant la première requête/document.
 installerAvertissementsCopies();
 
 const url = Deno.env.get('SUPABASE_URL') || '';
-const anon = Deno.env.get('SUPABASE_ANON_KEY') || '';
-const service = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+const anon = clePublique();
+const service = cleSecrete();
 const options = { auth: { persistSession: false, autoRefreshToken: false } };
 const utilisateur = (req: Request) => createClient(url, anon, {
   ...options, global: { headers: { Authorization: req.headers.get('Authorization') || '' } },

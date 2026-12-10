@@ -8,6 +8,7 @@ import ts from 'typescript';
 import * as pdfLib from 'pdf-lib';
 import { createClient } from '@supabase/supabase-js';
 import { DOMParser } from '@xmldom/xmldom';
+import { chargerClesSupabase } from './cles-supabase-modules.mjs';
 const fontkit = createRequire(import.meta.url)('@pdf-lib/fontkit');
 
 export const ids = Object.freeze({
@@ -73,6 +74,7 @@ function chargerHandler(fetchFictif, logs, pannePolice) {
       if (name === '../_shared/cors.ts') return charger('supabase/functions/_shared/cors.ts');
       if (name === '../_shared/cron-service-auth.ts') return charger('supabase/functions/_shared/cron-service-auth.ts');
       if (name === '../_shared/rate-limit.ts') return charger('supabase/functions/_shared/rate-limit.ts');
+      if (name === '../_shared/cles-supabase.ts') return chargerClesSupabase(env);
       throw new Error(`Import forbidden: ${name}`);
     };
     // Keep one JS realm: pdf-lib checks Array with instanceof. Isolate IO via

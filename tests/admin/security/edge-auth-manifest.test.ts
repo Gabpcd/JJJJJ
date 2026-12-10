@@ -139,7 +139,7 @@ describe("inventaire explicite d'authentification des Edge Functions", () => {
 
     expectGuardBeforeEffect(
       "set-user-claims",
-      /const\s+isAuthorized\s*=\s*timingSafeEqual\s*\(/,
+      /const\s+isAuthorized\s*=\s*\(\s*await\s+verifierAppelDeService\s*\(\s*req\s*\)\s*\)\.ok/,
       /\.auth\.admin\.updateUserById\s*\(/,
       true,
     );

@@ -9,38 +9,31 @@ import {
   strictAiVerificationQuality,
   validateDocumentFile,
 } from "../_shared/verification-rules.ts";
+import { clePublique, cleSecrete } from "../_shared/cles-supabase.ts";
+import { verifierAppelDeService } from "../_shared/appel-service.ts";
 
 // Vérification IA du contrat de travail d'une mission salariée.
 // Confirme que le PDF est bien un contrat de travail (CDD/CDI) et que les parties
 // (soignant salarié + établissement employeur) concordent avec la mission.
 
-let _cachedVaultSecret: string | null = null;
-async function getVaultSecret(sb: any): Promise<string> {
-  if (_cachedVaultSecret) return _cachedVaultSecret;
-  const env = Deno.env.get("SUPABASE_SECRET_KEY") || "";
-  if (env) { _cachedVaultSecret = env; return env; }
-  try { const { data } = await sb.rpc("fn_lire_secret_cron"); if (data && typeof data === "string") { _cachedVaultSecret = data; return data; } } catch { /* ignore */ }
-  return "";
-}
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response(null, { headers: corsHeaders(req) });
   try {
     const body = await req.clone().json().catch(() => ({}));
     if (body?.warm === true) return new Response(JSON.stringify({ warm: true }), { headers: { ...corsHeaders(req), "Content-Type": "application/json" } });
 
-    const authHeader = req.headers.get("Authorization");
-    if (!authHeader?.startsWith("Bearer ")) return new Response(JSON.stringify({ error: "Non autorisé" }), { status: 401, headers: { ...corsHeaders(req), "Content-Type": "application/json" } });
-
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const token = authHeader.replace("Bearer ", "");
+    const serviceKey = cleSecrete();
     const supabase = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
-    const vaultSecret = await getVaultSecret(supabase);
-    const isServiceRole = token === serviceKey || (vaultSecret && token === vaultSecret);
+    // Appel de service : clé secrète du projet, par `apikey` ou en Bearer (cf. _shared/appel-service.ts).
+    const isServiceRole = (await verifierAppelDeService(req, { admin: supabase })).ok;
+    const authHeader = req.headers.get("Authorization");
+    if (!isServiceRole && !authHeader?.startsWith("Bearer ")) return new Response(JSON.stringify({ error: "Non autorisé" }), { status: 401, headers: { ...corsHeaders(req), "Content-Type": "application/json" } });
+    const token = (authHeader || "").replace("Bearer ", "");
 
     let authUserId: string | null = null;
     if (!isServiceRole) {
-      const supabaseAuth = createClient(supabaseUrl, Deno.env.get("SUPABASE_ANON_KEY")!);
+      const supabaseAuth = createClient(supabaseUrl, clePublique());
       const { data: { user }, error: authError } = await supabaseAuth.auth.getUser(token);
       if (authError || !user) return new Response(JSON.stringify({ error: "Token invalide" }), { status: 401, headers: { ...corsHeaders(req), "Content-Type": "application/json" } });
       authUserId = user.id;

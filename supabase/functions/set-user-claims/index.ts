@@ -1,14 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2"
-
-function timingSafeEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.byteLength !== b.byteLength) return false;
-
-  let result = 0;
-  for (let i = 0; i < a.byteLength; i++) {
-    result |= a[i] ^ b[i];
-  }
-  return result === 0;
-}
+import { verifierAppelDeService } from "../_shared/appel-service.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 
 function getCorsOrigin(req: Request): string {
   const origin = req.headers.get("origin") || "";
@@ -36,15 +28,21 @@ Deno.serve(async (req) => {
     return new Response(null, { headers: corsHeaders(req) });
   }
 
-  const authHeader = req.headers.get("Authorization");
-  if (!authHeader) {
+  // Appel de service uniquement : clé secrète du projet, par `apikey` ou en
+  // Bearer, comparée en temps constant (_shared/appel-service.ts). Aucun
+  // utilisateur ne peut s'attribuer un rôle ; le secret des crons n'ouvre rien.
+  const isAuthorized = (await verifierAppelDeService(req)).ok;
+
+  // Sans Bearer, la seule preuve possible est une clé secrète dans `apikey` :
+  // à défaut, 401 comme avant.
+  if (!isAuthorized && !req.headers.get("Authorization")) {
     return new Response(JSON.stringify({ error: "Non autorisé" }), {
       status: 401,
       headers: { ...corsHeaders(req), 'Content-Type': 'application/json' },
     });
   }
 
-  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+  const serviceRoleKey = cleSecrete();
   const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
 
   try {
@@ -57,13 +55,6 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Only service_role calls are allowed — no user self-assignment
-    // Use timing-safe comparison to prevent timing attacks
-    const bearerToken = authHeader.replace("Bearer ", "");
-    const encoder = new TextEncoder();
-    const a = encoder.encode(bearerToken);
-    const b = encoder.encode(serviceRoleKey);
-    const isAuthorized = timingSafeEqual(a, b);
     if (!isAuthorized) {
       return new Response(JSON.stringify({ error: "Interdit — accès service_role uniquement" }), {
         status: 403,

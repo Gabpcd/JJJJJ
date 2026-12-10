@@ -8,8 +8,9 @@
 // Réservé ADMIN_PLATEFORME.
 
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { verifyAdminOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyAdminOrServiceRole } from "../_shared/appel-service.ts";
 import { corsHeaders } from "../_shared/cors.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 
 const FHIR_BASE = "https://gateway.api.esante.gouv.fr/fhir/v2";
 const IDNPS_SYSTEM = "urn:oid:1.2.250.1.71.4.2.1";
@@ -282,7 +283,7 @@ Deno.serve(async (req) => {
       return new Response(JSON.stringify({ error: authResult.error }), { status: authResult.status, headers: corsHeaders(req) });
     }
     const url = Deno.env.get("SUPABASE_URL")!;
-    const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+    const admin = createClient(url, cleSecrete(), { auth: { persistSession: false } });
 
     const apiKey = Deno.env.get("ESANTE_FHIR_API_KEY") || "";
     if (!apiKey) return new Response(JSON.stringify({ error: "ESANTE_FHIR_API_KEY non configurée." }), { status: 500, headers: corsHeaders(req) });

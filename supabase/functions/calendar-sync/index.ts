@@ -5,8 +5,9 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2.99.2";
 import { jsonResponse, preflightResponse } from '../_shared/cors.ts';
-import { verifyAdminOrServiceRole, verifyUserOrServiceRole } from '../_shared/admin-auth.ts';
+import { verifyAdminOrServiceRole, verifyUserOrServiceRole } from '../_shared/appel-service.ts';
 import { applyRateLimit, getClientIp } from '../_shared/rate-limit.ts';
+import { cleSecrete } from '../_shared/cles-supabase.ts';
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") {
@@ -42,7 +43,7 @@ Deno.serve(async (req) => {
     }
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const serviceRoleKey = cleSecrete();
     const supabase = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
 
     if (!auth.isServiceRole) {

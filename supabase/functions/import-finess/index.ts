@@ -5,8 +5,9 @@
 // Déclenchement : POST { offset?: number, run_id?: uuid } + Bearer service_role/vault.
 
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { verifyAdminOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyAdminOrServiceRole } from "../_shared/appel-service.ts";
 import { jsonResponse, preflightResponse } from "../_shared/cors.ts";
+import { cleSecrete, enTetesAppelService } from "../_shared/cles-supabase.ts";
 
 const FICHIER = "https://data-pipeline-open.s3.sbg.io.cloud.ovh.net/finess/finess_etablissements.csv";
 const SOURCE_PAGE = "https://www.data.gouv.fr/datasets/reexposition-des-donnees-finess";
@@ -84,7 +85,7 @@ Deno.serve(async (req) => {
     } = await req.json().catch(() => ({}));
 
     const url = Deno.env.get("SUPABASE_URL")!;
-    const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+    const admin = createClient(url, cleSecrete(), { auth: { persistSession: false } });
 
     runId = typeof run_id === "string" ? run_id : null;
     if (!runId) {
@@ -234,7 +235,7 @@ Deno.serve(async (req) => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+          ...enTetesAppelService(),
         },
         body: JSON.stringify({
           offset: pos,
@@ -262,7 +263,7 @@ Deno.serve(async (req) => {
     const erreurLe = new Date().toISOString();
     const admin = createClient(
       Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+      cleSecrete(),
       { auth: { persistSession: false } },
     );
     if (runId) {

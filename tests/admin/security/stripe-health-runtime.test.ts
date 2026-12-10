@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { chargerAppelService, chargerClesSupabase } from '../../helpers/cles-supabase-modules.mjs';
 
 // Vrai handler et vrai contrôle d'authentification ; fournisseurs simulés,
 // sans accès réseau. Le mode Stripe est attesté par la réponse balance.
@@ -71,6 +72,10 @@ function simulation() {
     return exports;
   };
   modules['../_shared/admin-auth.ts'] = load('supabase/functions/_shared/admin-auth.ts');
+  // Vrai appel-service, qui délègue les jetons d'utilisateur au vrai admin-auth
+  // chargé ci-dessus ; le Vault simulé est vide.
+  modules['../_shared/cles-supabase.ts'] = chargerClesSupabase(env);
+  modules['../_shared/appel-service.ts'] = chargerAppelService({ env, adminAuth: modules['../_shared/admin-auth.ts'] as object });
   load('supabase/functions/stripe-config-health/index.ts');
   return { state, env, run: () => handler(new Request('https://example.invalid/health', { method: 'POST',
     headers: state.bearer ? { Authorization: `Bearer ${state.bearer}` } : {} })) };

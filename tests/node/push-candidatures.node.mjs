@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { webcrypto, createHash } from 'node:crypto';
 import ts from 'typescript';
+import { chargerClesSupabase } from '../helpers/cles-supabase-modules.mjs';
 
 const read = path => readFileSync(path, 'utf8');
 const worker = read('supabase/functions/process-externalisation-actions/index.ts');
@@ -45,7 +46,7 @@ for(const [name,expected] of [['fn_postuler_mission','6770643ffacca5cf53251eb5ee
 });
 async function dispatch({preparation={eligible:true,payload:structuredClone(payload)},error=null,row=action(),failure=false}={}) {
   const rpc=[],sends=[];
-  const ctx=vm.createContext({SUPABASE_URL:'https://push-recette.invalid',SERVICE_ROLE_KEY:'fictif',fetch:async(url,init)=>{sends.push({url,body:JSON.parse(init.body)});if(failure)throw Error('transport');return new Response(JSON.stringify({success:true,sent:1}),{status:200});},validatePushResponse:async r=>({ok:true,data:await r.json()})});
+  const ctx=vm.createContext({SUPABASE_URL:'https://push-recette.invalid',SERVICE_ROLE_KEY:'fictif',enTetesAppelService:chargerClesSupabase({SUPABASE_SERVICE_ROLE_KEY:'fictif'}).enTetesAppelService,fetch:async(url,init)=>{sends.push({url,body:JSON.parse(init.body)});if(failure)throw Error('transport');return new Response(JSON.stringify({success:true,sent:1}),{status:200});},validatePushResponse:async r=>({ok:true,data:await r.json()})});
   vm.runInContext(extract(worker,['dispatchPush'])+'\nglobalThis.run=dispatchPush;',ctx);
   const result=await ctx.run({rpc:async(name,args)=>{rpc.push({name,args});return {data:preparation,error};}},row);
   return JSON.parse(JSON.stringify({result,rpc,sends}));
@@ -80,7 +81,7 @@ async function handler({platforms=['WEB','IOS','ANDROID'],preference=true,classi
  const env={SUPABASE_URL:'https://push-recette.invalid',SUPABASE_SERVICE_ROLE_KEY:'fictif',SUPABASE_ANON_KEY:'fictif',VAPID_PUBLIC_KEY:'fictif',VAPID_PRIVATE_KEY:'fictif',FIREBASE_SERVICE_ACCOUNT_JSON:JSON.stringify(sa)};
  const tokens=platforms.map((plateforme,i)=>({id:uuid(20+i),plateforme,token:'fictif',endpoint:'https://fcm.googleapis.com/fictif',p256dh:'fictif',auth_key:'fictif'}));
  const client={rpc:async(name,args)=>{rpc.push({name,args});if(name==='fn_doit_notifier')return {data:preference,error:null};if(name==='fn_reserver_envoi_push_idempotent')return {data:{statut:reservation},error:null};if(name==='fn_finaliser_envoi_push_idempotent')return {data:null,error:null};throw Error('RPC inattendue '+name);},from:table=>{const query={select(){return this;},eq(){return this;},in(){return this;},update(){return this;},insert(){return this;},then(resolve){assert(['tokens_push','journaux_audit'].includes(table));return Promise.resolve({data:table==='tokens_push'?tokens:null,error:null}).then(resolve);}};return query;}};
- const ctx=vm.createContext({Request,Response,URL,URLSearchParams,TextEncoder,Uint8Array,atob,btoa,console:{log(){},error(){},warn(){}},Deno:{env:{get:key=>env[key]},serve:fn=>{serve=fn;}},createClient:()=>client,
+ const ctx=vm.createContext({Request,Response,URL,URLSearchParams,TextEncoder,Uint8Array,atob,btoa,console:{log(){},error(){},warn(){}},Deno:{env:{get:key=>env[key]},serve:fn=>{serve=fn;}},createClient:()=>client,...chargerClesSupabase(env),
   crypto:{subtle:{digest:(...a)=>webcrypto.subtle.digest(...a),importKey:async()=>({}),sign:async()=>new Uint8Array([1,2,3])}},
   webpush:{setVapidDetails(){},sendNotification:async(_subscription,body)=>{effects.push({platform:'WEB',body:JSON.parse(body)});if(failPlatform==='WEB')throw Error('provider unavailable');}},apnsConfigured:()=>true,sendApns:async data=>{effects.push({platform:'IOS',body:data});return {ok:failPlatform!=='IOS',expired:false,error:'provider unavailable'};},
   corsHeaders:()=>({}),preflightResponse:()=>new Response('',{status:204}),jsonResponse:(_req,body,status=200)=>new Response(JSON.stringify(body),{status}),verifyUserOrServiceRole:async()=>({ok:true,isServiceRole:true}),verifyAdminOrServiceRole:async()=>({ok:true}),applyRateLimit:()=>false,getClientIp:()=>'',resolveOperationalTestAccount:async()=>classification,resolveOperationalTestSource:async()=>({ok:true,isTest:false}),

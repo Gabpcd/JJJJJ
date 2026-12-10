@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { chargerClesSupabase } from '../../helpers/cles-supabase-modules.mjs';
 
 type Row = Record<string, any>;
 const userId = '69000000-0000-4000-8000-000000000071';
@@ -69,6 +70,9 @@ function simulation() {
     'npm:@supabase/supabase-js@2': { createClient: () => sb },
     'stripe-production.ts': { assertStripeSecretMode() {}, isProductionRuntime: () => false },
     'admin-auth.ts': { verifyUserOrServiceRole: async () => ({ ok: true, userId, isServiceRole: false }) },
+    // L'authentification était simulée, elle le reste ; les clés viennent du vrai module.
+    'appel-service.ts': { verifyUserOrServiceRole: async () => ({ ok: true, userId, isServiceRole: false }) },
+    'cles-supabase.ts': chargerClesSupabase(env),
     'stripe-errors.ts': { mapStripeError: () => ({ code: 'UNAVAILABLE', status: 503, logLevel: 'error', userMessage: 'Indisponible' }) },
     'cors.ts': { jsonResponse: (_: unknown, body: unknown, status = 200) => new Response(JSON.stringify(body), { status }) },
     'test-account.ts': { resolveOperationalTestAccount: async () => state.classificationError

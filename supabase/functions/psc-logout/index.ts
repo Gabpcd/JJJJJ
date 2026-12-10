@@ -3,7 +3,7 @@
 // Retourne l'URL end_session de PSC à laquelle le navigateur doit naviguer.
 // PSC redirigera ensuite vers post_logout_redirect_uri (= https://jolene.app/connexion?logout=psc).
 import { jsonResponse, preflightResponse } from "../_shared/cors.ts";
-import { verifyUserOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyUserOrServiceRole } from "../_shared/appel-service.ts";
 
 // Endpoints PSC end_session selon ANS
 const PSC_END_SESSION = {

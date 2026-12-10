@@ -3,6 +3,7 @@ import { webcrypto } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { chargerClesSupabase } from '../../helpers/cles-supabase-modules.mjs';
 import { FunctionsFetchError } from '@supabase/functions-js';
 import * as budgetHelpers from '../../../supabase/functions/_shared/email-cron-budget';
 import * as alertesHelpers from '../../../supabase/functions/_shared/alertes-filtres-queue';
@@ -71,6 +72,7 @@ function simulation(missions=30) {
     '../_shared/email-cron-budget.ts':{...budgetHelpers,creerBudgetEnvoi:(debut:number,ms:number)=>{
       now=debut;return budgetHelpers.creerBudgetEnvoi(debut,ms,()=>now,async delai=>{now+=delai;});}},
     '../_shared/cron-service-auth.ts':{verifyCronServiceAuth:async()=>({ok:true}),isCronAuthProbe:()=>false},
+    '../_shared/cles-supabase.ts':chargerClesSupabase({SUPABASE_URL:'https://example.invalid',SUPABASE_SERVICE_ROLE_KEY:'simulation'}),
   };
   runInNewContext(source,{exports:{},require:(nom:string)=>{if(!(nom in modules))throw new Error(`Import imprévu ${nom}`);return modules[nom];},
     Deno:{env:{get:(cle:string)=>cle==='SUPABASE_URL'?'https://example.invalid':cle==='SUPABASE_SERVICE_ROLE_KEY'?'simulation':undefined},serve:(h:typeof handler)=>{handler=h;}},

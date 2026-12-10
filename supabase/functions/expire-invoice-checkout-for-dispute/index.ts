@@ -1,9 +1,10 @@
 import Stripe from "npm:stripe@20.4.1";
 import { createClient } from "npm:@supabase/supabase-js@2.99.2";
-import { verifyAdminOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyAdminOrServiceRole } from "../_shared/appel-service.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { writeRequiredFinancialAudit } from "../_shared/financial-audit.ts";
 import { assertStripeSecretMode } from "../_shared/stripe-production.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 
 function json(req: Request, body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -29,7 +30,7 @@ Deno.serve(async (req) => {
 
   const supabaseAdmin = createClient(
     Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+    cleSecrete(),
     { auth: { persistSession: false } },
   );
 

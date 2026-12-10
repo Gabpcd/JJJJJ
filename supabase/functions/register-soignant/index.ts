@@ -1,6 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.99.2';
 import { errorResponse, safeStringifyError } from '../_shared/errors.ts';
 import { colonnesAttribution } from '../_shared/attribution.ts';
+import { clePublique, cleSecrete, enTetesAppelService } from '../_shared/cles-supabase.ts';
 
 function getCorsOrigin(req: Request): string {
   const origin = req.headers.get("origin") || "";
@@ -105,13 +106,12 @@ async function verifierRppsServeur(
     return { valide: true, verifie: true };
   }
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
   try {
     const res = await fetchWithTimeout(
       `${supabaseUrl}/functions/v1/verify-rpps`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${serviceRoleKey}` },
+        headers: enTetesAppelService({ 'Content-Type': 'application/json' }),
         body: JSON.stringify({ rpps, nom, prenom, profession }),
       },
       10000
@@ -144,8 +144,8 @@ Deno.serve(async (req) => {
     return errorResponse(cors, 429, 'RATE_LIMITED', 'Trop de tentatives. Réessayez dans quelques minutes.');
   }
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-  const anonKey = Deno.env.get('SUPABASE_ANON_KEY')!;
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const anonKey = clePublique();
+  const serviceRoleKey = cleSecrete();
   const authHeader = req.headers.get('Authorization');
   if (!authHeader) {
     return errorResponse(cors, 401, 'UNAUTHORIZED', 'Non authentifié.');

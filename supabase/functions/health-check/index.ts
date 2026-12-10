@@ -1,6 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
-import { verifyAdminOrServiceRole } from '../_shared/admin-auth.ts';
+import { verifyAdminOrServiceRole } from '../_shared/appel-service.ts';
 import { corsHeaders } from '../_shared/cors.ts';
+import { cleSecrete } from '../_shared/cles-supabase.ts';
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') {
@@ -35,7 +36,7 @@ Deno.serve(async (req) => {
   }
 
   try {
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const serviceRoleKey = cleSecrete();
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
     const supabase = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
     const { data, error } = await supabase.rpc('fn_health_check');

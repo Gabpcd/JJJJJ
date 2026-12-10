@@ -22,6 +22,7 @@ import {
 import { resolveOperationalTestAccount } from "./test-account.ts";
 import { arbitrateConnectOperation, readConnectOperation, processConnectPretransferRefund, assertConnectRefund } from "./stripe-connect-pretransfer.ts";
 import { reconcileStandardPayoutEvent } from "./stripe-standard-payout.ts";
+import { cleSecrete } from "./cles-supabase.ts";
 
 export type StripeWebhookSource = "PLATFORM" | "CONNECT";
 
@@ -496,7 +497,7 @@ export async function handleStripeWebhook(
 
   const supabaseAdmin = createClient(
     Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+    cleSecrete(),
     {
       auth: { persistSession: false },
       // Version du producteur : le trigger crée le reçu email dans la même

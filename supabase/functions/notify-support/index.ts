@@ -14,6 +14,8 @@
  */
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { resolveOperationalTestAccount } from '../_shared/test-account.ts';
+import { cleSecrete } from '../_shared/cles-supabase.ts';
+import { verifierAppelDeService } from '../_shared/appel-service.ts';
 
 function corsHeaders(req: Request) {
   return {
@@ -137,20 +139,9 @@ Deno.serve(async (req) => {
   const headers = corsHeaders(req);
 
   try {
-    // Auth : service_role uniquement (legacy JWT, sb_secret_ env, ou vault).
-    const token = (req.headers.get('Authorization') || '').replace('Bearer ', '');
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
-    const secretKey = Deno.env.get('SUPABASE_SECRET_KEY') || '';
-    let authorized = token && (token === serviceRoleKey || (!!secretKey && token === secretKey));
-
-    if (!authorized && token) {
-      // Fallback vault (le cron envoie le sb_secret_* du vault, cf. _shared/admin-auth)
-      try {
-        const sb = createClient(Deno.env.get('SUPABASE_URL')!, serviceRoleKey || secretKey);
-        const { data } = await sb.rpc('fn_lire_secret_cron');
-        if (data && token === data) authorized = true;
-      } catch { /* ignore */ }
-    }
+    // Appel de service uniquement : clé secrète du projet, par `apikey` ou en
+    // Bearer (fonctions SQL de la base), cf. _shared/appel-service.ts.
+    const authorized = (await verifierAppelDeService(req)).ok;
     if (!authorized) {
       return new Response(JSON.stringify({ error: 'Non autorisé' }), { status: 401, headers });
     }
@@ -163,7 +154,7 @@ Deno.serve(async (req) => {
     const source: string = (body.source || 'contact').toString();
     const lien: string | undefined = body.lien?.toString();
 
-    const adminKey = serviceRoleKey || secretKey;
+    const adminKey = cleSecrete();
     if (!adminKey) {
       return new Response(JSON.stringify({
         error: 'Classification du compte indisponible',

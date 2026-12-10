@@ -14,6 +14,7 @@ import {
   verifyCronServiceAuth,
 } from '../_shared/cron-service-auth.ts';
 import { type ClientPurge, purgerStockageRgpd } from '../_shared/rgpd-purge-stockage.ts';
+import { cleSecrete } from '../_shared/cles-supabase.ts';
 
 const json = (corps: unknown, status = 200) => new Response(JSON.stringify(corps), {
   status,
@@ -24,7 +25,7 @@ Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ error: 'Méthode non autorisée' }, 405);
 
   const url = Deno.env.get('SUPABASE_URL') || '';
-  const cle = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+  const cle = cleSecrete();
   if (!url || !cle) return json({ error: 'Configuration serveur incomplète' }, 500);
   const admin = createClient(url, cle, { auth: { persistSession: false } });
 

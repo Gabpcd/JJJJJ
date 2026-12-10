@@ -1,7 +1,8 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.99.2';
-import { verifyAdminOrServiceRole, verifyUserOrServiceRole } from '../_shared/admin-auth.ts';
+import { verifyAdminOrServiceRole, verifyUserOrServiceRole } from '../_shared/appel-service.ts';
 import { canManageEstablishment } from '../_shared/etablissement-auth.ts';
 import { corsHeaders } from '../_shared/cors.ts';
+import { cleSecrete } from '../_shared/cles-supabase.ts';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MIME_TYPES = new Set(['application/pdf', 'image/jpeg', 'image/png', 'image/webp']);
@@ -70,7 +71,7 @@ Deno.serve(async (req) => {
   }
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
-  const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+  const serviceKey = cleSecrete();
   if (!supabaseUrl || !serviceKey) {
     return json(503, { error: 'Configuration serveur incomplète' });
   }

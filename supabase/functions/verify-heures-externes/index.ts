@@ -9,6 +9,8 @@ import {
   strictAiVerificationQuality,
   validateDocumentFile,
 } from "../_shared/verification-rules.ts";
+import { clePublique, cleSecrete } from "../_shared/cles-supabase.ts";
+import { verifierAppelDeService } from "../_shared/appel-service.ts";
 
 // Vérification IA d'une attestation d'heures externes (parcours 3200h libéral).
 // Lit le document téléversé via Anthropic Vision, extrait le nombre d'heures +
@@ -18,18 +20,6 @@ import {
 
 function wait(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-let _cachedVaultSecret: string | null = null;
-async function getVaultSecret(sb: any): Promise<string> {
-  if (_cachedVaultSecret) return _cachedVaultSecret;
-  const env = Deno.env.get("SUPABASE_SECRET_KEY") || "";
-  if (env) { _cachedVaultSecret = env; return env; }
-  try {
-    const { data } = await sb.rpc("fn_lire_secret_cron");
-    if (data && typeof data === "string") { _cachedVaultSecret = data; return data; }
-  } catch { /* ignore */ }
-  return "";
 }
 
 async function loadHeureWithRetry(supabase: any, id: string, attempts = 4) {
@@ -143,24 +133,23 @@ Deno.serve(async (req) => {
       });
     }
 
+    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+    const serviceKey = cleSecrete();
+    const supabaseAdmin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
+    // Appel de service : clé secrète du projet, par `apikey` ou en Bearer (cf. _shared/appel-service.ts).
+    const isServiceRole = (await verifierAppelDeService(req, { admin: supabaseAdmin })).ok;
     const authHeader = req.headers.get("Authorization");
-    if (!authHeader?.startsWith("Bearer ")) {
+    if (!isServiceRole && !authHeader?.startsWith("Bearer ")) {
       return new Response(JSON.stringify({ error: "Non autorisé" }), {
         status: 401,
         headers: { ...corsHeaders(req), "Content-Type": "application/json" },
       });
     }
-
-    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const token = authHeader.replace("Bearer ", "");
-    const supabaseAdmin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
-    const vaultSecret = await getVaultSecret(supabaseAdmin);
-    const isServiceRole = token === serviceKey || (vaultSecret && token === vaultSecret);
+    const token = (authHeader || "").replace("Bearer ", "");
 
     let authUserId: string | null = null;
     if (!isServiceRole) {
-      const supabaseAuth = createClient(supabaseUrl, Deno.env.get("SUPABASE_ANON_KEY")!);
+      const supabaseAuth = createClient(supabaseUrl, clePublique());
       const { data: { user }, error: authError } = await supabaseAuth.auth.getUser(token);
       if (authError || !user) {
         return new Response(JSON.stringify({ error: "Token invalide" }), {

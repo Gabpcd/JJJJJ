@@ -1,7 +1,7 @@
 import { lireSoldeCommission } from "../_shared/commission-balance.ts";
 import Stripe from "npm:stripe@20.4.1";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { verifyAdminOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyAdminOrServiceRole } from "../_shared/appel-service.ts";
 import { jsonResponse, preflightResponse } from "../_shared/cors.ts";
 import { findInvoicePaymentIntentInconsistencies } from "../_shared/invoice-payment-intent.ts";
 import { writeRequiredFinancialAudit } from "../_shared/financial-audit.ts";
@@ -19,6 +19,7 @@ import {
   StripeSourceChargeValidationError,
 } from "../_shared/stripe-source-charge.ts";
 import { resolveOperationalTestAccount } from "../_shared/test-account.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 
 const PAYMENT_INTENT_ID = /^pi_[A-Za-z0-9]+$/;
 const PAYMENT_INTENT_STATUSES = new Set([
@@ -56,7 +57,7 @@ Deno.serve(async (req) => {
     const auth = await verifyAdminOrServiceRole(req);
     if (!auth.ok) return jsonResponse(req, { error: auth.error }, auth.status);
 
-    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    const serviceRoleKey = cleSecrete();
     const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
     if (!serviceRoleKey || !supabaseUrl) {
       return jsonResponse(

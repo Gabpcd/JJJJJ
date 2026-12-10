@@ -3,6 +3,7 @@ import { webcrypto } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { chargerClesSupabase } from '../../helpers/cles-supabase-modules.mjs';
 import * as budgetHelpers from '../../../supabase/functions/_shared/email-cron-budget';
 import * as facturationHelpers from '../../../supabase/functions/_shared/facturation-email-queue';
 import * as rappelsHelpers from '../../../supabase/functions/_shared/rappels-quotidiens-queue';
@@ -66,6 +67,7 @@ function simulation(onboarding: number, emails: number) {
       now=debut;return budgetHelpers.creerBudgetEnvoi(debut,ms,()=>now,async delai=>{now+=delai;});
     }},
     '../_shared/cron-service-auth.ts':{verifyCronServiceAuth:async()=>({ok:true}),isCronAuthProbe:()=>false},
+    '../_shared/cles-supabase.ts':chargerClesSupabase({SUPABASE_URL:'https://example.invalid',SUPABASE_SERVICE_ROLE_KEY:'simulation'}),
   };
   runInNewContext(source,{
     exports:{},require:(nom:string)=>{if(!(nom in modules))throw new Error(`Import non simulé ${nom}`);return modules[nom];},

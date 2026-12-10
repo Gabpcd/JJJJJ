@@ -17,7 +17,8 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { getPisteConfig, getAccessToken, consulterFlux, consulterCRDetaille } from '../_shared/piste-client.ts';
 import { corsHeaders, preflightResponse } from '../_shared/cors.ts';
-import { verifyAdminOrServiceRole } from '../_shared/admin-auth.ts';
+import { verifyAdminOrServiceRole } from '../_shared/appel-service.ts';
+import { cleSecrete } from '../_shared/cles-supabase.ts';
 
 function json(req: Request, body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -26,8 +27,9 @@ function json(req: Request, body: unknown, status = 200) {
   });
 }
 
-// Auth : voir _shared/admin-auth.ts (verifyAdminOrServiceRole)
-// Accepte JWT user admin (frontend) OU service_role (cron pg_cron / admin-invoke).
+// Auth : voir _shared/appel-service.ts (verifyAdminOrServiceRole)
+// Accepte un administrateur (jeton d'utilisateur) ou un appel de service : clé secrète du
+// projet, par `apikey` ou en Bearer (job pg_cron, admin-invoke).
 
 /** Mapping statut Chorus Pro → statut interne chorus_submissions */
 function mapChorusStatus(chorusStatut: string | undefined): 'submitted' | 'accepted' | 'rejected' | 'pending' {
@@ -189,7 +191,7 @@ Deno.serve(async (req) => {
 
   const supabase = createClient(
     Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+    cleSecrete(),
     { auth: { persistSession: false } },
   );
 

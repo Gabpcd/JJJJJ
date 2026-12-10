@@ -5,12 +5,13 @@
 // sourcing silencieux : aucune donnée n'est utilisée pour envoyer un message.
 
 import { createClient, type SupabaseClient } from "npm:@supabase/supabase-js@2";
-import { verifyAdminOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyAdminOrServiceRole } from "../_shared/appel-service.ts";
 import { jsonResponse, preflightResponse } from "../_shared/cors.ts";
 import {
   erreurRppsReprenable,
   peutPublierStatutSource,
 } from "./helpers.ts";
+import { cleSecrete, enTetesAppelService } from "../_shared/cles-supabase.ts";
 
 const FICHIER = "https://www.data.gouv.fr/api/1/datasets/r/fffda7e9-0ea2-4c35-bba0-4496f3af935d";
 const SOURCE_PAGE = "https://www.data.gouv.fr/datasets/annuaire-sante-extractions-des-donnees-en-libre-acces-des-professionnels-intervenant-dans-le-systeme-de-sante-rpps";
@@ -188,7 +189,7 @@ Deno.serve(async (req) => {
   if (!auth.ok) return jsonResponse(req, { error: auth.error }, auth.status);
 
   const url = Deno.env.get("SUPABASE_URL")!;
-  const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+  const admin = createClient(url, cleSecrete(), { auth: { persistSession: false } });
   let runId: string | null = null;
   let repriseOffset = 0;
   let repriseLues = 0;
@@ -546,7 +547,7 @@ Deno.serve(async (req) => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+          ...enTetesAppelService(),
         },
         body: JSON.stringify({
           offset: pos,
@@ -604,7 +605,7 @@ Deno.serve(async (req) => {
           method: "POST",
           headers: {
             "Content-Type": "application/json",
-            "Authorization": `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}`,
+            ...enTetesAppelService(),
           },
           body: JSON.stringify({
             offset: repriseOffset,

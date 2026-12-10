@@ -3,6 +3,7 @@ import { errorResponse, safeStringifyError } from '../_shared/errors.ts';
 import { colonnesAttribution, type AttributionInput } from '../_shared/attribution.ts';
 import { corsHeaders, preflightResponse } from '../_shared/cors.ts';
 import { corporateNameMatches } from '../_shared/verification-rules.ts';
+import { clePublique, cleSecrete } from '../_shared/cles-supabase.ts';
 
 // M7: Rate limiting - 5 requests per IP per 10 minutes
 const rateLimitMap = new Map<string, { count: number; resetAt: number }>();
@@ -290,8 +291,8 @@ Deno.serve(async (req) => {
   }
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
-  const anonKey = Deno.env.get('SUPABASE_ANON_KEY') || '';
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+  const anonKey = clePublique();
+  const serviceRoleKey = cleSecrete();
   if (!supabaseUrl || !anonKey || !serviceRoleKey) {
     return errorResponse(cors, 503, 'SERVER_NOT_CONFIGURED', 'Inscription momentanément indisponible.');
   }

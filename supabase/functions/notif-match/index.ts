@@ -17,22 +17,11 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders, preflightResponse, jsonResponse } from "../_shared/cors.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
+import { verifierAppelDeService } from "../_shared/appel-service.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const SUPABASE_SECRET_KEY = Deno.env.get("SUPABASE_SECRET_KEY") ?? Deno.env.get("SB_SECRET_KEY") ?? "";
-
-// Cache mémoire du secret vault (sb_secret_*) utilisé par pg_cron / triggers DB.
-let _cachedVaultSecret: string | null = null;
-async function getVaultCronSecret(sb: any): Promise<string> {
-  if (_cachedVaultSecret) return _cachedVaultSecret;
-  if (SUPABASE_SECRET_KEY) { _cachedVaultSecret = SUPABASE_SECRET_KEY; return SUPABASE_SECRET_KEY; }
-  try {
-    const { data } = await sb.rpc("fn_lire_secret_cron");
-    if (data && typeof data === "string") { _cachedVaultSecret = data; return data; }
-  } catch { /* ignore */ }
-  return "";
-}
+const SERVICE_ROLE_KEY = cleSecrete();
 
 interface NotifPayload {
   swipe_id?: string;
@@ -46,13 +35,9 @@ Deno.serve(async (req) => {
 
   const admin = createClient(SUPABASE_URL, SERVICE_ROLE_KEY);
 
-  // Auth service_role only (legacy JWT OU sb_secret_* via vault).
-  const authHeader = req.headers.get("Authorization") || "";
-  const bearer = authHeader.replace(/^Bearer\s+/i, "").trim();
-  const vaultSecret = await getVaultCronSecret(admin);
-  const matchesLegacy = SERVICE_ROLE_KEY && bearer === SERVICE_ROLE_KEY;
-  const matchesNew = vaultSecret && bearer === vaultSecret;
-  if (!matchesLegacy && !matchesNew) {
+  // Appel de service uniquement : clé secrète du projet, par `apikey` ou en
+  // Bearer (triggers de la base), cf. _shared/appel-service.ts.
+  if (!(await verifierAppelDeService(req, { admin })).ok) {
     return jsonResponse(req, { error: "Service role required" }, 401);
   }
 

@@ -4,6 +4,10 @@
 > (liste des Edge Functions, catalogue Postgres, `cron.job`, noms des secrets Vault, dépôt).
 > **Aucune bascule en production sans le go explicite de la fondatrice** : le sujet relève de
 > l'authentification (B9). Chaque lot ci-dessous part en PR séparée et attend ce go avant merge.
+>
+> **Mise à jour du 10/12/2026.** Sonde exécutée (§ 2.2). Lots A et B livrés dans une même PR,
+> tels que décrits au § 3.1. Points 1 et 3 du § 5 tranchés : ordre et dates acceptés, clé `default`
+> unique pour ce premier passage.
 
 Source : guide Supabase « Migrating to publishable and secret API keys »
 (<https://supabase.com/docs/guides/getting-started/migrating-to-new-api-keys>) et « Securing Edge
@@ -89,6 +93,39 @@ préalable de tout. Mesure : une sonde qui ne renvoie que le **préfixe** de cha
 (`sb_secret_`, `sb_publishable_` ou `eyJ`), jamais sa valeur, d'abord sur le staging puis en
 production.
 
+**Résultat de la sonde (10/12/2026, workflow `sonde-cles-edge.yml`).** La sonde ne déploie rien :
+elle compare, par l'API de gestion, l'empreinte de chaque secret Edge à celle de chaque clé du
+projet, et ne publie que des catégories. C'est la vue de l'API de gestion sur les secrets du
+projet, pas une lecture faite depuis l'intérieur d'une fonction.
+
+| Variable du runtime Edge | Staging | Production |
+|---|---|---|
+| `SUPABASE_SERVICE_ROLE_KEY` | clé secret `default` | clé secret `default` |
+| `SUPABASE_ANON_KEY` | clé publishable `default` | clé publishable `default` |
+| `SUPABASE_SECRET_KEYS` | dictionnaire, nom `default` | dictionnaire, noms `default` et `service_role_key` |
+| `SUPABASE_PUBLISHABLE_KEYS` | dictionnaire, nom `default` | dictionnaire, nom `default` |
+| `SB_SECRET_KEY` (posé à la main) | absent | clé legacy `service_role` |
+| `SB_PUBLISHABLE_KEY` (posé à la main) | absent | clé publishable `default` |
+| `SUPABASE_SECRET_KEY`, `SUPABASE_PUBLISHABLE_KEY`, `CRON_AUTOMATIONS_SECRET`, `CRON_SECRET`, `JOLENE_CLES_LEGACY` | absents | absents |
+
+Conséquences :
+
+- Les deux variables d'origine portent **déjà** les nouvelles clés, sur les deux projets. L'énoncé
+  de `CLAUDE.md` (Sprint 12-A) était périmé ; le constat du 12/06 était juste. La désactivation
+  des clés legacy ne coupe donc pas les clients d'administration des fonctions, et le lot A ne
+  change aucune valeur lue : `SUPABASE_SECRET_KEYS.default` et `SUPABASE_SERVICE_ROLE_KEY` sont
+  la même clé.
+- La production a **deux** clés secret (`default` et `service_role_key`). La sonde ne dit pas
+  laquelle le Vault garde sous `service_role_key`. Le contrôle d'appel de service accepte donc
+  tous les noms du dictionnaire et lit en plus le Vault (§ 3.1).
+- En production, `SB_SECRET_KEY` porte la clé legacy `service_role`. C'est par elle que la CI
+  (Playwright, clé legacy résolue par l'API de gestion) est aujourd'hui reconnue comme appel de
+  service. Ce secret Edge est à retirer au lot G, après le lot D.
+- Sur le staging, l'API de gestion liste encore `anon` et `service_role` sans le champ
+  `disabled`, alors que le § 1 les donne pour absentes. La sonde ne lit que ce champ : elle ne
+  dit pas si le réglage du projet qui coupe les clés legacy est posé. À relever avant de tenir
+  « le staging n'a plus de clé legacy » pour une preuve (le staging a été restauré les 08-09/12).
+
 Points particuliers :
 
 - **Lecture du secret de cron** : `_shared/admin-auth.ts` et plusieurs fonctions (`notif-match`,
@@ -148,9 +185,9 @@ réaligné par `deploy-supabase-staging.yml` (clé secret dans `service_role_key
 | Date visée | Lot | Contenu | Contrôle de sortie |
 |---|---|---|---|
 | 09/12 | 0 | Restaurer le staging ; check « comptes » vert sur la PR de cette branche ; merge. | Run « comptes » vert. |
-| 09/12 | Sonde | Préfixe des variables `SUPABASE_SERVICE_ROLE_KEY` et `SUPABASE_ANON_KEY` du runtime Edge, staging puis production (§ 2.2). Décide de l'ampleur du lot A. | Préfixes notés dans la PR, jamais de valeur. |
-| 10–11/12 | A — Edge, clés | Helper `_shared/cles-supabase.ts` : `cleSecrete()` lit `SUPABASE_SECRET_KEYS.default`, `clePublique()` lit `SUPABASE_PUBLISHABLE_KEYS.default`, repli legacy tant que le levier de retour (§ 4) est posé. Tous les `createClient` admin et utilisateur, et la lecture `fn_lire_secret_cron`, passent par lui. | Déploiement staging : suite E2E staging verte, crons staging acceptés. |
-| 10–11/12 | B — Edge, appels et contrôles | Appels entre fonctions en `apikey: <secret>` (plus de Bearer de service) ; contrôles d'appel de service par `apikey` ou `x-jolene-cron-secret` (`_shared/cron-service-auth.ts` sait déjà le faire) ; `verify-rpps` et `generate-contrat-mission-pdf` alignés ; `admin-invoke` refuse explicitement une cible en `verify_jwt = true` qu'il ne peut plus appeler en service. | Tests unitaires des helpers + E2E staging. |
+| 10/12 (fait) | Sonde | Nature des variables de clés du runtime Edge, staging puis production (§ 2.2). | Catégories notées au § 2.2 et dans la PR, jamais de valeur. |
+| 10–11/12 | A — Edge, clés | Helper `_shared/cles-supabase.ts` : `cleSecrete()` lit `SUPABASE_SECRET_KEYS.default`, `clePublique()` lit `SUPABASE_PUBLISHABLE_KEYS.default`, repli legacy tant que le levier de retour (§ 4) est posé. Tous les `createClient` admin et utilisateur, et la lecture `fn_lire_secret_cron`, passent par lui. **Livré le 10/12, § 3.1.** | Tests des helpers et gardes dans `validate-pr` ; le staging ne reçoit le code qu'après le merge (§ 3.1). |
+| 10–11/12 | B — Edge, appels et contrôles | Appels entre fonctions en `apikey: <secret>` (plus de Bearer de service) ; contrôles d'appel de service par `apikey` ou `x-jolene-cron-secret` (`_shared/cron-service-auth.ts` sait déjà le faire) ; `verify-rpps` et `generate-contrat-mission-pdf` alignés ; `admin-invoke` refuse explicitement une cible en `verify_jwt = true` qu'il ne peut plus appeler en service. **Livré le 10/12 avec les précisions du § 3.1** (Bearer gardé pendant la transition ; `x-jolene-cron-secret` réservé aux fonctions de cron). | Tests unitaires des helpers ; le staging ne reçoit le code qu'après le merge (§ 3.1). |
 | 14/12 | A + B en production | Merge après go. | Journaux Edge 1 h puis 24 h : aucun 401/403 nouveau ; les 9 crons critiques ont répondu (`fn_controler_crons_edge_critiques`). |
 | 14–15/12 | C — Base | Migration (définitions relues **en live**, garde-fous 9.0) : les 8 jobs en ligne et les 26 fonctions SQL envoient `apikey` (secret Vault) à la place de `Authorization: Bearer`, ou passent par `fn_appeler_edge_critique`. | Prochain passage de chaque job ; journal `net._http_response` borné par `created`. |
 | 15/12 | D — CI | `deploy-supabase`, `playwright-e2e`, `apns-probe` : résolution `type = secret` / `default` via `scripts/ci/cles-api-supabase.mjs`, `apikey` seul ; remplacer la valeur du secret GitHub `SUPABASE_SERVICE_ROLE_KEY` par la clé secret, puis le supprimer au lot G. | Un déploiement complet vert. |
@@ -160,11 +197,80 @@ réaligné par `deploy-supabase-staging.yml` (clé secret dans `service_role_key
 | 29/12 | Date de repli | Si le lot F a été reporté. Dernière marge avant la fin de 2026. | — |
 | Janvier 2027 | G — Nettoyage | Après 30 jours sans incident : retirer les replis legacy du code, supprimer le secret GitHub `SUPABASE_SERVICE_ROLE_KEY`, retirer `E2E_ANON_KEY`. Étudier ensuite la migration des JWT signing keys (séparée). | — |
 
+### 3.1 Lots A et B tels que livrés (10/12/2026)
+
+Une seule PR pour les deux lots : le contrôle d'appel de service (lot B) lit ses clés par le helper
+(lot A), et les mêmes fichiers portent les deux changements.
+
+**Lot A — `_shared/cles-supabase.ts`.** `cleSecrete()` et `clePublique()` lisent la clé `default`
+du dictionnaire, puis la variable d'origine. Aucune fonction ne lit plus une clé par
+`Deno.env.get`, à trois exceptions tenues par une garde (`tests/node/cles-supabase-edge.node.mjs`) :
+
+| Fichier | Raison | Effet |
+|---|---|---|
+| `_shared/admin-auth.ts`, `delete-account`, `send-sms` | Sources figées par empreinte : garde de suppression de compte (`tests/fixtures/staging-delete-account/`) et contrat fermé des SMS du staging. Les modifier impose de réépingler ces contrats. | Lisent encore les variables d'origine, qui portent la même clé (§ 2.2). À reprendre dans une PR dédiée avant le lot G. |
+| `_shared/honoraires-staging-test.ts` | Admission de test propre au staging, lecteur d'environnement injecté. | Sans effet en production. |
+
+**Lot B — `_shared/appel-service.ts`.** Un appel de service se prouve par une clé **secrète** du
+projet, présentée dans `apikey` ou en `Authorization: Bearer`, comparée par égalité stricte en
+temps constant : d'abord aux clés de l'environnement (tous les noms de `SUPABASE_SECRET_KEYS`, les
+variables d'origine), puis à la clé que la base garde dans le Vault (`fn_lire_secret_cron`, cache
+de cinq minutes). Tout ce qu'acceptaient `admin-auth.ts` et les contrôles écrits dans chaque
+fonction reste accepté. S'ajoutent le canal `apikey` et, pour les fonctions dont le contrôle ne
+connaissait qu'une partie de ces clés (`set-user-claims`, `generate-contrat-mission-pdf`,
+`verify-siret` ne comparaient qu'à la variable d'origine), les autres clés secrètes du projet :
+les autres noms du dictionnaire, `SUPABASE_SECRET_KEY`, `SB_SECRET_KEY` et la clé du Vault.
+Chacune donne déjà tous les droits sur la base. Une clé publique n'est jamais une preuve, et un
+jeton d'utilisateur ne déclenche aucune lecture du Vault. Un test différentiel exécute le vrai
+`admin-auth.ts` et vérifie que tout appel de service qu'il acceptait l'est encore ; les contrôles
+écrits à la main ont été comparés à la lecture, un par un, par l'auteur puis par la revue B8.
+
+Trois précisions par rapport à l'énoncé du tableau :
+
+1. **Le Bearer de service reste envoyé avec `apikey`** (`enTetesAppelService`, constante
+   `BEARER_DE_SERVICE_EN_TRANSITION`). `deploy-supabase` déploie les fonctions une par une : un
+   émetteur déjà déployé peut appeler une cible qui ne l'est pas encore, et `send-sms` (source
+   figée) ne lit que le Bearer. C'est la forme qu'envoie déjà supabase-js (`functions.invoke`).
+   Passage à `apikey` seul : une ligne, après le lot C et après la reprise de `send-sms`.
+2. **`x-jolene-cron-secret` n'ouvre que les fonctions de cron.** Cet en-tête porte le secret
+   Vault `cron_automations_key`, distinct de la clé secrète et plus étroit (liste fermée de jobs
+   dans `private.fn_appeler_edge_critique`). Il reste réservé aux neuf fonctions qui appellent
+   `verifyCronServiceAuth` (`_shared/cron-service-auth.ts`, inchangé) : `email-cron`,
+   `escrow-debit-echeance`, `escrow-release`, `generate-invoice`, `litige-escalation-cron`,
+   `process-externalisation-actions`, `process-stripe-refunds`, `purge-stockage-rgpd`,
+   `weekly-invoicing-cron`. L'accepter partout aurait donné à ce secret la portée d'une clé de
+   service. Pour le lot C : une fonction que l'on veut atteindre par `fn_appeler_edge_critique`
+   doit d'abord passer à `verifyCronServiceAuth`.
+3. **`admin-invoke` répond 409 `CIBLE_VERIFY_JWT`** pour une cible en `verify_jwt = true`. La
+   liste (`FONCTIONS_JETON_OBLIGATOIRE`) est tenue égale à `supabase/config.toml` par la garde, et
+   a été relue en production le 10/12 (six fonctions, identiques). Aucune cible de la liste blanche
+   d'`admin-invoke` n'en fait partie : aucun appel existant n'est retiré.
+
+Une garde signale les **formes courantes** d'une comparaison à la clé secrète écrite dans une
+fonction : `===`, `includes` et voisins, comparaison en temps constant, sur une variable qui
+reçoit `cleSecrete()` ou qui porte un nom usuel de clé de service, y compris en paramètre. Deux
+comparaisons connues restent, nommées dans la garde, et toutes deux **refusent** une clé de
+service présentée à la place d'une session : `register-etablissement/index.ts` et
+`copies-bulletins/auth.ts`. La garde ne voit pas une clé rangée dans un objet ou passée sous un
+nom neutre, ni un nom de variable d'environnement assemblé par concaténation : elle arrête un
+retour en arrière par habitude, pas un contournement voulu, et la relecture reste nécessaire.
+Chaque garde est appliquée, dans le test, à des témoins fautifs et à des témoins légitimes. La
+sonde ne tourne plus qu'à la demande (`workflow_dispatch`) : elle lit les clés du projet avec le
+jeton de gestion.
+
+**Ce qui est prouvé, ce qui ne l'est pas.** Prouvé hors ligne : tests des deux helpers, test
+différentiel, gardes statiques, bancs des fonctions (node et vitest), typage. Prouvé en lecture
+seule sur les deux projets : la nature des variables (sonde) et le `verify_jwt` vivant de la
+production. **Non prouvé avant le merge : le nouveau code tournant dans le runtime Edge.** Aucun
+workflow du dépôt ne déploie une branche sur le staging sans le reconstruire, et le plan interdit
+tout déploiement à la main. Le staging et la production reçoivent le code au merge ; le contrôle
+de sortie est celui de la ligne « A + B en production ».
+
 ## 4. Retour arrière
 
 | Étape | Levier | Délai |
 |---|---|---|
-| A, B | Le helper accepte un secret Edge `JOLENE_CLES_LEGACY=1` qui le renvoie aux variables legacy (un secret Edge s'applique sans redéploiement) ; sinon revert de la PR et redéploiement par `deploy-supabase`. | ~1 min (secret), ~15 min (revert). |
+| A, B | Le helper accepte un secret Edge `JOLENE_CLES_LEGACY=1` qui renvoie `cleSecrete()` et `clePublique()` aux variables d'origine (un secret Edge s'applique sans redéploiement). Le levier ne retire rien à ce qui est accepté en entrée. D'après la sonde, les deux lectures donnent aujourd'hui la même clé : le levier ne corrige donc qu'un dictionnaire devenu faux ; pour tout autre défaut, revert de la PR et redéploiement par `deploy-supabase`. | ~1 min (secret), ~15 min (revert). |
 | C | Migration inverse reprenant les définitions live d'avant (conservées dans la PR) ; tant que la legacy est active, l'ancien en-tête reste valable. | Une PR. |
 | D | Revert de la PR ; le secret GitHub est remplacé, pas supprimé, avant le lot G. | Une PR. |
 | E | Une OTA Android se retire par la procédure de `docs/MOBILE_DELIVERY.md`. | Selon le canal. |
@@ -176,9 +282,11 @@ analyse ensuite.
 
 ## 5. Ce qui reste à décider par la fondatrice
 
-1. Go sur l'ordre et les dates ci-dessus (lots A à F), en particulier la date du lot F.
+1. ~~Go sur l'ordre et les dates ci-dessus (lots A à F), en particulier la date du lot F.~~
+   Tranché le 10/12/2026 : ordre et dates acceptés.
 2. Si une version Android en circulation embarque la clé `anon` : mise à jour OTA forcée avant F,
    ou report de F au 29/12.
 3. Clés secret nommées par composant (`edge`, `crons`, `ci`) pour pouvoir en faire tourner une sans
    toucher aux autres, ou clé `default` unique pour ce premier passage (recommandé : `default`
    d'abord, découpage au lot G).
+   Tranché le 10/12/2026 : clé `default` unique pour ce premier passage.

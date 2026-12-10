@@ -21,12 +21,13 @@ import { createClient } from "npm:@supabase/supabase-js@2.99.2";
 import webpush from "npm:web-push@3.6.7";
 import { apnsConfigured, sendApns } from "../_shared/apns-client.ts";
 import { corsHeaders, jsonResponse, preflightResponse } from "../_shared/cors.ts";
-import { verifyAdminOrServiceRole, verifyUserOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyAdminOrServiceRole, verifyUserOrServiceRole } from "../_shared/appel-service.ts";
 import { applyRateLimit, getClientIp } from "../_shared/rate-limit.ts";
 import {
   resolveOperationalTestAccount,
   resolveOperationalTestSource,
 } from "../_shared/test-account.ts";
+import { clePublique, cleSecrete, enTetesAppelService } from "../_shared/cles-supabase.ts";
 
 type SafeLinkResult =
   | { provided: false; value: null }
@@ -285,8 +286,8 @@ Deno.serve(async (req) => {
     if (!auth.ok) return jsonResponse(req, { error: auth.error }, auth.status);
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const anonKey = Deno.env.get('SUPABASE_ANON_KEY')!;
+    const serviceRoleKey = cleSecrete();
+    const anonKey = clePublique();
     if (!supabaseUrl || !serviceRoleKey || !anonKey) {
       return jsonResponse(req, { error: 'Configuration serveur incomplete' }, 500);
     }
@@ -853,7 +854,7 @@ Deno.serve(async (req) => {
         `${supabaseUrl}/functions/v1/send-email`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json", "Authorization": `Bearer ${serviceRoleKey}` },
+          headers: enTetesAppelService({ "Content-Type": "application/json" }),
           body: JSON.stringify({
             type: "NOTIFICATION_PUSH_FALLBACK",
             destinataire_id,

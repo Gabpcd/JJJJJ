@@ -4,6 +4,7 @@ import { corsHeaders, getCorsOrigin } from "../_shared/cors.ts";
 import { mapStripeError } from "../_shared/stripe-errors.ts";
 import { assertStripeSecretMode } from "../_shared/stripe-production.ts";
 import { resolveOperationalTestAccount } from "../_shared/test-account.ts";
+import { clePublique, cleSecrete } from "../_shared/cles-supabase.ts";
 
 const STRIPE_WEB_RETURN_ORIGINS = new Set([
   "https://jolene.app",
@@ -38,7 +39,7 @@ Deno.serve(async (req) => {
 
   const supabaseAdmin = createClient(
     Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+    cleSecrete(),
     { auth: { persistSession: false } }
   );
 
@@ -54,7 +55,7 @@ Deno.serve(async (req) => {
 
     const supabaseClient = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_ANON_KEY") ?? ""
+      clePublique()
     );
     const {
       data: { user },

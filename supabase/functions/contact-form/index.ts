@@ -4,6 +4,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2.99.2';
 import { jsonResponse, preflightResponse } from '../_shared/cors.ts';
 import { applyRateLimit, getClientIp } from '../_shared/rate-limit.ts';
 import { verifyTurnstileToken } from '../_shared/verify-turnstile.ts';
+import { cleSecrete } from '../_shared/cles-supabase.ts';
 
 const esc = (value: string) => value
   .replace(/&/g, '&amp;')
@@ -64,7 +65,7 @@ Deno.serve(async (req) => {
     // Le quota memoire absorbe les rafales. Le quota PostgreSQL reste fiable
     // entre plusieurs instances Edge et ne stocke jamais l'adresse/IP en clair.
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+    const serviceRoleKey = cleSecrete();
     if (!supabaseUrl || !serviceRoleKey) {
       return jsonResponse(req, { error: 'Service indisponible.' }, 503);
     }

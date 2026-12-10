@@ -6,6 +6,7 @@ import {dirname,resolve} from 'node:path';
 import {runInNewContext} from 'node:vm';
 import {existsSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
+import {webcrypto} from 'node:crypto';
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
 const ROOT=resolve(dirname(fileURLToPath(import.meta.url)),'../..');
@@ -195,7 +196,7 @@ function handlers({grouped=false,nonTest=false,sepa=false}={}){
   file=resolve(file);if(cache.has(file))return cache.get(file);const exports={};cache.set(file,exports);
   const sourceFile=existsSync(file)?file:resolve(base,file.slice(ROOT.length+1));
   const output=ts.transpileModule(readFileSync(sourceFile,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022},reportDiagnostics:true});assert.deepEqual(output.diagnostics,[]);
-  runInNewContext(output.outputText,{exports,Request,Response,Headers,URL,Date,Error,Map,Set,Promise,structuredClone,
+  runInNewContext(output.outputText,{exports,Request,Response,Headers,URL,Date,Error,Map,Set,Promise,structuredClone,TextEncoder,atob,crypto:webcrypto,
    require:name=>name==='npm:stripe@20.4.1'?{default:StripeTransport}:name.startsWith('npm:@supabase/supabase-js@')?{createClient:(_url,key,options)=>{clientOptions.push({key,options});return s.sb;}}:name.startsWith('.')?load(resolve(dirname(file),name)):forbid('import:'+name),
    Deno:{env:{get:key=>envRun[key]},serve:fn=>{registered[file]=fn;}},fetch:()=>forbid('fetch'),console:{log(){},warn(){},error(){},info(){}}});
   return exports;

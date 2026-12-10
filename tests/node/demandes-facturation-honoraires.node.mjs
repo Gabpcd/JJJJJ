@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
 import ts from 'typescript';
 import { createClient } from '@supabase/supabase-js';
+import { chargerClesSupabase } from '../helpers/cles-supabase-modules.mjs';
 const root = new URL('../../', import.meta.url);
 const M='11111111-1111-4111-8111-111111111111', T='22222222-2222-4222-8222-222222222222';
 const entry = () => ({mission_id:M,token:T,body:{mission_id:M}});
@@ -51,6 +52,7 @@ function banc({entries=[entry()], observed=true, invokeStatus=200, loseResponse=
    if(name==='../_shared/cron-service-auth.ts'||name==='./cron-service-auth.ts')return load(allowed[2]);
    if(name==='../_shared/honoraires-staging-test.ts')return load(allowed[3]);
    if(name==='../_shared/demandes-facturation-honoraires.ts')return load(allowed[1]);
+   if(name==='../_shared/cles-supabase.ts')return chargerClesSupabase(env);
    throw new Error('Import forbidden '+name);
   };
   new vm.Script(`(function(require,module,exports,${Object.keys(context).join(',')}){${js}\n})`).runInThisContext()(require,module,module.exports,...Object.values(context));

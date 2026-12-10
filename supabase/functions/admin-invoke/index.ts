@@ -15,6 +15,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { maskSensitive } from '../_shared/mask-sensitive.ts';
 import { corsHeaders, preflightResponse } from '../_shared/cors.ts';
+import { cibleExigeUnJeton, clePublique, cleSecrete, enTetesAppelService } from '../_shared/cles-supabase.ts';
 
 /* ── Allowlist (A4: env-aware) ── */
 const ALLOWED_FUNCTIONS_PROD = [
@@ -81,7 +82,7 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return preflightResponse(req);
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+  const serviceRoleKey = cleSecrete();
   const adminInvokeSalt = Deno.env.get('ADMIN_INVOKE_SALT') || 'jolene-ops-default-salt-change-me';
 
   const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
@@ -95,7 +96,7 @@ Deno.serve(async (req) => {
     if (!authHeader?.startsWith('Bearer ')) return json(req, { error: 'Non autorisé', request_id: requestId }, 401);
 
     const token = authHeader.replace('Bearer ', '');
-    const supabaseUser = createClient(supabaseUrl, Deno.env.get('SUPABASE_ANON_KEY')!, {
+    const supabaseUser = createClient(supabaseUrl, clePublique(), {
       global: { headers: { Authorization: authHeader } },
     });
     const { data: userData, error: authError } = await supabaseUser.auth.getUser(token);
@@ -145,6 +146,19 @@ Deno.serve(async (req) => {
     if (!allowed.includes(target_function)) {
       console.warn(`[admin-invoke][${requestId}] Function not allowed: ${target_function}`);
       return json(req, { error: `Function "${target_function}" non autorisée`, request_id: requestId }, 403);
+    }
+
+    // Une cible en `verify_jwt = true` exige un JWT à la passerelle. La clé
+    // secrète du projet n'en est pas un : l'appel de service serait rejeté en
+    // 401 avant le code de la cible. Refus net, pas d'échec muet
+    // (docs/MIGRATION_CLES_API_SUPABASE.md, § 3, lot B).
+    if (cibleExigeUnJeton(target_function)) {
+      console.warn(`[admin-invoke][${requestId}] Cible en verify_jwt, appel de service impossible : ${target_function}`);
+      return json(req, {
+        error: `Function "${target_function}" exige un jeton d'utilisateur (verify_jwt = true) : admin-invoke ne peut pas l'appeler en service. Voir docs/MIGRATION_CLES_API_SUPABASE.md, § 3, lot B.`,
+        code: 'CIBLE_VERIFY_JWT',
+        request_id: requestId,
+      }, 409);
     }
 
     // ── Rate limit with advisory lock (V6: anti-race-condition) ──
@@ -245,7 +259,7 @@ Deno.serve(async (req) => {
       const res = await fetch(targetUrl, {
         method: 'POST',
         headers: {
-          'Authorization': `Bearer ${serviceRoleKey}`,
+          ...enTetesAppelService(),
           'Content-Type': 'application/json',
           'X-Request-Id': requestId, // A3: correlation
         },

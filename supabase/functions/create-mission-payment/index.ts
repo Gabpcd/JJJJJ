@@ -1,7 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { verifyUserOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyUserOrServiceRole } from "../_shared/appel-service.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { resolveOperationalTestAccount } from "../_shared/test-account.ts";
+import { clePublique, cleSecrete } from "../_shared/cles-supabase.ts";
 
 // Pré-lancement public : STRIPE_RESERVATION est volontairement désactivé.
 // L'ancien flux créait une autorisation capture_method=manual sans mécanisme
@@ -45,12 +46,12 @@ Deno.serve(async (req) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
     const supabaseAdmin = createClient(
       supabaseUrl,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+      cleSecrete(),
       { auth: { persistSession: false } },
     );
     const supabaseUser = createClient(
       supabaseUrl,
-      Deno.env.get("SUPABASE_ANON_KEY") ?? "",
+      clePublique(),
       {
         auth: { persistSession: false },
         global: { headers: { Authorization: authHeader } },

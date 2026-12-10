@@ -9,8 +9,9 @@ import {
   isCronAuthProbe,
   verifyCronServiceAuth,
 } from "../_shared/cron-service-auth.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 const URL = Deno.env.get("SUPABASE_URL")!;
-const KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const KEY = cleSecrete();
 
 function canonicalizeJson(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonicalizeJson);

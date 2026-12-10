@@ -1,5 +1,5 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.99.2';
-import { verifyUserOrServiceRole } from '../_shared/admin-auth.ts';
+import { verifyUserOrServiceRole } from '../_shared/appel-service.ts';
 import { jsonResponse, preflightResponse } from '../_shared/cors.ts';
 import { applyRateLimit } from '../_shared/rate-limit.ts';
 import {
@@ -8,6 +8,7 @@ import {
   hashMandatTexte,
   type StatutTvaHonoraires,
 } from '../_shared/invoicing-mandate.ts';
+import { cleSecrete } from '../_shared/cles-supabase.ts';
 
 const STATUTS_TVA = new Set([
   'FRANCHISE_EN_BASE',
@@ -67,7 +68,7 @@ Deno.serve(async (req) => {
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+    const serviceRoleKey = cleSecrete();
     if (!supabaseUrl || !serviceRoleKey) {
       return jsonResponse(req, { success: false, error: 'Configuration serveur incomplete' }, 500);
     }

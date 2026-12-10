@@ -1,4 +1,5 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { clePublique, cleSecrete } from "../_shared/cles-supabase.ts";
 
 // Prospection d'établissements de santé (démarchage B2B) — interroge en direct
 // l'API publique recherche-entreprises.api.gouv.fr (open data, sans clé) par
@@ -34,8 +35,8 @@ Deno.serve(async (req) => {
     if (!auth?.startsWith("Bearer ")) return new Response(JSON.stringify({ error: "Non autorisé" }), { status: 401, headers: cors(req) });
     const token = auth.replace("Bearer ", "");
     const url = Deno.env.get("SUPABASE_URL")!;
-    const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
-    const authClient = createClient(url, Deno.env.get("SUPABASE_ANON_KEY")!);
+    const admin = createClient(url, cleSecrete(), { auth: { persistSession: false } });
+    const authClient = createClient(url, clePublique());
     const { data: { user } } = await authClient.auth.getUser(token);
     if (!user) return new Response(JSON.stringify({ error: "Token invalide" }), { status: 401, headers: cors(req) });
     const { data: u } = await admin.auth.admin.getUserById(user.id);

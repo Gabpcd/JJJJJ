@@ -6,7 +6,7 @@
 // contrôle le topic avant le jeton d'appareil (sinon « auth_ok » ne prouve que
 // la signature, pas le droit de pousser vers app.jolene).
 import { jsonResponse, preflightResponse } from "../_shared/cors.ts";
-import { verifyAdminOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyAdminOrServiceRole } from "../_shared/appel-service.ts";
 import { apnsConfigured, probeApns } from "../_shared/apns-client.ts";
 
 const TEAM_ID_ATTENDU = "GDU5AA28M9";

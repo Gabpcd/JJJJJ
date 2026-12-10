@@ -4,7 +4,7 @@
 import {
   getServiceRoleClient,
   verifyAdminOrServiceRole,
-} from "../_shared/admin-auth.ts";
+} from "../_shared/appel-service.ts";
 import { jsonResponse, preflightResponse } from "../_shared/cors.ts";
 import {
   BOAMP_SOURCE_CODE,

@@ -1,13 +1,14 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.99.2';
 import { errorResponse, safeStringifyError } from '../_shared/errors.ts';
 import { corsHeaders, jsonResponse, preflightResponse } from '../_shared/cors.ts';
-import { verifyAdminOrServiceRole, verifyUserOrServiceRole } from '../_shared/admin-auth.ts';
+import { verifierAppelDeService, verifyAdminOrServiceRole, verifyUserOrServiceRole } from '../_shared/appel-service.ts';
 import { applyRateLimit, getClientIp } from '../_shared/rate-limit.ts';
 import {
   normalizeProfessionalIdentifier,
   personNameMatches,
   professionalIdentifierMatches,
 } from '../_shared/verification-rules.ts';
+import { cleSecrete, estClePublique } from '../_shared/cles-supabase.ts';
 
 const FHIR_ENDPOINT = 'https://gateway.api.esante.gouv.fr/fhir/v2/Practitioner';
 const IDNPS_SYSTEM = 'urn:oid:1.2.250.1.71.4.2.1';
@@ -372,9 +373,7 @@ Deno.serve(async (req) => {
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
-    const anonKey = Deno.env.get('SUPABASE_ANON_KEY') || '';
-    const publishableKey = Deno.env.get('SUPABASE_PUBLISHABLE_KEY') || Deno.env.get('SB_PUBLISHABLE_KEY') || '';
+    const serviceRoleKey = cleSecrete();
     if (!supabaseUrl || !serviceRoleKey) {
       return errorResponse(cors, 503, 'SERVER_NOT_CONFIGURED', 'Service de vérification indisponible.');
     }
@@ -384,10 +383,13 @@ Deno.serve(async (req) => {
 
     const authHeader = req.headers.get('Authorization') || '';
     const bearer = authHeader.replace(/^Bearer\s+/i, '').trim();
-    const isPublicCredential = !bearer || bearer === anonKey || (!!publishableKey && bearer === publishableKey);
+    // Appel de service d'abord : `register-soignant` peut ne présenter que
+    // `apikey`. Ensuite seulement, l'identifiant public : pas de Bearer, ou une
+    // clé publique du projet, quelle que soit sa génération.
+    let isServiceRole = (await verifierAppelDeService(req, { admin })).ok;
+    const isPublicCredential = !isServiceRole && (!bearer || estClePublique(bearer));
     let callerId: string | null = null;
-    let isServiceRole = false;
-    if (!isPublicCredential) {
+    if (!isServiceRole && !isPublicCredential) {
       const auth = await verifyUserOrServiceRole(req);
       if (!auth.ok) return errorResponse(cors, auth.status, 'UNAUTHORIZED', auth.error);
       callerId = auth.userId;

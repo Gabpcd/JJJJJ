@@ -1,7 +1,8 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.99.2';
 import { applyRateLimit, getClientIp } from '../_shared/rate-limit.ts';
-import { verifyUserOrServiceRole } from '../_shared/admin-auth.ts';
+import { verifierAppelDeService, verifyUserOrServiceRole } from '../_shared/appel-service.ts';
 import { corsHeaders, jsonResponse, preflightResponse } from '../_shared/cors.ts';
+import { clePublique, cleSecrete } from '../_shared/cles-supabase.ts';
 
 async function fingerprint(value: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
@@ -300,12 +301,16 @@ Deno.serve(async (req) => {
       });
     }
 
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+    const serviceRoleKey = cleSecrete();
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
     if (!serviceRoleKey || !supabaseUrl) return jsonResponse(req, { error: 'Service indisponible' }, 503);
     const authHeader = req.headers.get('Authorization') || '';
     const tokenVal = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
     const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
+    // Appel de service : clé secrète du projet, par `apikey` ou en Bearer
+    // (cf. _shared/appel-service.ts). Calculé une fois : il lève la limite de
+    // débit et autorise l'écriture établissement plus bas.
+    const appelDeService = (await verifierAppelDeService(req, { admin: supabaseAdmin })).ok;
 
     if (etablissement_id && !UUID_RE.test(etablissement_id)) {
       return jsonResponse(req, {
@@ -425,7 +430,7 @@ Deno.serve(async (req) => {
       }
     }
 
-    if (tokenVal !== serviceRoleKey) {
+    if (!appelDeService) {
       const { data: allowed, error: rateError } = await supabaseAdmin.rpc('fn_verifier_rate_limit', {
         p_cle: await fingerprint(clientIp === 'unknown'
           ? `unknown|${(req.headers.get('user-agent') || '').slice(0, 160)}`
@@ -659,11 +664,11 @@ Deno.serve(async (req) => {
     // donc la vérification anti-usurpation côté serveur reste intacte.
     if (registreDisponible && etablissement_id) {
       let autorise = false;
-      if (tokenVal && serviceRoleKey && tokenVal === serviceRoleKey) {
-        autorise = true; // service-role
+      if (appelDeService) {
+        autorise = true; // appel de service
       } else if (tokenVal) {
         try {
-          const userClient = createClient(supabaseUrl, Deno.env.get('SUPABASE_ANON_KEY')!, {
+          const userClient = createClient(supabaseUrl, clePublique(), {
             global: { headers: { Authorization: authHeader } },
           });
           const { data: { user } } = await userClient.auth.getUser();

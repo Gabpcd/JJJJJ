@@ -27,6 +27,7 @@ import {
 
 import { traiterDemandesHonoraires } from '../_shared/demandes-facturation-honoraires.ts';
 import { traiterHonorairesStagingTest } from '../_shared/honoraires-staging-test.ts';
+import { cleSecrete } from '../_shared/cles-supabase.ts';
 
 const MAX_RETRIES = 3;
 const RETRY_DELAY_MS = 2000;
@@ -54,7 +55,7 @@ Deno.serve(async (req: Request) => {
 
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const serviceRoleKey = cleSecrete();
     const supabase = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
 
     const auth = await verifyCronServiceAuth(req, supabase);
