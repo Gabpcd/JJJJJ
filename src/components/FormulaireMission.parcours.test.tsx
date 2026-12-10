@@ -41,7 +41,7 @@ vi.mock('@/integrations/supabase/client', () => ({
 }));
 
 vi.mock('@/components/WarningRist', () => ({ WarningRist: () => null }));
-vi.mock('@/components/EncartCommissionDegressif', () => ({ EncartCommissionDegressif: () => null }));
+vi.mock('@/components/EncartCommissionDegressif', () => ({ EncartFraisMission: () => null }));
 vi.mock('@/components/mission/ModalRecapMission', () => ({
   ModalRecapMission: ({ data, onConfirmer }: { data: Record<string, unknown>; onConfirmer: () => void }) => {
     mocks.recapData = data;

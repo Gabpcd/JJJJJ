@@ -117,6 +117,11 @@ test('Création LIBERAL : récap 7,50 + 1,36 = 8,86, attente, erreur et reprise 
     await activer(page, choixLiberal, info);
     await page.getByRole('radio', { name: /^Soin à finalité thérapeutique/ }).check();
     await expect(page.getByText('Base des honoraires HT, hors majorations', { exact: true })).toBeVisible();
+    // L'encart du formulaire lit le même brut serveur que le récapitulatif.
+    const encart = page.getByText('Frais Jolene distincts', { exact: true }).locator('..').locator('..');
+    await expect(encart).toContainText('Honoraires estimés HT, majorations incluses~7.50 €');
+    await expect(encart).toContainText('Frais Jolene HT (15%)~1.13 €');
+    await expect(encart).toContainText('Frais Jolene TTC~1.36 €');
     await activer(page, page.getByRole('button', { name: 'Publier la mission', exact: true }), info);
     return page.getByRole('dialog');
   };
@@ -132,11 +137,17 @@ test('Création LIBERAL : récap 7,50 + 1,36 = 8,86, attente, erreur et reprise 
   try {
     await entrer(page, 'connexion');
     await allerA(page, '/etablissement/missions/creer');
+    // Le calcul est suspendu : l'encart du formulaire (brouillon salarié) attend lui aussi.
+    await expect(page.getByText('Frais Jolene distincts', { exact: true }).locator('..').locator('..').getByRole('status'))
+      .toHaveText('Calcul du brut et des majorations…');
+    await expect.poll(() => appelsCalcul.length).toBe(1);
+    attente = null; liberer();
+    attente = new Promise(resolve => { liberer = resolve; });
     let dialogue = await ouvrirRecap();
     await expect(dialogue.getByRole('status')).toHaveText('Calcul des honoraires et majorations…');
     await expect(dialogue.getByRole('button', { name: /Publier/ })).toBeDisabled();
     await expect(dialogue.getByText('Total estimé hors éventuelle TVA sur les honoraires', { exact: true })).toHaveCount(0);
-    await expect.poll(() => appelsCalcul.length).toBe(1);
+    await expect.poll(() => appelsCalcul.length).toBe(2);
     attente = null; liberer();
     await verifierMontants(dialogue);
     await preuve(page, 'liberal-recap-montants-initiaux', info);
@@ -161,7 +172,8 @@ test('Création LIBERAL : récap 7,50 + 1,36 = 8,86, attente, erreur et reprise 
     // La publication réelle n'est pas exercée dans ce banc d'affichage.
     expect(etat.operations).toEqual([]); expect(etat.ecritures).toEqual([]);
     expect(etat.inconnues).toEqual([]); expect(etat.erreurs).toEqual([]);
-    expect(appelsCalcul).toHaveLength(4);
+    // Formulaire : un calcul par chargement (2) ; récapitulatif : un par ouverture (4).
+    expect(appelsCalcul).toHaveLength(6);
   } finally {
     liberer();
     await info.attach('liberal-recap-reponses-fictives', { body: JSON.stringify({

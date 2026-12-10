@@ -20,7 +20,7 @@ import {
   liensSourcesModeExercice,
 } from '@/lib/modeExerciceMission';
 import { professionMissionExigeSpecialisationExacte } from '@/lib/profession-hierarchy';
-import { EncartCommissionDegressif } from '@/components/EncartCommissionDegressif';
+import { EncartFraisMission } from '@/components/EncartCommissionDegressif';
 import { ModalCodeTravail } from '@/components/ModalCodeTravail';
 import {
   FormulaireRecurrence,
@@ -1028,11 +1028,9 @@ export function FormulaireMission({ missionSource, modeEdition }: FormulaireMiss
 
         {/* Encart commission dégressive */}
         {taux > 0 && dureeEstimee > 0 && (
-          <EncartCommissionDegressif
-            netEstime={taux * dureeEstimee}
-            tauxActuel={tauxCommission}
-            palierNom={palierNom}
-            horsMajorations={contratPreference === 'LIBERAL'}
+          <EncartFraisMission
+            etablissementId={etablissementId} sansEtablissement={Boolean(parcours)} tauxHoraire={taux}
+            tauxActuel={tauxCommission} contratPreference={contratPreference} creneaux={creneaux} palierNom={palierNom}
           />
         )}
 
