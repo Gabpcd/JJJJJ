@@ -306,9 +306,10 @@ sur ces deux artefacts uniquement, puis merge + cascade section D.
 
 > Choix de conservation instruit et proposé par Claude, sources primaires à l'appui, appliqué aux
 > données seulement (migrations `20261128140000` et `20261128140100`) sur délégation de Gabrielle
-> (décider et documenter). **Aucun texte montré à l'utilisateur n'est modifié** : la mise à jour
-> proposée de la politique de confidentialité (§6.7) relève du HARD STOP n°4 et attend la
-> validation de Gabrielle, qui peut aussi revenir sur ce choix.
+> (décider et documenter). Le 28/11/2026, aucun texte montré à l'utilisateur n'était modifié. La
+> ligne « Documents professionnels » de la politique de confidentialité a été alignée sur ce
+> comportement le 10/12/2026 (§6.7, HARD STOP n°4) : décision prise par Claude sur délégation
+> explicite de la fondatrice du 10/12/2026, qui peut revenir sur ce choix.
 
 ### 6.1 Sources primaires (relues le 28/11/2026, versions en vigueur)
 
@@ -424,14 +425,62 @@ d'inactivité par une décision documentée.
     28/11/2026), la suppression des heures externes recrée une ligne `suivi_conversion_3200h` que
     le rattrapage ne retire pas (la suppression de compte, elle, la retire).
 
-### 6.7 Texte utilisateur — proposition (HARD STOP n°4, non implémentée)
+### 6.7 Texte utilisateur — politique de confidentialité alignée le 10/12/2026 (HARD STOP n°4)
 
-La politique de confidentialité (`src/pages/PageConfidentialite.tsx`, art. 5) indique pour les
-« Documents professionnels » : durée active « Durée de validité », archivage « 5 ans ». Proposition
-soumise à Gabrielle : « Documents professionnels (copies et informations lues sur le document) :
-pendant la durée du compte ; effacés à la suppression du compte. Trace de la vérification (type de
-document, date, résultat, sans copie) : 5 ans. » Rien n'est changé dans l'interface tant que ce
-texte n'est pas validé.
+Surface : `src/pages/PageConfidentialite.tsx`, art. 5 « Durées de conservation », tableau
+(colonnes « Catégorie de données », « Durée active », « Archivage »). Seule surface qui portait
+cette affirmation : les CGU, la page `/supprimer-mon-compte` et l'application iOS (qui ouvre la
+page web `/confidentialite`) ne la reprennent pas.
+
+| | Catégorie de données | Durée active | Archivage |
+|---|---|---|---|
+| Ancien texte (jusqu'au 10/12/2026) | Documents professionnels | Durée de validité | 5 ans |
+| Nouveau texte, ligne 1 | Documents professionnels (copies et informations lues sur le document) | Pendant la durée du compte | Effacés à la suppression du compte |
+| Nouveau texte, ligne 2 | Trace de la vérification (type de document, date, résultat, sans copie) | Pendant la durée du compte | 5 ans |
+
+Le nouveau texte est la proposition du 28/11/2026, mot pour mot : « Documents professionnels
+(copies et informations lues sur le document) : pendant la durée du compte ; effacés à la
+suppression du compte. Trace de la vérification (type de document, date, résultat, sans copie) :
+5 ans. » Seule adaptation, de forme : la phrase est répartie sur deux lignes du tableau, et la
+trace reçoit la même durée active que la pièce dont elle est issue. La date de mise à jour
+affichée par la page passe au 10 décembre 2026.
+
+**Pourquoi l'ancien texte était faux.** « Durée de validité » : aucune fonction ne supprime une
+pièce à son échéance (le cron des pièces arrivant à expiration n'envoie que des rappels) ; la pièce
+reste tant que le compte existe. « 5 ans » d'archivage : depuis le 28/11/2026, les copies et les
+données lues sur le document sont effacées à la suppression du compte ; seule la trace sans copie
+est gardée.
+
+**Vérification du serveur (production, lecture seule, 10/12/2026).**
+
+- Les migrations `20261128140000` et `20261128140100` sont enregistrées avec leurs `statements`.
+- Le corps LIVE de cinq fonctions a la même empreinte md5 que celui du fichier
+  `20261128140100` : `private.fn_rgpd_effacer_pieces_soignant`, `public.fn_supprimer_mon_compte`,
+  `public.fn_rgpd_purge_automatique_inactifs`, `private.fn_lancer_purge_stockage_rgpd`,
+  `private.fn_rgpd_decision_objet_soignant`.
+- Chaîne de la suppression : edge `delete-account` → `fn_supprimer_compte_rate_limited` →
+  `fn_supprimer_mon_compte` → `private.fn_rgpd_effacer_pieces_soignant`.
+- Le cron `jolene_rgpd_purge_stockage` est actif (168 passages réussis sur les sept derniers
+  jours) et l'edge `purge-stockage-rgpd` est déployée.
+- Colonnes d'une pièce effacées dans la transaction : `nom_fichier`, `libelle`, `motif_rejet`,
+  `resultat_ia`, `nom_extrait_ia`, `prenom_extrait_ia`, `coherence_nom`, `score_confiance_ia`,
+  `s3_version_id`, `verification_attempt_id`. Colonnes gardées (la « trace ») : type de pièce,
+  statut de vérification, dates de dépôt, de vérification et de validité, vérificateur, type et
+  taille du fichier, révocation éventuelle.
+- Aucun compte soignant n'est supprimé en production à cette date : les files de purge sont vides.
+
+**Deux précisions que le texte ne détaille pas**, sans le contredire :
+
+1. Les fichiers sont effacés par le cron horaire, donc au plus une heure après la suppression en
+   marche normale (alerte au-delà de 24 h, §6.3).
+2. La purge de la trace à 5 ans n'est pas automatisée (§6.6, point 2). Aucune trace ne peut
+   atteindre cinq ans avant décembre 2031 ; l'automatisation est à livrer avant cette date, sans
+   quoi le texte publié deviendrait inexact.
+
+Décision prise par Claude sur délégation explicite de la fondatrice du 10/12/2026 (« Prends toutes
+les décisions »), dans la continuité de celle du 24/11/2026 (« t'as mon go pour tout faire et tout
+merger meme paiements etc »). Règle suivie : un texte s'aligne sur le comportement réel du serveur,
+mot pour mot et sources à l'appui ; aucune règle de droit nouvelle, ni contrat ni CGU modifiés.
 
 ## Récapitulatif — à câbler avant échéance
 
@@ -444,6 +493,7 @@ texte n'est pas validé.
 | Verrou docs santé (VACCINATIONS/MEDECINE_TRAVAIL) | Fait | Dev (trigger) | ✅ Verrouillé |
 | ARRET_MALADIE : attestation sur l'honneur + verrou | Fait (10/07/2026) | Produit + Dev | ✅ Livré — migration 20260710090000 (§1.4) |
 | Suppression compte soignant : fichiers et noms lus par l'IA effacés | Fait (28/11/2026) | Dev | ✅ Migrations 20261128140000 et 20261128140100 (§6) |
-| Politique de confidentialité, ligne « Documents professionnels » | Validation Gabrielle | HARD STOP n°4 | Proposition §6.7 |
+| Politique de confidentialité, ligne « Documents professionnels » | Fait (10/12/2026) | HARD STOP n°4, sur délégation du 10/12/2026 | ✅ Alignée sur le serveur (§6.7) |
+| Purge à 5 ans de la trace de vérification des pièces | Avant décembre 2031 | Dev | À faire (§6.6, point 2 ; §6.7) |
 | Purge des inactifs : réalignement avant planification | Avant planification | Dev + décision | Verrouillée (§6.5) |
 | Nom d'objet opaque à l'upload (audit immuable) | À planifier | Dev web + iOS | À faire (§6.6) |

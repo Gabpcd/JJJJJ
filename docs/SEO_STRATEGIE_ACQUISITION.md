@@ -232,7 +232,9 @@ change le moment où les erreurs commencent à être captées : à décider à p
      indemnité de fin de contrat + congés payés). **Écart à trancher** : le contrat de service
      §4.3 (`src/constantes/contratServiceEtablissement.ts`) dit « heures travaillées multipliées
      par le taux horaire, majorations incluses », la FAQ de l'accueil dit « majorations et
-     indemnités incluses », l'écran de décomposition affiche « base + IFM + ICP ».
+     indemnités incluses », l'écran de décomposition affiche « base + IFM + ICP ». Instruit le
+     10/12/2026 dans `docs/COMMISSION_ASSIETTE_ECART.md` (textes, fonctions LIVE, exemple chiffré,
+     options) : le contrat et le calcul divergent, la décision reste à prendre.
 4. **Guides juridiques** (cumul d'activités, CDD de remplacement, exercice libéral en
    établissement) : chaque texte part en PR avec ses sources primaires et attend la validation de
    Gabrielle (HARD STOP n°4). La FAQ de `/devenir-soignant` répond « Oui » à « Puis-je cumuler

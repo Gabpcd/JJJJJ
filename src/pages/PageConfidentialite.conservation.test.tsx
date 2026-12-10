@@ -1,0 +1,57 @@
+import { expect, it } from 'vitest';
+import { render, screen, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import PageConfidentialite from './PageConfidentialite';
+
+/**
+ * Article 5 de la politique de confidentialité : la conservation des pièces du soignant doit dire ce que fait le
+ * serveur à la suppression du compte (docs/CONFORMITE.md §6.7, migrations 20261128140000 et 20261128140100).
+ */
+function lignesArticle5(): string[] {
+  render(
+    <MemoryRouter initialEntries={['/confidentialite']}>
+      <PageConfidentialite />
+    </MemoryRouter>,
+  );
+  const article = document.getElementById('art5');
+  expect(article).not.toBeNull();
+  return within(article as HTMLElement)
+    .getAllByRole('row')
+    .map((ligne) => Array.from(ligne.querySelectorAll('th, td'), (c) => c.textContent?.trim()).join(' | '));
+}
+
+it('décrit les pièces du soignant comme le serveur les traite : effacées à la suppression, trace gardée cinq ans', () => {
+  const lignes = lignesArticle5();
+
+  expect(lignes).toContain(
+    'Documents professionnels (copies et informations lues sur le document) | Pendant la durée du compte | Effacés à la suppression du compte',
+  );
+  expect(lignes).toContain(
+    'Trace de la vérification (type de document, date, résultat, sans copie) | Pendant la durée du compte | 5 ans',
+  );
+  // Les deux lignes se suivent, juste après les données d'identification.
+  const rang = lignes.findIndex((l) => l.startsWith('Documents professionnels'));
+  expect(lignes[rang - 1]).toBe("Données d'identification | Durée du compte | 3 ans après suppression");
+  expect(lignes[rang + 1]).toMatch(/^Trace de la vérification /);
+  expect(lignes[rang + 2]).toMatch(/^Données de géolocalisation \(pointage\) /);
+});
+
+it("ne promet plus une conservation calée sur la validité de la pièce ni un archivage des copies", () => {
+  const lignes = lignesArticle5();
+
+  expect(lignes.some((l) => l.includes('Durée de validité'))).toBe(false);
+  expect(lignes).not.toContain('Documents professionnels | Durée de validité | 5 ans');
+  expect(lignes.filter((l) => l.startsWith('Documents professionnels'))).toHaveLength(1);
+});
+
+it('garde les autres lignes du tableau et date la mise à jour', () => {
+  const lignes = lignesArticle5();
+
+  expect(lignes[0]).toBe('Catégorie de données | Durée active | Archivage');
+  expect(lignes).toHaveLength(10);
+  expect(lignes).toContain('Contrats de mission | Durée de la mission | 5 ans');
+  expect(lignes).toContain('Factures | Année fiscale | 10 ans (obligation fiscale)');
+  expect(lignes).toContain("Journaux d'audit | — | 5 ans");
+  expect(lignes).toContain('Données de connexion | — | 1 an');
+  expect(screen.getByText(/Dernière mise à jour\s*:\s*10 décembre 2026/)).toBeInTheDocument();
+});
