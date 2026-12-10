@@ -67,9 +67,12 @@ figurent à ses filtres `pull_request` et `push`.
   `src/` sans l'étiquette. Ce lot n'ajoute que
   des chemins à la condition 1 (`ios/`, `package.json`, `package-lock.json`, `capacitor.config.ts`).
   Une évolution du front qui compte pour Android passe donc par une version Google Play (la 1.0.9, 26,
-  préparée le 08/12/2026), ou par un chemin OTA à rétablir après une nouvelle version : c'est la
-  charge de l'option retenue dans `DECISION_ANDROID.md` (conditions exactes et inventaire de
-  compatibilité de la 1.0.8 au §2).
+  préparée le 08/12/2026 et publiée le 10/12/2026 ; puis la 1.0.10, 27, préparée le 10/12/2026), ou
+  par un chemin OTA à rétablir après une nouvelle version : c'est la charge de l'option retenue dans
+  `DECISION_ANDROID.md` (conditions exactes et inventaires de compatibilité de la 1.0.8 et de la 1.0.9
+  au §2). Depuis la base `mobile-native-android-26`, la condition 2 est vraie dès #1213 (08/12/2026,
+  `.github/` et `scripts/ci/`), la condition 3 dès #1223 (10/12/2026, `src/` sans l'étiquette) et la
+  condition 1 dès #1221 (10/12/2026, `ios-native/`).
 - **`.gitignore`** (`ios/App/App/GoogleService-Info.plist`) et **`eslint.config.js`** (`ios/**`) :
   sans effet aujourd'hui, utiles si `ios/` est restauré.
 - Les tags `mobile-native-ios-N`, `mobile-native-android-N` et `mobile-native-source-android-N` sont des

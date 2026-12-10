@@ -97,11 +97,13 @@ ne publie rien automatiquement.
 
 Aucune OTA n'a été publiée à ce jour (aucune release `mobile-ota-N`) : la coquille Android
 embarque le build web de sa version Google Play (`webDir: 'dist'`, pas de `server.url`), son
-front reste donc celui de la 1.0.8 (25), source `aafc749be` du 25/11/2026, jusqu'à la version
-Google Play suivante (1.0.9, `versionCode` 26, préparée le 08/12/2026). Le planificateur refuse
-toute OTA depuis `mobile-native-android-25` dès le premier commit de `main` qui suit la 1.0.8
-(#1185, 25/11/2026, qui touche `ios-native/` et `.github/`), pas depuis le lot 7. Conditions
-exactes et inventaire de compatibilité du front de la 1.0.8 : `docs/mobile-swift/DECISION_ANDROID.md` §2.
+front est celui de son commit source. La 1.0.9 (`versionCode` 26), publiée sur Google Play le
+10/12/2026, exécute le front de `546828adb` (tags `mobile-native-source-android-26` et
+`mobile-native-android-26`) ; la 1.0.10 (`versionCode` 27) est préparée le 10/12/2026. Le
+planificateur refuse toute OTA depuis `mobile-native-android-26` dès le premier commit de `main` qui
+suit la 1.0.9 (#1213, 08/12/2026, qui touche `.github/`) ; il la refusait déjà depuis
+`mobile-native-android-25` dès #1185 (25/11/2026). Conditions exactes et inventaires de
+compatibilité des fronts de la 1.0.8 et de la 1.0.9 : `docs/mobile-swift/DECISION_ANDROID.md` §2.
 
 Une OTA ne vise qu'Android : iOS natif est refusé avant tout contrôle, dans tous les modes. La
 base est le tag `mobile-native-android-N`, N étant le `versionCode` de `config/mobile-release.json`

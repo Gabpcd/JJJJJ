@@ -20,7 +20,7 @@ qualitatifs suffisent à la décision :
 - le pointage terrain sur Android, seul cas d'usage qui justifierait du natif (pointage GPS et QR sur
   place, plan §9), reste marginal à cette date.
 
-## 2. État réel de la coquille Android : front figé à la 1.0.8
+## 2. État réel de la coquille Android : front figé à chaque version Google Play
 
 - La coquille embarque le build web : `capacitor.config.ts` sert `webDir: 'dist'`, sans `server.url`
   distant (la ligne `url` n'existe qu'en commentaire, pour le développement local). La 1.0.8 (25)
@@ -93,19 +93,37 @@ sur le site comme dans l'app. Corrigés le 10 décembre 2026 (B9, migration
 par un déclencheur serveur (`trg_notifier_depot_contrat_travail`, sans mise à jour de l'app), la relance
 passe par `fn_admin_notifier_relance_facture` ; aucun client n'insère plus dans `notifications`.
 
-### Inventaire : front de la 1.0.9 (26) face au contrat de service v1.0.1 (10/12/2026)
+### Inventaire : front de la 1.0.9 face au serveur du 10/12/2026
+
+La 1.0.9 (26), publiée sur Google Play le 10/12/2026, exécute le front de `546828adb` (tags
+`mobile-native-source-android-26` et `mobile-native-android-26`). Méthode, la même que pour la 1.0.8 :
+appels du front au tag comparés au diff `supabase/` depuis ce tag (quatre migrations du 10/12/2026,
+`20261210110000`, `20261210200000`, `20261210200100` et `20261210210000`, toutes enregistrées en
+production, aucune autre) et relus en lecture seule sur la production le 10/12/2026
+(`schema_migrations`, `has_function_privilege`, `has_table_privilege`, corps des fonctions,
+déclencheurs, contrainte `notifications_type_check`). Le diff de `supabase/schema/public.sql` depuis le
+tag n'ajoute que des objets : aucune colonne, aucune fonction ni aucun droit retiré.
 
 | Parcours | Appel de la 1.0.9 | Changement serveur | Effet sur la 1.0.9 | Classement |
 |---|---|---|---|---|
-| Établissement : signature du contrat de service (`ActiverEtablissement`) | `fn_signer_contrat_service` avec `p_version: 'v1.0'` (tag `mobile-native-source-android-26`) | migration `20261210200000_contrat_service_v101_assiette_commission` : seule `v1.0.1` est acceptée ; `v1.0` reçoit `CONTRAT_VERSION_PERIMEE` | signature **refusée** ; l'écran affiche tel quel « Cette version du contrat n'est plus proposée. Rechargez la page ; depuis l'application Android, signez le contrat sur jolene.app. » Aucune ligne de signature créée ; l'image de signature, envoyée avant l'appel, reste dans le stockage comme à tout refus | refusé, contournement sur le site |
+| Établissement : signature du contrat de service (`ActiverEtablissement`, `/etablissement/activer`) | `fn_signer_contrat_service` avec `p_version: 'v1.0'` | migration `20261210200000` (#1225) : seule `v1.0.1` est acceptée ; `v1.0` reçoit `CONTRAT_VERSION_PERIMEE` ; production : refus présent dans le corps, EXECUTE accordé à `authenticated` | signature **refusée** ; l'écran affiche tel quel « Cette version du contrat n'est plus proposée. Rechargez la page ; depuis l'application Android, signez le contrat sur jolene.app. » Aucune ligne de signature ; l'image de signature, envoyée avant l'appel, reste dans le stockage comme à tout refus. Recharger ne change rien dans l'app (front embarqué) : seule la signature sur le site aboutit | cassé dans l'app, contournement sur le site |
+| Établissement : dépôt du contrat de travail (`BlocContratTravailMission`) | insertion directe dans `notifications` (type `CONTRAT_GENERE`), erreur non lue | migration `20261210110000` (#1223) : déclencheur `trg_notifier_depot_contrat_travail` (AFTER INSERT sur `contrats_travail_missions`) ; production : déclencheur actif, type `CONTRAT_TRAVAIL_DEPOSE` admis, INSERT toujours refusé à `authenticated` | l'insertion du front échoue toujours en silence ; le soignant reçoit désormais la notification du serveur, quel que soit le client. L'écran n'annonce pas l'échec éventuel de l'e-mail (correction du front de #1223) | corrigé par le serveur |
+| Administration : relance d'une facture impayée (`AdminImpayees`) | insertion directe dans `notifications` | RPC `fn_admin_notifier_relance_facture` (#1223), non appelée par la 1.0.9 | inchangé : notification absente, envoi affiché partiel | dégradé (administrateur), inchangé |
+| Établissement : estimation des frais avant publication (`FormulaireMission`, `ModalRecapMission`) | calcul local « taux × durée » | commission des missions non terminées sans plafond générique (#1227, migration `20261210210000`, déclencheurs seulement) ; estimation du site alignée sur le serveur (#1226, front seul) | l'estimation affichée avant publication reste celle d'avant #1226 : sans majorations, indemnité de fin de mission ni indemnité de congés payés pour une mission salariée, donc en dessous du montant calculé par le serveur dès qu'il y en a ; publication non bloquée, montants enregistrés calculés par le serveur | dégradé (affichage) |
+| Soignant : carte mission (Explorer, liste) | requête sans les montants de majoration | aucun (#1226, front seul) | pas de badge de majorations, comme avant | sans effet (fonction absente) |
+| Tous : politique de confidentialité (`PageConfidentialite`) | page embarquée | texte mis à jour par #1218 (front seul) | l'app affiche l'ancien article 5 (« Documents professionnels », 5 ans) | texte périmé |
+| Établissement : texte du contrat de service affiché | `CONTRAT_SERVICE_TEXTE` v1.0 embarqué | v1.0.1 (#1225) | ancien § 4.3 et § 4.4 affichés ; la signature étant refusée, aucun établissement ne signe ce texte depuis l'app | texte périmé, sans signature possible |
+| Fonctions edge appelées avec un jeton utilisateur ou la clé publique (inscription, vérifications, e-mails) | `supabase.functions.invoke` | #1217 : lecture des clés par un assistant, appel de service prouvé par une clé secrète (`apikey` ou Bearer) | chemin utilisateur et clé publique inchangés à la lecture du diff (`register-soignant`, `verify-rpps`, `send-email` relus) ; aucun appel réel | sans effet attendu, non recetté |
+| Commission des missions ouvertes, escrow, litiges salariés | aucun appel direct (déclencheurs) | #1227 | mêmes montants pour tous les clients, calculés par le serveur | sans effet propre à l'app |
 
-Décision du 10/12/2026 : le refus est volontaire. Accepter `v1.0` lierait la preuve à l'empreinte du
-texte du 14/07 alors que la 1.0.9 affiche celui du 04/08 (dérive corrigée par cette migration), et
-ferait d'un établissement réel le premier signataire du § 4.3 que la v1.0.1 corrige. Aucune OTA ne
-peut porter le correctif : le diff touche `supabase/` (condition 2 ci-dessus). La signature reste
-possible sur jolene.app ; les autres parcours de l'app ne dépendent que du drapeau
-`contrat_service_signe`, inchangé. Suite : Android 1.0.10, qui embarquera le texte v1.0.1. Détail :
-`docs/recettes/2026-12-10-contrat-service-v101.md`.
+Décision du 10/12/2026 (#1225) : le refus de `v1.0` est volontaire. Accepter `v1.0` lierait la preuve à
+l'empreinte du texte du 14/07 alors que la 1.0.9 affiche celui du 04/08 (dérive corrigée par cette
+migration), et ferait d'un établissement réel le premier signataire du § 4.3 que la v1.0.1 corrige. Les
+signatures existantes en production sont toutes en `v1.0`, ni modifiées ni révoquées. Aucune OTA ne
+peut porter le correctif : le diff touche `supabase/` (condition 2 ci-dessus). Les autres parcours de
+l'app ne dépendent que du drapeau `contrat_service_signe`, inchangé. Suite : Android 1.0.10 (27),
+préparée le 10/12/2026, qui embarque le front de `main` (texte et version v1.0.1, estimation des frais,
+badge de majorations, politique de confidentialité). Détail : `docs/recettes/2026-12-10-contrat-service-v101.md`.
 
 ## 3. Les trois options
 
@@ -173,7 +191,13 @@ de production, mesure du crash-free, audit de connexion de l'app Swift (`LOT7.md
 Android de resynchronisation dès qu'une évolution du front doit atteindre les utilisateurs Android. Le
 premier est la 1.0.9 (26), préparée le 08/12/2026 : elle embarque le front de `main` et rétablit
 la notification dans l'application de l'alerte du pool d'urgence pour les soignants que le déclencheur
-de mise en urgence n'avait pas atteints, dégradée sur la 1.0.8 (inventaire du §2).
+de mise en urgence n'avait pas atteints, dégradée sur la 1.0.8 (inventaire du §2). Le
+second est la 1.0.10 (27), préparée le 10/12/2026 : la signature du contrat de service, refusée à la
+1.0.9 depuis le passage du serveur à la v1.0.1, y redevient possible (inventaire du §2).
+
+Seuil 4 du §5 à relire par la fondatrice : deux versions Google Play en décembre 2026 (1.0.9 envoyée le
+08/12, 1.0.10 préparée le 10/12). La seconde est imposée par un refus serveur volontaire plus que par les
+seules évolutions du front ; c'est la lecture de Claude, qui ne rouvre pas la décision seule.
 
 Conséquences : interdiction maintenue d'ajouter un plugin natif Android sans décision écrite ; gardes
 `isNative()` du web conservées ; flows Maestro consultables au tag `archive/mobile-native-pilote` comme
