@@ -55,6 +55,8 @@ export async function chargerMissionsExploration(
     specialite_medicale_requise, accepte_non_specialises,
     debut_le, fin_le, duree_heures, nb_creneaux, taux_horaire_base, taux_rist_plafonne, rist_plafond_applique,
     total_brut, net_a_payer, est_urgente, niveau_urgence, statut,
+    heures_nuit, heures_dimanche, heures_ferie,
+    montant_majoration_nuit, montant_majoration_dimanche, montant_majoration_ferie,
     soignant_assigne_id, cree_le, etablissement_id, type_contrat_recherche, boostee_le, mode_remuneration, retrocession_pct
   `)
     .eq('statut', 'OUVERTE')
