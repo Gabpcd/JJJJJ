@@ -28,7 +28,7 @@ const PISTE_URLS = {
 import { corsHeaders } from '../_shared/cors.ts';
 // Auth admin standardisée : JWT user + check rôle ADMIN_PLATEFORME (avec
 // bypass service_role pour les appels server-to-server type cron / admin-invoke).
-import { verifyAdminOrServiceRole } from '../_shared/admin-auth.ts';
+import { verifyAdminOrServiceRole } from '../_shared/appel-service.ts';
 
 interface Diagnostic {
   step: string;

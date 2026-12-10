@@ -23,6 +23,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { applyRateLimit } from "../_shared/rate-limit.ts";
 import { detecterLeak, sanitizeContent } from "../_shared/anti-leak.ts";
+import { clePublique, cleSecrete } from "../_shared/cles-supabase.ts";
 
 const MAX_CONTENT_LENGTH = 4000;
 
@@ -60,7 +61,7 @@ Deno.serve(async (req) => {
     const token = authHeader.replace("Bearer ", "");
     const supabase = createClient(
       Deno.env.get("SUPABASE_URL") || "",
-      Deno.env.get("SUPABASE_ANON_KEY") || "",
+      clePublique(),
       { global: { headers: { Authorization: `Bearer ${token}` } } },
     );
 
@@ -146,7 +147,7 @@ Deno.serve(async (req) => {
 
     const supabaseAdmin = createClient(
       Deno.env.get("SUPABASE_URL") || "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "",
+      cleSecrete(),
       { auth: { persistSession: false } },
     );
 

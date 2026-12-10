@@ -2,7 +2,7 @@ import { lireSoldeCommission, estSoldeeParAvoir } from "../_shared/commission-ba
 import { stagingInvoiceConfig, requireStagingInvoiceScope, stagingInvoiceCustomer, requireStagingInvoiceEvent } from "../_shared/stripe-invoice-staging-test.ts";
 import Stripe from "npm:stripe@20.4.1";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { verifyUserOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyUserOrServiceRole } from "../_shared/appel-service.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { findInvoicePaymentIntentInconsistencies } from "../_shared/invoice-payment-intent.ts";
 import { writeRequiredFinancialAudit } from "../_shared/financial-audit.ts";
@@ -12,6 +12,7 @@ import {
   StripeSourceChargeValidationError,
 } from "../_shared/stripe-source-charge.ts";
 import { resolveOperationalTestAccount } from "../_shared/test-account.ts";
+import { clePublique, cleSecrete } from "../_shared/cles-supabase.ts";
 
 async function findMatchingPaymentIntent(
   stripe: Stripe,
@@ -75,7 +76,7 @@ Deno.serve(async (req) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
     const supabaseUser = createClient(
       supabaseUrl,
-      Deno.env.get("SUPABASE_ANON_KEY") ?? "",
+      clePublique(),
       {
         auth: { persistSession: false },
         global: { headers: { Authorization: authHeader } },
@@ -93,7 +94,7 @@ Deno.serve(async (req) => {
 
     const supabaseAdmin = createClient(
       supabaseUrl,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+      cleSecrete(),
       {
         auth: { persistSession: false },
         // Le reçu email est créé atomiquement avec PAYEE, y compris quand le

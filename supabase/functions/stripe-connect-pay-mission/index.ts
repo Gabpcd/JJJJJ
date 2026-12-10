@@ -1,7 +1,7 @@
 import { stagingConnectConfig, readStagingConnectCapacity, stagingCheckoutExpiresAt, authorizeStagingCheckout, verifyStagingStripeIdentity, requireStagingTransferScope, type StagingConnectCapacity } from "../_shared/stripe-connect-staging-test.ts";
 import Stripe from "npm:stripe@20.4.1";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { verifyUserOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyUserOrServiceRole } from "../_shared/appel-service.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import { writeRequiredFinancialAudit } from "../_shared/financial-audit.ts";
 import { mapStripeError } from "../_shared/stripe-errors.ts";
@@ -19,6 +19,7 @@ import { assertStripeSecretMode } from "../_shared/stripe-production.ts";
 import { requireAcquiredStripeSourceCharge } from "../_shared/stripe-source-charge.ts";
 import { resolveOperationalTestAccount } from "../_shared/test-account.ts";
 import { arbitrateConnectOperation, reserveConnectCheckout, bindConnectCheckout, requireConnectCheckoutAdmission, parseConnectOperation } from "../_shared/stripe-connect-pretransfer.ts";
+import { clePublique, cleSecrete } from "../_shared/cles-supabase.ts";
 
 function objectId(value: unknown): string | null {
   if (typeof value === "string") return value;
@@ -51,10 +52,10 @@ Deno.serve(async (req) => {
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-  const supabaseAnonKey = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+  const supabaseAnonKey = clePublique();
   const supabaseAdmin = createClient(
     supabaseUrl,
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+    cleSecrete(),
     { auth: { persistSession: false } }
   );
 

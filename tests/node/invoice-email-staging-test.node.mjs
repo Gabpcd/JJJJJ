@@ -6,6 +6,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { runInNewContext } from 'node:vm';
 import { webcrypto, createHash } from 'node:crypto';
+import { chargerAppelService, chargerClesSupabase } from '../helpers/cles-supabase-modules.mjs';
 
 const require = createRequire(import.meta.url);
 const ts = require('typescript');
@@ -125,7 +126,11 @@ function handler(s) {
     '../_shared/invoice-email-staging-test.ts': h,
     'npm:@supabase/supabase-js@2.99.2': { createClient: () => s.sb },
     '../_shared/rate-limit.ts': { applyRateLimit: () => false, getClientIp: () => 'synthetic' },
-    '../_shared/admin-auth.ts': { verifyAdminOrServiceRole: async () => ({ ok: true }) },
+    // Vrais modules de clés et d'appel de service ; seul le juge des jetons
+    // d'utilisateur (admin-auth) reste simulé.
+    '../_shared/cles-supabase.ts': chargerClesSupabase(key => s.env[key]),
+    '../_shared/appel-service.ts': chargerAppelService({ env: key => s.env[key],
+      adminAuth: { verifyAdminOrServiceRole: async () => ({ ok: true }), verifyUserOrServiceRole: async () => ({ ok: true }) } }),
     '../_shared/preferences-alertes-email.ts': { verifierPreferencesEvenementsEmail: async () => { s.calls.push('preferences'); return s.state.preference; } },
     '../_shared/test-account.ts': { resolveOperationalTestAccount: async () => { s.calls.push('classification:recipient'); return s.state.classificationError ? { ok: false } : { ok: true, isTest: true }; },
       resolveOperationalTestSource: async () => ({ ok: true, isTest: true }) },

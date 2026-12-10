@@ -4,6 +4,7 @@ import { webcrypto } from 'node:crypto';
 import vm from 'node:vm';
 import ts from 'typescript';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { chargerClesSupabase } from '../../helpers/cles-supabase-modules.mjs';
 import * as retour from '../../../supabase/functions/_shared/psc-return';
 import * as security from '../../../supabase/functions/_shared/psc-security';
 const M='/etablissement/missions/11111111-1111-4111-8111-111111111111';
@@ -16,6 +17,7 @@ function chargerEdge(fichier:string,admin:any,fetchMock:any,claims:()=>any,envOv
   if(name.endsWith('/psc-return.ts'))return retour;if(name.endsWith('/psc-security.ts'))return security;
   if(name.endsWith('/cors.ts'))return {jsonResponse:(_req:any,data:any,status=200)=>Response.json(data,{status}),preflightResponse:()=>new Response(null,{status:204})};
   if(name.endsWith('/rate-limit.ts'))return {applyRateLimit:()=>false,getClientIp:()=> 'fixture'};
+  if(name.endsWith('/cles-supabase.ts'))return chargerClesSupabase(env);
   throw new Error('Import imprévu '+name);
  };
  const script=ts.transpileModule(readFileSync(fichier,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;

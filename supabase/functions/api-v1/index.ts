@@ -1,6 +1,7 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.99.2';
 import { corsHeaders, jsonResponse, preflightResponse } from '../_shared/cors.ts';
 import { applyRateLimit, getClientIp } from '../_shared/rate-limit.ts';
+import { cleSecrete } from '../_shared/cles-supabase.ts';
 
 const API_KEY_RE = /^sd_(?:live|test)_[a-zA-Z0-9]{24,80}$/;
 const API_SECRET_RE = /^[a-fA-F0-9]{64}$/;
@@ -106,7 +107,7 @@ Deno.serve(async (req) => {
     }
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+    const serviceRoleKey = cleSecrete();
     if (!supabaseUrl || !serviceRoleKey) {
       return jsonResponse(req, { error: 'Service indisponible' }, 503);
     }

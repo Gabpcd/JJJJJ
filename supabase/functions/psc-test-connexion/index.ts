@@ -16,7 +16,7 @@
 //   duration_ms: number,
 // }
 
-import { verifyAdminOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyAdminOrServiceRole } from "../_shared/appel-service.ts";
 import { corsHeaders, preflightResponse } from "../_shared/cors.ts";
 
 // Endpoints hardcodés dans psc-authorize/psc-callback. Le test compare la

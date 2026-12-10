@@ -60,7 +60,7 @@ function simulation(status:string, activeDispute=false, denied=false, gateClosed
       require:(name:string)=>{
         if(name==='npm:stripe@20.4.1')return {default:StripeClosed};
         if(name==='npm:@supabase/supabase-js@2')return {createClient:()=>sb};
-        if(name.endsWith('/admin-auth.ts'))return {verifyUserOrServiceRole:async()=>({ok:true,isServiceRole:false,userId:E})};
+        if(name.endsWith('/admin-auth.ts')||name.endsWith('/appel-service.ts'))return {verifyUserOrServiceRole:async()=>({ok:true,isServiceRole:false,userId:E})};
         if(name.endsWith('/test-account.ts'))return {resolveOperationalTestAccount:async()=>({ok:true,isTest:false})};
         if(name.startsWith('.'))return load(resolve(dirname(file),name));
         return forbid(`import:${name}`);

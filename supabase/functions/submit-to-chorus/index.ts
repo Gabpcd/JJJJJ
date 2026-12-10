@@ -22,8 +22,9 @@
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { getPisteConfig, getAccessToken, deposerFlux } from '../_shared/piste-client.ts';
 import { corsHeaders, preflightResponse } from '../_shared/cors.ts';
-import { verifyAdminOrServiceRole } from '../_shared/admin-auth.ts';
+import { verifyAdminOrServiceRole } from '../_shared/appel-service.ts';
 import { resolveOperationalTestAccount } from '../_shared/test-account.ts';
+import { cleSecrete } from '../_shared/cles-supabase.ts';
 
 function json(req: Request, body: unknown, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -53,7 +54,7 @@ Deno.serve(async (req) => {
 
   const supabaseAdmin = createClient(
     Deno.env.get('SUPABASE_URL')!,
-    Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+    cleSecrete(),
     { auth: { persistSession: false } },
   );
 

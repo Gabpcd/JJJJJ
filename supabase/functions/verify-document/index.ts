@@ -4,7 +4,7 @@ import { applyRateLimit, getClientIp } from "../_shared/rate-limit.ts";
 import { appelerAnthropic } from "../_shared/anthropic.ts";
 import { safeStringifyError } from "../_shared/errors.ts";
 import { corsHeaders } from "../_shared/cors.ts";
-import { verifyAdminOrServiceRole, verifyUserOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyAdminOrServiceRole, verifyUserOrServiceRole } from "../_shared/appel-service.ts";
 import {
   corporateNameMatches,
   diplomaMatchesDeclaredProfession,
@@ -14,6 +14,7 @@ import {
   professionalIdentifierMatches,
   sanitizeBankAnalysis,
 } from "../_shared/verification-rules.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 
 function wait(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -317,7 +318,7 @@ Deno.serve(async (req) => {
     }
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const serviceKey = cleSecrete();
     const supabaseAdmin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
     if (!auth.isServiceRole) {
       if (applyRateLimit('verify-document', getClientIp(req), { max: 10, windowMs: 60_000 })) {

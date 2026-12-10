@@ -35,6 +35,7 @@ import {
   isCronAuthProbe,
   verifyCronServiceAuth,
 } from "../_shared/cron-service-auth.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 
 const BACKOFF_MS = 30 * 60 * 1000; // 30 min entre 2 essais si fonds pas encore dispo
 
@@ -146,7 +147,7 @@ async function persistExactEscrowPayout(
 Deno.serve(async (req) => {
   const admin = createClient(
     Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+    cleSecrete(),
     { auth: { persistSession: false } },
   );
 

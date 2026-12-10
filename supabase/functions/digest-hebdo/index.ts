@@ -4,24 +4,16 @@
 
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { resolveOperationalTestAccount } from "../_shared/test-account.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
+import { verifierAppelDeService } from "../_shared/appel-service.ts";
 
 const MAX_PAR_RUN = 500;
 
-// Auth cron : Bearer = service_role (env) ou secret vault sb_secret_* envoyé par
-// pg_cron (cf. CLAUDE.md "Auth crons pg_cron"). Plus de secret en dur dans le repo.
-let _vaultSecret: string | null = null;
-async function bearerAutorise(req: Request): Promise<boolean> {
-  const bearer = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
-  if (!bearer) return false;
-  const svc = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-  if (svc && bearer === svc) return true;
-  if (_vaultSecret) return bearer === _vaultSecret;
-  try {
-    const admin = createClient(Deno.env.get("SUPABASE_URL")!, svc, { auth: { persistSession: false } });
-    const { data } = await admin.rpc("fn_lire_secret_cron");
-    if (data && typeof data === "string") { _vaultSecret = data; return bearer === data; }
-  } catch { /* ignore */ }
-  return false;
+// Appel de service : clé secrète du projet, par `apikey` ou en Bearer (jobs
+// pg_cron actuels), comparée à celles de l'environnement puis à celle du Vault
+// (cf. _shared/appel-service.ts). Aucun secret en dur dans le dépôt.
+async function appelDeServiceAutorise(req: Request): Promise<boolean> {
+  return (await verifierAppelDeService(req)).ok;
 }
 
 const LIBELLES: Record<string, string> = {
@@ -32,11 +24,11 @@ const LIBELLES: Record<string, string> = {
 
 Deno.serve(async (req) => {
   try {
-    if (!(await bearerAutorise(req))) return new Response(JSON.stringify({ error: "forbidden" }), { status: 403 });
+    if (!(await appelDeServiceAutorise(req))) return new Response(JSON.stringify({ error: "forbidden" }), { status: 403 });
 
     const admin = createClient(
       Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+      cleSecrete(),
       { auth: { persistSession: false } },
     );
     const { data: gardeFou, error: gardeFouError } = await admin

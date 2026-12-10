@@ -2,13 +2,14 @@ import { montantsCommissionEmail, aSoldeCommissionEmail, verifierSoldeCommission
 import { verifierPreferencesEvenementsEmail } from '../_shared/preferences-alertes-email.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.99.2';
 import { applyRateLimit, getClientIp } from '../_shared/rate-limit.ts';
-import { verifyAdminOrServiceRole } from '../_shared/admin-auth.ts';
+import { verifierAppelDeService, verifyAdminOrServiceRole } from '../_shared/appel-service.ts';
 import { resolveFacturationEmailSource } from '../_shared/facturation-email-source.ts';
 import { admitStagingInvoiceEmail } from '../_shared/invoice-email-staging-test.ts';
 import {
   resolveOperationalTestAccount,
   resolveOperationalTestSource,
 } from '../_shared/test-account.ts';
+import { clePublique, cleSecrete } from '../_shared/cles-supabase.ts';
 
 function getCorsOrigin(req: Request): string {
   const origin = req.headers.get("origin") || "";
@@ -1620,32 +1621,23 @@ Deno.serve(async (req) => {
     }
   } catch { /* fallthrough to normal flow */ }
 
-  // Vérification stricte du JWT
+  // Appel de service : clé secrète du projet, par `apikey` ou en Bearer
+  // (fonctions SQL et jobs pg_cron actuels), par égalité stricte avec celles de
+  // l'environnement ou celle du Vault (cf. _shared/appel-service.ts). Sinon :
+  // jeton d'utilisateur obligatoire, vérifié par Supabase Auth.
+  const isServiceRole = (await verifierAppelDeService(req)).ok;
   const authHeader = req.headers.get('Authorization');
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  if (!isServiceRole && (!authHeader || !authHeader.startsWith('Bearer '))) {
     return new Response(JSON.stringify({ error: 'Non autorisé' }), {
       status: 401,
       headers: { ...corsHeaders(req), 'Content-Type': 'application/json' },
     });
   }
 
-  const token = authHeader.replace('Bearer ', '');
+  const token = (authHeader || '').replace('Bearer ', '');
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-  const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY')!;
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-  // Nouveau format asymétrique sb_secret_… stocké en vault (pg_cron / RPC).
-  const newSecretKey = Deno.env.get('SUPABASE_SECRET_KEY') || Deno.env.get('SB_SECRET_KEY') || '';
-
-  // C1: Strict equality for service_role validation (prevents partial key match) —
-  // accepte legacy JWT, nouveau secret asymétrique, ou secret stocké en vault.
-  let isServiceRole = (token === serviceRoleKey) || (!!newSecretKey && token === newSecretKey);
-  if (!isServiceRole) {
-    try {
-      const sbAdmin = createClient(supabaseUrl, serviceRoleKey);
-      const { data: vaultSecret } = await sbAdmin.rpc('fn_lire_secret_cron');
-      if (vaultSecret && token === vaultSecret) isServiceRole = true;
-    } catch (_e) { /* ignore */ }
-  }
+  const supabaseAnonKey = clePublique();
+  const serviceRoleKey = cleSecrete();
 
   let userId: string | null = null;
   let userEmail: string | null = null;

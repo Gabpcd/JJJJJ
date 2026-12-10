@@ -83,7 +83,7 @@ function simulate(){
   if(!transpiled.has(file))transpiled.set(file,ts.transpileModule(readFileSync(file,'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText);
   runInNewContext(transpiled.get(file)!,{exports,Request,Response,URL,URLSearchParams,Date,Error,Map,Set,structuredClone,
    require:(name:string)=>name==='npm:stripe@20.4.1'?{default:StripeTest}:name==='npm:@supabase/supabase-js@2'?{createClient:()=>sb}:
-    name.endsWith('/admin-auth.ts')?{verifyUserOrServiceRole:async()=>({ok:true,isServiceRole:false,userId:settings.userId})}:
+    name.endsWith('/admin-auth.ts')||name.endsWith('/appel-service.ts')?{verifyUserOrServiceRole:async()=>({ok:true,isServiceRole:false,userId:settings.userId})}:
     name.endsWith('/test-account.ts')?{resolveOperationalTestAccount:async()=>({ok:true,isTest:settings.bothTest})}:
     name.startsWith('.')?load(resolve(dirname(file),name)):forbid(`import:${name}`),
    Deno:{env:{get:(name:string)=>env[name]},serve:(fn:any)=>{handler=fn;}},fetch:()=>forbid('fetch'),console:{log(){},warn(){},error(){},info(){}}});return exports;};

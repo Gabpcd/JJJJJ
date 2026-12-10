@@ -1,7 +1,8 @@
 import { createClient } from 'npm:@supabase/supabase-js@2.99.2';
 import { applyRateLimit, getClientIp } from '../_shared/rate-limit.ts';
-import { verifyUserOrServiceRole } from '../_shared/admin-auth.ts';
+import { verifyUserOrServiceRole } from '../_shared/appel-service.ts';
 import { corsHeaders, jsonResponse, preflightResponse } from '../_shared/cors.ts';
+import { clePublique, cleSecrete } from '../_shared/cles-supabase.ts';
 
 async function fingerprint(value: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
@@ -300,7 +301,7 @@ Deno.serve(async (req) => {
       });
     }
 
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+    const serviceRoleKey = cleSecrete();
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
     if (!serviceRoleKey || !supabaseUrl) return jsonResponse(req, { error: 'Service indisponible' }, 503);
     const authHeader = req.headers.get('Authorization') || '';
@@ -663,7 +664,7 @@ Deno.serve(async (req) => {
         autorise = true; // service-role
       } else if (tokenVal) {
         try {
-          const userClient = createClient(supabaseUrl, Deno.env.get('SUPABASE_ANON_KEY')!, {
+          const userClient = createClient(supabaseUrl, clePublique(), {
             global: { headers: { Authorization: authHeader } },
           });
           const { data: { user } } = await userClient.auth.getUser();

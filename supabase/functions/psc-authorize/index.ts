@@ -4,6 +4,7 @@ import { jsonResponse, preflightResponse } from "../_shared/cors.ts";
 import { applyRateLimit, getClientIp } from "../_shared/rate-limit.ts";
 import { retourMissionPsc, signerEtatPsc } from "../_shared/psc-return.ts";
 import { resolvePscEnvironment } from "../_shared/psc-security.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 
 // Endpoints PSC selon ANS (Agence du Numérique en Santé)
 // https://industriels.esante.gouv.fr/produits-et-services/pro-sante-connect/documentation-technique
@@ -66,7 +67,7 @@ Deno.serve(async (req) => {
     const clientId = Deno.env.get("PSC_CLIENT_ID");
     const redirectUri = Deno.env.get("PSC_REDIRECT_URI");
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
-    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const serviceRoleKey = cleSecrete();
 
     const body = await req.json().catch(() => ({}));
 

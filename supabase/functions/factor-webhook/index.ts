@@ -6,6 +6,7 @@
 //   DEFACTO_WEBHOOK_SECRET=<secret partagé pour vérifier la signature>
 
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 
 async function verifyHmacSignature(secret: string, body: string, signature: string): Promise<boolean> {
   const encoder = new TextEncoder();
@@ -65,7 +66,7 @@ Deno.serve(async (req) => {
     const event = JSON.parse(rawBody);
     const supabaseAdmin = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+      cleSecrete(),
       { auth: { persistSession: false } }
     );
 

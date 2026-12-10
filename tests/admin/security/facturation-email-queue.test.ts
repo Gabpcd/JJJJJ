@@ -4,6 +4,7 @@ import { webcrypto } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
+import { chargerAppelService, chargerClesSupabase } from '../../helpers/cles-supabase-modules.mjs';
 import { traiterEmailFacturation } from '../../../supabase/functions/_shared/facturation-email-queue';
 import { resolveOperationalTestAccount, resolveOperationalTestSource } from '../../../supabase/functions/_shared/test-account';
 import { resolveFacturationEmailSource } from '../../../supabase/functions/_shared/facturation-email-source';
@@ -187,13 +188,18 @@ function simulationEnvoi(sourceCanonique?: SourceCanonique) {
     if (!['soignants', 'etablissements', 'journaux_audit', 'emails_envoyes', 'factures', ...(sourceCanonique ? ['missions', 'factures_honoraires'] : [])].includes(table)) throw new Error(`Table inattendue ${table}`);
     return query;
   } };
+  const env: Record<string, string> = { SUPABASE_SERVICE_ROLE_KEY: 'simulation-service', SUPABASE_URL: 'https://example.invalid', RESEND_API_KEY: 'simulation-provider' };
   const modules: Record<string, unknown> = {
     'npm:@supabase/supabase-js@2.99.2': { createClient: () => client },
     '../_shared/preferences-alertes-email.ts': { verifierPreferencesEvenementsEmail: async (_sb: unknown, _id: string, _type: string, evenement: string) => {
       etat.preferences++; etat.evenementsPreferences.push(evenement); return etat.preferenceActive;
     } },
     '../_shared/rate-limit.ts': { applyRateLimit: () => false, getClientIp: () => '127.0.0.1' },
-    '../_shared/admin-auth.ts': { verifyAdminOrServiceRole: async () => ({ ok: true }) },
+    // Vrais modules de clés et d'appel de service ; seul le juge des jetons
+    // d'utilisateur (admin-auth) reste simulé.
+    '../_shared/cles-supabase.ts': chargerClesSupabase((nom: string) => env[nom]),
+    '../_shared/appel-service.ts': chargerAppelService({ env: (nom: string) => env[nom],
+      adminAuth: { verifyAdminOrServiceRole: async () => ({ ok: true }), verifyUserOrServiceRole: async () => ({ ok: true }) } }),
     '../_shared/commission-email.ts': commissionEmail,
     '../_shared/invoice-email-staging-test.ts': { admitStagingInvoiceEmail },
     '../_shared/facturation-email-source.ts': { resolveFacturationEmailSource: sourceCanonique ? resolveFacturationEmailSource : async () => ({ ok: true, isTest: etat.testSource }) },
@@ -202,7 +208,6 @@ function simulationEnvoi(sourceCanonique?: SourceCanonique) {
       resolveOperationalTestSource: async () => ({ ok: true, isTest: etat.testSource }),
     },
   };
-  const env: Record<string, string> = { SUPABASE_SERVICE_ROLE_KEY: 'simulation-service', SUPABASE_URL: 'https://example.invalid', RESEND_API_KEY: 'simulation-provider' };
   const code = ts.transpileModule(fichier, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
   runInNewContext(code, { exports: {}, Request, Response, TextEncoder, crypto: webcrypto,
     console: { log() {}, warn() {}, error() {} },

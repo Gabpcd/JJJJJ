@@ -4,6 +4,7 @@ import { webcrypto } from 'node:crypto';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { chargerClesSupabase } from '../../helpers/cles-supabase-modules.mjs';
 
 const transpile = (path: string) => ts.transpileModule(readFileSync(path, 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -80,7 +81,12 @@ function simulation(options: Options = {}) {
   const modules: Record<string, unknown> = {
     'npm:@supabase/supabase-js@2.99.2': { createClient: (_url: string, key: string, opts: unknown) => {
       if (key === env.SUPABASE_ANON_KEY) { clientOptions.push(opts); return userClient; }
-      if (key !== env.SUPABASE_SERVICE_ROLE_KEY) throw new Error('Unexpected SDK key');
+      // Lot A (docs/MIGRATION_CLES_API_SUPABASE.md) : le client d'administration
+      // porte la clé secrète `default` du dictionnaire quand il existe, sinon la
+      // variable d'origine. Toute autre clé reste une erreur du banc.
+      let nommee = '';
+      try { nommee = (JSON.parse(env.SUPABASE_SECRET_KEYS || '{}') as Record<string, string>)?.default || ''; } catch { nommee = ''; }
+      if (key !== (nommee || env.SUPABASE_SERVICE_ROLE_KEY)) throw new Error('Unexpected SDK key');
       return admin;
     } },
     'npm:pdf-lib@1.17.1': {
@@ -91,6 +97,7 @@ function simulation(options: Options = {}) {
     '../_shared/cors.ts': { corsHeaders: () => ({}) },
     '../_shared/rate-limit.ts': { applyRateLimit: () => false, getClientIp: () => 'unit-ip' },
     '../_shared/cron-service-auth.ts': authExports,
+    '../_shared/cles-supabase.ts': chargerClesSupabase((name: string) => env[name]),
   };
   runInNewContext(invoiceSource, {
     ...base, exports: {}, Deno: { ...base.Deno, serve: (fn: typeof handler) => { handler = fn; } },

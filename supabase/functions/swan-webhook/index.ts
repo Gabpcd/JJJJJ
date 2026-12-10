@@ -15,9 +15,10 @@ import {
   sanitizeSwanTransaction,
   SWAN_TRANSACTION_EVENT_TYPES,
 } from "../_shared/swan-webhook.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL") ?? "";
-const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const SERVICE_ROLE_KEY = cleSecrete();
 
 const JSON_HEADERS = {
   "Content-Type": "application/json; charset=utf-8",

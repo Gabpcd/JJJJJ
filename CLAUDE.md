@@ -250,30 +250,32 @@ via MCP `deploy_edge_function` avec `verify_jwt: false` explicite.
 `deploy_edge_function` (paramètre `verify_jwt`) ou Dashboard. Le `config.toml`
 est un mémo de traçabilité, pas une source de vérité côté API Gateway.
 
-### Auth crons pg_cron — Bearer sb_secret_* (vault v2)
+### Clés d'API et appels de service dans les edge functions (10/12/2026)
 
-Le vault stocke `service_role_key` au format `sb_secret_*` (41 chars, asymétrique v2),
-PAS le JWT legacy ~213 chars. Pg_cron envoie ce sb_secret_* comme Bearer. Or l'env var
-auto-injectée `SUPABASE_SERVICE_ROLE_KEY` dans les edge functions reste le JWT legacy.
+Plan et état : `docs/MIGRATION_CLES_API_SUPABASE.md`. Sonde du 10/12/2026 : sur le staging et en
+production, `SUPABASE_SERVICE_ROLE_KEY` porte déjà la clé **secret** `default` et
+`SUPABASE_ANON_KEY` la clé **publishable** `default` (l'ancien énoncé « reste le JWT legacy »
+était périmé).
 
-**Conséquence** : si une edge function fait `bearer === SERVICE_ROLE_KEY` strict, le
-cron échoue 401. Pattern correct (cf. `process-stripe-refunds`, `_shared/admin-auth.ts`
-post-Sprint 12-A) : fallback via RPC `fn_lire_secret_cron` qui lit
-`vault.decrypted_secrets` server-side et matche le bearer.
+1. **Aucune fonction ne lit une clé par `Deno.env.get`.** `cleSecrete()` et `clePublique()` de
+   `_shared/cles-supabase.ts` (dictionnaires `SUPABASE_SECRET_KEYS` / `SUPABASE_PUBLISHABLE_KEYS`,
+   repli sur les variables d'origine, levier `JOLENE_CLES_LEGACY=1`).
+2. **Un appel de service se contrôle par `_shared/appel-service.ts`** (`verifierAppelDeService`,
+   `verifyUserOrServiceRole`, `verifyAdminOrServiceRole`) : clé secrète du projet dans `apikey` ou
+   en `Authorization: Bearer`, comparée aux clés de l'environnement puis à celle du Vault
+   (`fn_lire_secret_cron`). Jamais de `bearer === SERVICE_ROLE_KEY` écrit dans une fonction : le
+   Vault peut porter une autre clé secrète que l'environnement, et le cron échouerait en 401.
+3. **Un appel d'une fonction vers une autre** passe par `enTetesAppelService()` ou par
+   `functions.invoke` d'un client d'administration. Une cible en `verify_jwt = true` ne peut pas
+   être appelée en service : une clé secrète n'est pas un JWT.
+4. **`x-jolene-cron-secret`** (secret Vault `cron_automations_key`, envoyé par
+   `private.fn_appeler_edge_critique`) n'ouvre que les fonctions de cron qui appellent
+   `verifyCronServiceAuth` (`_shared/cron-service-auth.ts`). Ce n'est pas une clé de service.
+5. **Sources figées par empreinte**, à ne modifier qu'en réépinglant leur contrat :
+   `_shared/admin-auth.ts`, `delete-account`, `send-sms` (garde de suppression de compte, contrat
+   fermé des SMS du staging).
 
-```ts
-let _cachedVaultSecret: string | null = null;
-async function getVaultCronSecret(sb: any): Promise<string> {
-  if (_cachedVaultSecret) return _cachedVaultSecret;
-  const env = Deno.env.get("SUPABASE_SECRET_KEY") || "";
-  if (env) { _cachedVaultSecret = env; return env; }
-  try {
-    const { data } = await sb.rpc("fn_lire_secret_cron");
-    if (data) { _cachedVaultSecret = data; return data; }
-  } catch { /* ignore */ }
-  return "";
-}
-```
+Ces règles sont gardées par `tests/node/cles-supabase-edge.node.mjs` (étape de `validate-pr`).
 
 ## Pièges Safari iOS mobile
 

@@ -21,8 +21,9 @@ import { lireSoldeCommission } from "../_shared/commission-balance.ts";
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { getPisteConfig, getAccessToken, deposerFlux, consulterFacture } from '../_shared/piste-client.ts';
 import { generateCiiXml } from '../_shared/facturx-builder.ts';
-import { verifyUserOrServiceRole } from '../_shared/admin-auth.ts';
+import { verifyUserOrServiceRole } from '../_shared/appel-service.ts';
 import { resolveOperationalTestAccount } from '../_shared/test-account.ts';
+import { clePublique, cleSecrete } from '../_shared/cles-supabase.ts';
 
 function getCorsOrigin(req: Request): string {
   const origin = req.headers.get('origin') || '';
@@ -62,7 +63,7 @@ Deno.serve(async (req) => {
 
     const supabaseAdmin = createClient(
       Deno.env.get('SUPABASE_URL')!,
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
+      cleSecrete(),
       { auth: { persistSession: false } },
     );
     const auth = await verifyUserOrServiceRole(req);
@@ -81,7 +82,7 @@ Deno.serve(async (req) => {
     if (!auth.isServiceRole) {
       const supabaseUser = createClient(
         Deno.env.get('SUPABASE_URL')!,
-        Deno.env.get('SUPABASE_ANON_KEY')!,
+        clePublique(),
         { global: { headers: { Authorization: authHeader } } },
       );
       const { data: allowed, error: permissionError } = await supabaseUser.rpc(

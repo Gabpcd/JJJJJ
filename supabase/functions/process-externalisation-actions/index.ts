@@ -31,9 +31,10 @@ import {
   verifyCronServiceAuth,
 } from "../_shared/cron-service-auth.ts";
 import { ADMIN_LAUNCH_ACCESS_GROUPS } from "../_shared/admin-auth.ts";
+import { cleSecrete, enTetesAppelService } from "../_shared/cles-supabase.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+const SERVICE_ROLE_KEY = cleSecrete();
 
 function corsHeaders(req: Request) {
   return {
@@ -823,7 +824,7 @@ async function dispatchDpaeAnnulation(admin: any, action: ActionRow): Promise<Di
   if (progress.email_sent !== true) {
     const emailResponse = await fetch(`${SUPABASE_URL}/functions/v1/send-email`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${SERVICE_ROLE_KEY}` },
+      headers: enTetesAppelService({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         type: "DPAE_ANNULATION_RAPPEL",
         destinataire_id: contrat.etablissement_id,
@@ -849,7 +850,7 @@ async function dispatchDpaeAnnulation(admin: any, action: ActionRow): Promise<Di
   if (progress.push_sent !== true) {
     const pushResponse = await fetch(`${SUPABASE_URL}/functions/v1/send-push`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "Authorization": `Bearer ${SERVICE_ROLE_KEY}` },
+      headers: enTetesAppelService({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         destinataire_id: contrat.etablissement_id,
         type_evenement: "DPAE_ANNULATION_RAPPEL",
@@ -945,7 +946,7 @@ async function dispatchEmail(admin: any, action: ActionRow): Promise<DispatchRes
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "Authorization": `Bearer ${SERVICE_ROLE_KEY}`,
+          ...enTetesAppelService(),
         },
         body: JSON.stringify({
           destinataire_id: adminRow.user_id,
@@ -978,7 +979,7 @@ async function dispatchEmail(admin: any, action: ActionRow): Promise<DispatchRes
 
   const res = await fetch(`${SUPABASE_URL}/functions/v1/send-email`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "Authorization": `Bearer ${SERVICE_ROLE_KEY}` },
+    headers: enTetesAppelService({ "Content-Type": "application/json" }),
     body: JSON.stringify({
       ...action.payload,
       idempotency_key: `externalisation.${action.id}.email`,
@@ -1023,7 +1024,7 @@ async function dispatchSmsOtp(admin: any, action: ActionRow): Promise<DispatchRe
     method: "POST",
     headers: {
       "Content-Type": "application/json",
-      "Authorization": `Bearer ${SERVICE_ROLE_KEY}`,
+      ...enTetesAppelService(),
     },
     body: JSON.stringify({
       telephone,
@@ -1099,7 +1100,7 @@ async function dispatchPush(admin: any, action: ActionRow): Promise<DispatchResu
   };
   const res = await fetch(`${SUPABASE_URL}/functions/v1/send-push`, {
     method: "POST",
-    headers: { "Content-Type": "application/json", "Authorization": `Bearer ${SERVICE_ROLE_KEY}` },
+    headers: enTetesAppelService({ "Content-Type": "application/json" }),
     body: JSON.stringify(body),
   });
   const outcome = await validatePushResponse(res);

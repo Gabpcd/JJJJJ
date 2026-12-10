@@ -1,7 +1,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { applyRateLimit, getClientIp } from "../_shared/rate-limit.ts";
 import { appelerAnthropic } from "../_shared/anthropic.ts";
-import { verifyAdminOrServiceRole, verifyUserOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyAdminOrServiceRole, verifyUserOrServiceRole } from "../_shared/appel-service.ts";
 import { canManageEstablishment } from "../_shared/etablissement-auth.ts";
 import { corsHeaders } from "../_shared/cors.ts";
 import {
@@ -10,6 +10,7 @@ import {
   personNameMatches,
   strictAiVerificationQuality,
 } from "../_shared/verification-rules.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 
 // Vérification IA du contrat de service d'un établissement.
 // Lit le PDF téléversé via Anthropic, vérifie que c'est bien un contrat, extrait le
@@ -41,7 +42,7 @@ Deno.serve(async (req) => {
     }
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+    const serviceKey = cleSecrete();
     const supabase = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
     if (!auth.isServiceRole) {
       if (applyRateLimit("verify-contrat-etab", getClientIp(req), { max: 8, windowMs: 60_000 })) {

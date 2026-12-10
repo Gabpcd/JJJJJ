@@ -5,6 +5,7 @@
 // (l'utilisateur peut cliquer depuis son e-mail sans être connecté).
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
+import { cleSecrete } from '../_shared/cles-supabase.ts';
 
 const APP_URL = Deno.env.get('APP_URL') || 'https://jolene.app';
 
@@ -30,7 +31,7 @@ Deno.serve(async (req) => {
 
   try {
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const serviceKey = cleSecrete();
     const admin = createClient(supabaseUrl, serviceKey, { auth: { persistSession: false } });
 
     const { data, error } = await admin.rpc('fn_confirmer_email_etab', { p_token: token });

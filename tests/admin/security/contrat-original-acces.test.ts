@@ -4,6 +4,7 @@ import { Blob } from 'node:buffer';
 import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { chargerAppelService, chargerClesSupabase } from '../../helpers/cles-supabase-modules.mjs';
 
 const source = ts.transpileModule(readFileSync('supabase/functions/generate-contrat-mission-pdf/index.ts', 'utf8'), {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
@@ -93,13 +94,17 @@ function simulation(options: { contrat?: Record<string, unknown>; auth?: boolean
       return { error: options.rpcError ? {} : null, data: 'rpcData' in options ? options.rpcData : state.denied ? { success: false, error: 'Non autorisé' }
         : { success: true, storage_path: state.contrat.storage_path, hash_document: state.contrat.hash_document } };
     } };
+  const environnement: Record<string, string> = { SUPABASE_URL: 'https://example.invalid', SUPABASE_SERVICE_ROLE_KEY: 'service', SUPABASE_ANON_KEY: 'anon' };
   runInNewContext(source, { exports: {}, require(name: string) {
     if (name === 'npm:@supabase/supabase-js@2.99.2') return { createClient: (_url: string, key: string) => key === 'service' ? admin : user };
     if (name === '../_shared/cors.ts') return { corsHeaders: () => ({}) };
     if (name === '../_shared/cdd-employeur.ts') return cddExports;
     if (name === '../_shared/contrat-liberal.ts') return liberalExports;
+    // Vrais modules de clés et d'appel de service, sur l'environnement du banc.
+    if (name === '../_shared/cles-supabase.ts') return chargerClesSupabase(environnement);
+    if (name === '../_shared/appel-service.ts') return chargerAppelService({ env: environnement });
     throw new Error(`Import inattendu ${name}`);
-  }, Deno: { env: { get: (key: string) => ({ SUPABASE_URL: 'https://example.invalid', SUPABASE_SERVICE_ROLE_KEY: 'service', SUPABASE_ANON_KEY: 'anon' }[key]) },
+  }, Deno: { env: { get: (key: string) => environnement[key] },
     serve: (h: typeof handler) => { handler = h; } }, Date, Request, Response, Blob, TextEncoder, crypto: webcrypto,
     fetch: () => { throw new Error('Réseau interdit'); } });
   return { state, async lancer() {

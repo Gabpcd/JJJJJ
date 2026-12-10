@@ -2,8 +2,9 @@
 // Passe automatiquement le contact lié en CONTACTE. Réservé ADMIN_PLATEFORME.
 
 import { createClient } from "npm:@supabase/supabase-js@2.99.2";
-import { verifyAdminOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyAdminOrServiceRole } from "../_shared/appel-service.ts";
 import { corsHeaders } from "../_shared/cors.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 
 /** Enrobe le corps texte dans un email HTML chaleureux : bandeau marque dégradé,
  *  liens https auto-transformés en liens cliquables soulignés, footer légal/STOP.
@@ -37,7 +38,7 @@ Deno.serve(async (req) => {
       return new Response(JSON.stringify({ error: auth.error }), { status: auth.status, headers: corsHeaders(req) });
     }
     const url = Deno.env.get("SUPABASE_URL")!;
-    const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+    const admin = createClient(url, cleSecrete(), { auth: { persistSession: false } });
 
     const { email, sujet, corps, contact_id, finess, cle, nom, ville, telephone, profession, departement } = await req.json().catch(() => ({}));
     if (!email || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {

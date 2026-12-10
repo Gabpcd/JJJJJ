@@ -3,8 +3,9 @@
  * Réservé aux administrateurs AAL2 et aux appels internes service_role.
  */
 import { corsHeaders } from '../_shared/cors.ts';
-import { verifyAdminOrServiceRole } from '../_shared/admin-auth.ts';
+import { verifyAdminOrServiceRole } from '../_shared/appel-service.ts';
 import { createClient } from 'npm:@supabase/supabase-js@2.99.2';
+import { cleSecrete } from '../_shared/cles-supabase.ts';
 
 type StripeBalance = {
   livemode?: boolean;
@@ -95,7 +96,7 @@ function json(req: Request, body: unknown, status = 200): Response {
 }
 
 async function checkConnectRelease(supabaseBase: string) {
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+  const serviceRoleKey = cleSecrete();
   if (!supabaseBase || !serviceRoleKey) return { checked: false, open: false };
   try {
     const admin = createClient(supabaseBase, serviceRoleKey, { auth: { persistSession: false } });
@@ -127,7 +128,7 @@ async function checkCustomerTenantLinks(
   stripeSecret: string,
   supabaseBase: string,
 ): Promise<CustomerLinkHealth> {
-  const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+  const serviceRoleKey = cleSecrete();
   if (!supabaseBase || !serviceRoleKey) {
     return {
       checked: false, total: 0, valid: 0,

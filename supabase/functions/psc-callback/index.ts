@@ -11,6 +11,7 @@ import {
   type JoleneProfession,
   resolvePscEnvironment,
 } from "../_shared/psc-security.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 
 const PSC_ENDPOINTS = {
   sandbox: {
@@ -123,7 +124,7 @@ Deno.serve(async (req) => {
     const clientSecret = Deno.env.get("PSC_CLIENT_SECRET");
     const redirectUri = Deno.env.get("PSC_REDIRECT_URI");
     const supabaseUrl = Deno.env.get("SUPABASE_URL");
-    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    const serviceRoleKey = cleSecrete();
 
     if (
       !env || !clientId || !clientSecret || !redirectUri || !supabaseUrl ||

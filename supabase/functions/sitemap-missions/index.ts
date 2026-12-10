@@ -3,12 +3,13 @@
 // Sitemap: https://flripxtsyegjshnhzjkz.supabase.co/functions/v1/sitemap-missions
 
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 
 Deno.serve(async () => {
   try {
     const admin = createClient(
       Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+      cleSecrete(),
       { auth: { persistSession: false } },
     );
     const { data, error } = await admin.rpc("fn_missions_ouvertes_sitemap");

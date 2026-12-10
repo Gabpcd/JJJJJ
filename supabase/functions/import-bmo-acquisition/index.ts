@@ -7,7 +7,7 @@ import {
   createClient,
   type SupabaseClient,
 } from "npm:@supabase/supabase-js@2.99.2";
-import { verifyAdminOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyAdminOrServiceRole } from "../_shared/appel-service.ts";
 import {
   aggregateBmoRecords,
   BMO_SOURCE_URL,
@@ -15,6 +15,7 @@ import {
   parseBmoWorkbook,
 } from "../_shared/bmo-acquisition.ts";
 import { jsonResponse, preflightResponse } from "../_shared/cors.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 
 const SOURCE_CODE = "BMO_FRANCE_TRAVAIL";
 const SOURCE_PAGE =
@@ -46,7 +47,7 @@ Deno.serve(async (req) => {
 
   const admin = createClient(
     Deno.env.get("SUPABASE_URL") || "",
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "",
+    cleSecrete(),
     { auth: { persistSession: false } },
   );
   let runId: string | null = null;

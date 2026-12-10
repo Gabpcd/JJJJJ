@@ -60,7 +60,7 @@ const RUN = Date.now().toString(36);
 // déterministe : on pose un secret vault `service_role_key` sur la branche
 // (Setup 0) et bearerAutorise() des fonctions escrow le lit via
 // fn_lire_secret_cron — exactement le mécanisme pg_cron de la prod
-// (cf. CLAUDE.md « Auth crons pg_cron »). Valeur aléatoire par run, la
+// (cf. CLAUDE.md « Clés d'API et appels de service »). Valeur aléatoire par run, la
 // branche est éphémère et détruite après recette.
 const CRON_BEARER = `recette_${RUN}_${randomBytes(24).toString('hex')}`;
 

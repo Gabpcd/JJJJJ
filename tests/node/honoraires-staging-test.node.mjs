@@ -5,6 +5,7 @@ import vm from 'node:vm';
 import { webcrypto } from 'node:crypto';
 import ts from 'typescript';
 import { createClient } from '@supabase/supabase-js';
+import { chargerClesSupabase } from '../helpers/cles-supabase-modules.mjs';
 // Real worker, admission and auth helper; only network/SQL boundaries are mocked.
 const root = new URL('../../', import.meta.url);
 const M='11111111-1111-4111-8111-111111111111', C='22222222-2222-4222-8222-222222222222';
@@ -57,6 +58,7 @@ function banc(options={}) {
   const source=ts.transpileModule(readFileSync(new URL('supabase/functions/'+path,root),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022}}).outputText;
   const require=name=>{
    if(name==='npm:@supabase/supabase-js@2')return {createClient:(url,key,opts)=>{clients++;return createClient(url,key,{...opts,global:{fetch:transport}});}};
+   if(name==='../_shared/cles-supabase.ts')return chargerClesSupabase(env);
    const mapped=({'../_shared/cron-service-auth.ts':paths[1],'./cron-service-auth.ts':paths[1],
     '../_shared/demandes-facturation-honoraires.ts':paths[2],'../_shared/honoraires-staging-test.ts':paths[3]})[name];
    assert(mapped,'Unknown import '+name);return load(mapped);

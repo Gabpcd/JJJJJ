@@ -13,6 +13,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { corsHeaders } from "../_shared/cors.ts";
 import { resolveOperationalTestAccount } from "../_shared/test-account.ts";
+import { clePublique, cleSecrete } from "../_shared/cles-supabase.ts";
 
 // Interface générique provider
 interface FactorProvider {
@@ -161,7 +162,7 @@ Deno.serve(async (req) => {
 
     const supabaseClient = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_ANON_KEY") ?? ""
+      clePublique()
     );
     const { data: { user }, error: authErr } = await supabaseClient.auth.getUser(authHeader.replace("Bearer ", ""));
     if (authErr || !user) {
@@ -170,7 +171,7 @@ Deno.serve(async (req) => {
 
     const supabaseAdmin = createClient(
       Deno.env.get("SUPABASE_URL") ?? "",
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+      cleSecrete(),
       { auth: { persistSession: false } }
     );
 

@@ -3,7 +3,8 @@ import { createClient } from "npm:@supabase/supabase-js@2.99.2";
 import { mapStripeError } from "../_shared/stripe-errors.ts";
 import { assertStripeSecretMode } from "../_shared/stripe-production.ts";
 import { jsonResponse, preflightResponse } from "../_shared/cors.ts";
-import { verifyUserOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyUserOrServiceRole } from "../_shared/appel-service.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 
 // [CP-STRIPE-6 H10] TTL du cache : si onboarding.modifie_le est plus
 // récent que CACHE_TTL_MS, on retourne les données DB sans appeler
@@ -37,7 +38,7 @@ Deno.serve(async (req) => {
     }
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+    const serviceRoleKey = cleSecrete();
     if (!supabaseUrl || !serviceRoleKey) {
       return jsonResponse(req, { error: 'Configuration serveur incomplete' }, 503);
     }

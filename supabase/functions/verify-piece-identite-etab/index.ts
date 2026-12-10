@@ -10,7 +10,7 @@
 
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { appelerAnthropic } from "../_shared/anthropic.ts";
-import { verifyAdminOrServiceRole, verifyUserOrServiceRole } from '../_shared/admin-auth.ts';
+import { verifyAdminOrServiceRole, verifyUserOrServiceRole } from '../_shared/appel-service.ts';
 import { canManageEstablishment } from '../_shared/etablissement-auth.ts';
 import { applyRateLimit, getClientIp } from '../_shared/rate-limit.ts';
 import {
@@ -24,6 +24,7 @@ import {
   openEstablishmentReview,
   resolveEstablishmentReview,
 } from '../_shared/establishment-review.ts';
+import { cleSecrete } from '../_shared/cles-supabase.ts';
 
 const TYPE_LABELS: Record<string, string> = {
   CARTE_IDENTITE: "Carte d'identité ou Passeport",
@@ -80,7 +81,7 @@ Deno.serve(async (req) => {
     if (!etablissementId) return json(400, { ok: false, code: 'ETABLISSEMENT_ID_REQUIRED', error: 'etablissement_id requis' });
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const serviceKey = cleSecrete();
     if (!supabaseUrl || !serviceKey) {
       return json(503, { ok: false, code: 'SERVER_NOT_CONFIGURED', error: 'Service temporairement indisponible' });
     }

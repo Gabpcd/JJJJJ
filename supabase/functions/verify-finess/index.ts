@@ -7,7 +7,7 @@
 
 import { createClient } from 'npm:@supabase/supabase-js@2.99.2';
 import { jsonResponse, preflightResponse } from '../_shared/cors.ts';
-import { verifyAdminOrServiceRole, verifyUserOrServiceRole } from '../_shared/admin-auth.ts';
+import { verifyAdminOrServiceRole, verifyUserOrServiceRole } from '../_shared/appel-service.ts';
 import { canManageEstablishment } from '../_shared/etablissement-auth.ts';
 import { corporateNameMatches, normalizeVerificationText } from '../_shared/verification-rules.ts';
 import { applyRateLimit, getClientIp } from '../_shared/rate-limit.ts';
@@ -15,6 +15,7 @@ import {
   openEstablishmentReview,
   resolveEstablishmentReview,
 } from '../_shared/establishment-review.ts';
+import { cleSecrete } from '../_shared/cles-supabase.ts';
 
 async function fingerprint(value: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
@@ -305,7 +306,7 @@ Deno.serve(async (req) => {
       return jsonResponse(req, { ok: true, warm: true, configured: !!apiKey, endpoint: GATEWAY });
     }
 
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || '';
+    const serviceRoleKey = cleSecrete();
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
     if (!serviceRoleKey || !supabaseUrl) {
       return jsonResponse(req, { ok: false, code: 'SERVER_NOT_CONFIGURED', error: 'Service indisponible' }, 503);

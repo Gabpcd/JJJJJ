@@ -18,6 +18,7 @@ import { chargerPolicesFacture, verifierCaracteresFacture, ErreurPoliceFacture, 
 import { corsHeaders } from '../_shared/cors.ts';
 import { applyRateLimit, getClientIp } from '../_shared/rate-limit.ts';
 import { verifyCronServiceAuth } from '../_shared/cron-service-auth.ts';
+import { clePublique, cleSecrete } from '../_shared/cles-supabase.ts';
 
 /* ── Rate limit state (in-memory, per isolate) ── */
 const serviceRoleCallLog: number[] = [];
@@ -714,7 +715,7 @@ Deno.serve(async (req) => {
     const authHeader = req.headers.get('Authorization') || '';
 
     const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
-    const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
+    const serviceRoleKey = cleSecrete();
 
     const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
 
@@ -766,7 +767,7 @@ Deno.serve(async (req) => {
       console.log(`[generate-invoice] service_role call: reason="${service_role_reason}"`);
     } else {
       // ── JWT user validation ──
-      const supabaseUser = createClient(supabaseUrl, Deno.env.get('SUPABASE_ANON_KEY')!, {
+      const supabaseUser = createClient(supabaseUrl, clePublique(), {
         global: { headers: { Authorization: authHeader } },
       });
       const { data: userData, error: authError } = await supabaseUser.auth.getUser(token);

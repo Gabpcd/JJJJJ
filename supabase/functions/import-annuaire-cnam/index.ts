@@ -9,29 +9,23 @@
 // Auth : Bearer service_role/vault.
 
 import { createClient } from "npm:@supabase/supabase-js@2";
+import { cleSecrete, enTetesAppelService } from "../_shared/cles-supabase.ts";
+import { verifierAppelDeService } from "../_shared/appel-service.ts";
 
 const FICHIER = "https://static.data.gouv.fr/resources/annuaire-sante-de-la-cnam-deprecie/20260201-001039/ps-infospratiques.csv";
 const TRANCHE = 4 * 1024 * 1024;
 const BUDGET_MS = 150_000;
 
-let _vaultSecret: string | null = null;
-async function bearerAutorise(req: Request): Promise<boolean> {
-  const bearer = (req.headers.get("Authorization") || "").replace(/^Bearer\s+/i, "").trim();
-  if (!bearer) return false;
-  const svc = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-  if (svc && bearer === svc) return true;
-  if (_vaultSecret) return bearer === _vaultSecret;
-  try {
-    const admin = createClient(Deno.env.get("SUPABASE_URL")!, svc, { auth: { persistSession: false } });
-    const { data } = await admin.rpc("fn_lire_secret_cron");
-    if (data && typeof data === "string") { _vaultSecret = data; return bearer === data; }
-  } catch { /* ignore */ }
-  return false;
+// Appel de service : clé secrète du projet, par `apikey` ou en Bearer (jobs
+// pg_cron actuels), comparée à celles de l'environnement puis à celle du Vault
+// (cf. _shared/appel-service.ts). Aucun secret en dur dans le dépôt.
+async function appelDeServiceAutorise(req: Request): Promise<boolean> {
+  return (await verifierAppelDeService(req)).ok;
 }
 
 Deno.serve(async (req) => {
   try {
-    if (!(await bearerAutorise(req))) return new Response(JSON.stringify({ error: "forbidden" }), { status: 403 });
+    if (!(await appelDeServiceAutorise(req))) return new Response(JSON.stringify({ error: "forbidden" }), { status: 403 });
     const { mode, offset = 0, code_map } = await req.json().catch(() => ({}));
 
     if (mode === "sample") {
@@ -56,7 +50,7 @@ Deno.serve(async (req) => {
     const mapEff: Record<string, string> = (code_map && typeof code_map === "object") ? code_map : {};
     if (Object.keys(mapEff).length === 0) return new Response(JSON.stringify({ error: "code_map requis" }), { status: 400 });
     const url = Deno.env.get("SUPABASE_URL")!;
-    const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
+    const admin = createClient(url, cleSecrete(), { auth: { persistSession: false } });
     const debut = Date.now();
     let pos = Number(offset) || 0;
     let totalInsere = 0;
@@ -117,7 +111,7 @@ Deno.serve(async (req) => {
     if (!done) {
       const relance = fetch(`${url}/functions/v1/import-annuaire-cnam`, {
         method: "POST",
-        headers: { "Content-Type": "application/json", "Authorization": `Bearer ${Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")}` },
+        headers: enTetesAppelService({ "Content-Type": "application/json" }),
         body: JSON.stringify({ offset: pos, code_map: mapEff }),
       }).catch(() => {});
       (globalThis as any).EdgeRuntime?.waitUntil?.(relance);

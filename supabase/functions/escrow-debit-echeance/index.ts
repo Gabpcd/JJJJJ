@@ -22,7 +22,7 @@
  * fonds soient `available` sur le solde connecté (A3, consumer PR 5).
  *
  * Auth : Bearer service_role (env) ou secret vault sb_secret_* (pg_cron),
- * cf. CLAUDE.md « Auth crons pg_cron ».
+ * cf. CLAUDE.md « Clés d'API et appels de service ».
  *
  * NO-OP si feature_paiement_rapide_actif = 0 : aucun paiements_escrow n'existe
  * (le trigger de création est gaté par le même flag).
@@ -44,6 +44,7 @@ import {
   isCronAuthProbe,
   verifyCronServiceAuth,
 } from "../_shared/cron-service-auth.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 
 // Audit DIRECT en table (pas via le rpc fn_ecrire_audit_safe) : le binding
 // PostgREST de ce RPC 9-params sérialise les uuid en « null » → l'audit edge
@@ -95,7 +96,7 @@ async function marquerEchecDebitEscrow(
 Deno.serve(async (req) => {
   const admin = createClient(
     Deno.env.get("SUPABASE_URL") ?? "",
-    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+    cleSecrete(),
     { auth: { persistSession: false } },
   );
 

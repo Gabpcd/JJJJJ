@@ -20,6 +20,8 @@ import { createClient } from 'npm:@supabase/supabase-js@2.99.2';
 import { corsHeaders } from '../_shared/cors.ts';
 import { rendreCddEmployeur, validerDonneesCdd } from '../_shared/cdd-employeur.ts';
 import { rendreContratLiberal } from '../_shared/contrat-liberal.ts';
+import { clePublique, cleSecrete } from '../_shared/cles-supabase.ts';
+import { verifierAppelDeService } from '../_shared/appel-service.ts';
 
 const BUSINESS_TIME_ZONE = 'Europe/Paris';
 
@@ -155,16 +157,18 @@ Deno.serve(async (req: Request) => {
       return repondre(400, { error: 'Identifiant de contrat invalide' });
     }
     const supabaseUrl = Deno.env.get('SUPABASE_URL');
-    const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');
-    const anonKey = Deno.env.get('SUPABASE_ANON_KEY');
+    const serviceKey = cleSecrete();
+    const anonKey = clePublique();
     if (!supabaseUrl || !serviceKey || !anonKey) return repondre(503, { error: 'Service indisponible' });
     const authHeader = req.headers.get('Authorization') || '';
     const options = { auth: { persistSession: false, autoRefreshToken: false } };
     const userClient = createClient(supabaseUrl, anonKey, {
       ...options, global: { headers: { Authorization: authHeader } },
     });
-    // L'appel système existant reste distinct ; un fragment de clé n'est jamais une preuve.
-    const isService = authHeader === `Bearer ${serviceKey}`;
+    // L'appel système reste distinct : clé secrète du projet, par `apikey` ou en
+    // Bearer, par égalité stricte. Un fragment de clé n'est jamais une preuve
+    // (cf. _shared/appel-service.ts).
+    const isService = (await verifierAppelDeService(req)).ok;
     let auteur = 'SERVICE_TECHNIQUE';
     if (!isService) {
       const { data, error } = await userClient.auth.getUser();

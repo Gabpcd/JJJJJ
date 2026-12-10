@@ -1,6 +1,6 @@
 import Stripe from "npm:stripe@20.4.1";
 import { createClient } from "npm:@supabase/supabase-js@2";
-import { verifyUserOrServiceRole } from "../_shared/admin-auth.ts";
+import { verifyUserOrServiceRole } from "../_shared/appel-service.ts";
 import { corsHeaders, jsonResponse, preflightResponse } from "../_shared/cors.ts";
 import { applyRateLimit, getClientIp } from "../_shared/rate-limit.ts";
 import {
@@ -9,6 +9,7 @@ import {
 } from "../_shared/stripe-customer.ts";
 import { assertStripeSecretMode } from "../_shared/stripe-production.ts";
 import { resolveOperationalTestAccount } from "../_shared/test-account.ts";
+import { clePublique, cleSecrete } from "../_shared/cles-supabase.ts";
 
 type SepaAction =
   | "create_setup_intent"
@@ -100,8 +101,8 @@ Deno.serve(async (req) => {
     }
 
     const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-    const anonKey = Deno.env.get("SUPABASE_ANON_KEY") || "";
-    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    const anonKey = clePublique();
+    const serviceRoleKey = cleSecrete();
     const stripeSecretKey = Deno.env.get("STRIPE_SECRET_KEY") || "";
     if (!supabaseUrl || !anonKey || !serviceRoleKey || !stripeSecretKey) {
       throw new PublicError(503, "Le service de paiement est temporairement indisponible.");
