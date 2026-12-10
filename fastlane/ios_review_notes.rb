@@ -106,6 +106,9 @@ module IosReviewSubmission
     EMAIL = /[^\s@<>"'()]+@[^\s@<>"'()]+\.[A-Za-z]{2,}/
     VERSION = /\A\d+(?:\.\d+){0,2}\z/
     RELEASE_CONFIG = 'scripts/mobile/release-config.mjs'
+    # Première version de l'app Swift (ios-native/). Une version distribuée à partir de celle-ci a reçu, à sa
+    # soumission, le bloc 2.0 en tête de ses notes, puis le séparateur et les notes de la coquille figée.
+    PREMIERE_VERSION_SWIFT = '2.0.0'
     # Copie depuis la version distribuée : attribut Apple → attribut du modèle Spaceship. Les identifiants sont copiés
     # d'un bloc ; contacts et notes seulement là où la cible est vide. Aucun autre attribut n'est écrit.
     CHAMPS_DEMO = {
@@ -192,8 +195,14 @@ module IosReviewSubmission
       Digest::SHA256.hexdigest("#{detail.demo_account_name.to_s.strip}\u0000#{detail.demo_account_password}")
     end
 
+    # Vrai pour une version de l'app Swift (PREMIERE_VERSION_SWIFT ou plus), faux pour la coquille et ses ancêtres.
+    def self.version_swift?(chaine)
+      chaine.to_s.match?(VERSION) && Gem::Version.new(chaine) >= Gem::Version.new(PREMIERE_VERSION_SWIFT)
+    end
+
     # Fonction pure. La version distribuée (READY_FOR_DISTRIBUTION) de plus haut numéro, strictement inférieure à la
-    # cible, seule à ce numéro, et égale à la coquille figée ; nil s'il n'y a aucune version distribuée.
+    # cible, seule à ce numéro, et égale à la coquille figée (cas de la 2.0.0) ou version de l'app Swift (cas d'une
+    # version suivante, 2.0.1 par exemple) ; nil s'il n'y a aucune version distribuée.
     def self.choisir_source(versions, marketing, coquille:)
       # Apple laisse READY_FOR_DISTRIBUTION sur toutes les versions déjà publiées (run `verifier` du 27/11/2026 : sept
       # versions, dont 1.0.7 ; le journal n'en donne que le nombre), pas seulement sur celle en vente : aucune unicité
@@ -220,13 +229,28 @@ module IosReviewSubmission
       end
       source = au_sommet.first
       # Verrou : la source est exactement la coquille Capacitor figée (COQUILLE_IOS_FIGEE), celle dont les notes
-      # décrivent l'app précédente et que le séparateur nomme.
-      unless source.version_string == coquille
+      # décrivent l'app précédente et que le séparateur nomme, ou une version de l'app Swift, dont les notes portent
+      # déjà le bloc 2.0 puis ce séparateur (contrôlé à la lecture de sa fiche, exiger_notes_composees!). Une version
+      # intermédiaire (1.0.8 à 1.x) n'est ni l'une ni l'autre : refus.
+      unless source.version_string == coquille || version_swift?(source.version_string)
         raise Failure, "La dernière version distribuée avant #{marketing} est #{source.version_string}, pas #{coquille}, la coquille figée " \
-          "(COQUILLE_IOS_FIGEE, #{RELEASE_CONFIG}) : rien n'est copié ni soumis (voir #{DOC})"
+          "(COQUILLE_IOS_FIGEE, #{RELEASE_CONFIG}), ni une version de l'app Swift (#{PREMIERE_VERSION_SWIFT} ou plus) : " \
+          "rien n'est copié ni soumis (voir #{DOC})"
       end
       raise Failure, "Version distribuée #{source.version_string} sans identifiant Apple : rien n'est soumis (voir #{DOC})" if source.id.to_s.empty?
       source
+    end
+
+    # Fonction pure. Une fiche reprise d'une version de l'app Swift doit porter des notes composées par cette lane :
+    # exactement une ligne de séparation. Sinon, la composition placerait le séparateur, qui nomme la coquille figée,
+    # devant des notes qui ne sont pas les siennes.
+    def self.exiger_notes_composees!(detail, source_version)
+      return true unless version_swift?(source_version)
+      lignes = normaliser(detail&.notes).split("\n")
+      compte = lignes.count { |ligne| ligne.strip == SEPARATEUR }
+      return true if compte == 1
+      raise Failure, "Notes de la version distribuée #{source_version} sans la ligne de séparation unique « #{SEPARATEUR} » " \
+        "(#{compte} trouvée(s)) : elles n'ont pas été composées par la lane, rien n'est copié ni soumis (voir #{DOC})"
     end
 
     # Fonction pure : version de la coquille Capacitor iOS figée, lue dans `COQUILLE_IOS_FIGEE` de
@@ -455,6 +479,7 @@ module IosReviewSubmission
           "et aucune version distribuée d'où le copier : rien n'est soumis. Le saisir par l'API avant de relancer (voir #{DOC})"
       end
       source = @gateway.review_detail(source_version.id)
+      ReviewNotes.exiger_notes_composees!(source, source_version.version_string) if ReviewNotes.identifiants_presents?(source)
       [ReviewNotes.attributs_de_copie(source: source, cible: cible, marketing: @marketing, source_version: source_version.version_string), source_version]
     end
 

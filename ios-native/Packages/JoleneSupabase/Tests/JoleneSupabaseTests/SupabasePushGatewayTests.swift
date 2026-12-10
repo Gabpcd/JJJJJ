@@ -59,7 +59,7 @@ final class SupabasePushGatewayTests: XCTestCase {
         try await gateway().enregistrer(token: token, context: TestClient.context)
         XCTAssertEqual(try corps(upsert), ["p_token": token, "p_plateforme": "IOS"] as NSDictionary)
         XCTAssertEqual(registry.requests(to: upsert).count, 1)
-        XCTAssertEqual(registry.requests.first?.header("X-Client-Info"), "jolene-ios/2.0.0")
+        XCTAssertEqual(registry.requests.first?.header("X-Client-Info"), "jolene-ios/2.0.1")
         XCTAssertTrue(registry.unmatched.isEmpty)
     }
 

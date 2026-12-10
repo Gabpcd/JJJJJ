@@ -166,6 +166,19 @@ Certaines actions externes (paiement réel, signature tierce, Pro Santé Connect
 ne doivent pas être finalisées par le reviewer ; les écrans et données de démo
 permettent d'en vérifier le parcours sans transaction réelle.
 
+## Nouveautés des versions préparées le 10/12/2026
+
+Textes sobres, sans promesse ni règle de droit ; chaque phrase correspond à un changement du code livré.
+
+- **App Store, 2.0.1** : `config/mobile-release-notes-ios.txt`, écrit tel quel dans le champ « Nouveautés »
+  fr-FR par la lane `submit_native`. La garde `notes` exige encore l'annonce de la reconnexion et de Face ID :
+  elle reste vraie pour un appareil resté en 1.0.7 qui passe directement à 2.0.1.
+- **Google Play, 1.0.10 (27)** : `fastlane/metadata/android/fr-FR/changelogs/27.txt` (415 caractères, limite
+  500).
+
+Le manifeste `ios-native/Jolene/PrivacyInfo.xcprivacy` ne change pas avec la 2.0.1 : la journalisation des
+connexions écrit des « interactions avec le produit » liées au compte, déjà déclarées ci-dessous.
+
 ## Google Play — fr-FR
 
 | Champ | Valeur |

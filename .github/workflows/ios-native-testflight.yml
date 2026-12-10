@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       build_number:
-        description: 'Numéro de build (facultatif). Vide : max(dernier build App Store Connect, plancher) + 1 ; plancher = ios.minimumBuildNumber - 1 (31).'
+        description: 'Numéro de build (facultatif). Vide : max(dernier build App Store Connect, plancher) + 1 ; plancher = ios.minimumBuildNumber - 1 (32).'
         type: string
         required: false
         default: ''

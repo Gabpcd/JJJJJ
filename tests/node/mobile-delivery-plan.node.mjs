@@ -667,12 +667,12 @@ const SCINDEE = { ios: { runtime: 'swift', marketingVersion: '2.0.0', minimumBui
   android: { runtime: 'capacitor', marketingVersion: '1.0.8', buildNumber: 25 } };
 const scindee = (patch = {}) => JSON.stringify({ ios: { ...SCINDEE.ios, ...patch.ios }, android: { ...SCINDEE.android, ...patch.android }, ...patch.racine });
 
-test('la configuration du dépôt est scindée : iOS Swift 2.0.0 (build 32 minimum), Android Capacitor 1.0.x', () => {
+test('la configuration du dépôt est scindée : iOS Swift 2.0.1 (build 33 minimum), Android Capacitor 1.0.x', () => {
   const config = lireConfigLivraison(readFileSync(join(root, 'config/mobile-release.json'), 'utf8'));
   assert.deepEqual(Object.keys(config).sort(), ['android', 'ios']);
   assert.equal(config.ios.runtime, 'swift');
-  assert.equal(config.ios.marketingVersion, '2.0.0');
-  assert.ok(config.ios.minimumBuildNumber >= 32, 'TestFlight contient déjà 2.0.0 (25 à 31)');
+  assert.equal(config.ios.marketingVersion, '2.0.1');
+  assert.ok(config.ios.minimumBuildNumber >= 33, 'TestFlight contient déjà 2.0.0 (25 à 32) ; le build 32 est la 2.0.0 en vente');
   assert.equal(config.android.runtime, 'capacitor');
   assert.match(config.android.marketingVersion, /^1\.0\.\d+$/);
   assert.ok(config.android.buildNumber >= COQUILLE_IOS_FIGEE.buildNumber);
@@ -940,6 +940,11 @@ test('l\'alignement des versions se vérifie par plateforme : Android, Swift, co
   assert.match(verifierAlignement({ ...ok, androidGradle: gradle(25, '1.0.7') })[0], /Android versionName=1\.0\.7, attendu 1\.0\.8/);
   assert.match(verifierAlignement({ ...ok, baseXcconfig: xcconfig('2.0.1') })[0], /iOS Swift MARKETING_VERSION=2\.0\.1, attendu 2\.0\.0/);
   assert.match(verifierAlignement({ ...ok, baseXcconfig: '' })[0], /iOS Swift MARKETING_VERSION=absent/);
+  const core = (version) => `public enum JoleneCore {\n    public static let version = "${version}"\n}\n`;
+  assert.deepEqual(verifierAlignement({ ...ok, joleneCoreSwift: core('2.0.0') }), [], 'JoleneCore.version alignée');
+  assert.match(verifierAlignement({ ...ok, joleneCoreSwift: core('2.0.1') })[0], /iOS Swift JoleneCore\.version=2\.0\.1, attendu 2\.0\.0/);
+  assert.match(verifierAlignement({ ...ok, joleneCoreSwift: '' })[0], /iOS Swift JoleneCore\.version=absente/);
+  assert.match(verifierAlignement({ ...ok, joleneCoreSwift: core('2.0.0') + core('2.0.0') })[0], /JoleneCore\.version=répétée/);
   const retour = verifierAlignement({ ...ok, fichiersIosSuivis: ['ios/App/Podfile', 'ios/App/App/Info.plist'] });
   assert.equal(retour.length, 1, 'des fichiers suivis sous ios/ sont refusés');
   assert.match(retour[0], /coquille Capacitor iOS \(ios\/\) suivie par git \(2 fichier\(s\), dont ios\/App\/Podfile, ios\/App\/App\/Info\.plist\) : elle a été retirée au lot 7/);

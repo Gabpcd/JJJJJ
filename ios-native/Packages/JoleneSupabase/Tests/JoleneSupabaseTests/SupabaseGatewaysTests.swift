@@ -148,7 +148,7 @@ final class SupabaseGatewaysTests: XCTestCase {
         XCTAssertFalse(options.auth.autoRefreshToken)
         XCTAssertTrue(options.auth.storage is InMemoryAuthStorage)
         XCTAssertTrue(options.global.session === session, "URLSession injectée (transport de test)")
-        XCTAssertEqual(options.global.headers, ["X-Client-Info": "jolene-ios/2.0.0"])
+        XCTAssertEqual(options.global.headers, ["X-Client-Info": "jolene-ios/2.0.1"])
         XCTAssertNil(options.auth.accessToken, "auth.accessToken absent : le namespace auth du client reste utilisable")
 
         let production = SupabaseGateways.clientOptions(storage: KeychainSessionStorage())
@@ -159,9 +159,9 @@ final class SupabaseGatewaysTests: XCTestCase {
 
     func testClientCarriesJoleneHeaderAndPublishableKey() {
         let client = SupabaseGateways.makeClient(url: stagingURL, publishableKey: "sb_publishable_x", storage: InMemoryAuthStorage(), autoRefreshToken: false)
-        XCTAssertEqual(client.headers["X-Client-Info"], "jolene-ios/2.0.0", "remplace l'en-tête par défaut du SDK")
+        XCTAssertEqual(client.headers["X-Client-Info"], "jolene-ios/2.0.1", "remplace l'en-tête par défaut du SDK")
         XCTAssertEqual(client.headers["Apikey"] ?? client.headers["apikey"], "sb_publishable_x")
-        XCTAssertEqual(JoleneSupabase.clientInfo, "jolene-ios/2.0.0")
+        XCTAssertEqual(JoleneSupabase.clientInfo, "jolene-ios/2.0.1")
     }
 
     func testEnvironmentFactoryBuildsGatewaysWhenConfigurationIsAccepted() throws {

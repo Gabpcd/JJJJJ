@@ -20,7 +20,7 @@ final class SupabaseRoleGatewayTests: XCTestCase {
 
         XCTAssertEqual(result, RoleResult(role: "SOIGNANT", etablissementId: nil))
         let request = try XCTUnwrap(registry.requests(to: "/rest/v1/rpc/fn_get_my_role").first)
-        XCTAssertEqual(request.header("X-Client-Info"), "jolene-ios/2.0.0")
+        XCTAssertEqual(request.header("X-Client-Info"), "jolene-ios/2.0.1")
         XCTAssertEqual(request.header("apikey"), TestClient.publishableKey)
         XCTAssertTrue(registry.unmatched.isEmpty)
     }
