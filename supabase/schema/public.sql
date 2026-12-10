@@ -1343,6 +1343,29 @@ BEGIN
         NEW.montant_commission_ht := ROUND(NEW.net_a_payer * (v_taux / 100.0), 2);
         NEW.montant_commission_tva := ROUND(NEW.montant_commission_ht * 0.20, 2);
         NEW.montant_commission_ttc := NEW.montant_commission_ht + NEW.montant_commission_tva;
+    ELSIF NEW.statut IN ('OUVERTE', 'ASSIGNEE', 'EN_COURS')
+       AND NEW.net_a_payer IS NOT NULL THEN
+        -- Mission non terminée : la commission stockée suit le net que
+        -- dec_calculer_finance_mission vient de calculer (même formule que
+        -- fn_calculer_financier_mission). Taux : le taux figé s'il existe,
+        -- sinon le taux que fn_geler_mission_a_assignation figera (établissement,
+        -- puis groupe, puis 15). Ce déclencheur s'exécute avant trg_zz_geler_mission :
+        -- à l'assignation, il prend donc déjà le taux qui sera figé, celui de
+        -- l'escrow et de la facture. Les protections qui remettent les montants
+        -- à leur valeur précédente s'exécutent après ce déclencheur.
+        v_taux := COALESCE(
+            NEW.taux_commission_fige,
+            (SELECT COALESCE(e.taux_commission_negocie, g.taux_commission_negocie, 15)
+               FROM etablissements e
+               LEFT JOIN groupes_sante g ON g.id = e.groupe_sante_id
+              WHERE e.id = NEW.etablissement_id),
+            15
+        );
+
+        NEW.taux_commission := v_taux;
+        NEW.montant_commission_ht := ROUND(NEW.net_a_payer * (v_taux / 100.0), 2);
+        NEW.montant_commission_tva := ROUND(NEW.montant_commission_ht * 0.20, 2);
+        NEW.montant_commission_ttc := NEW.montant_commission_ht + NEW.montant_commission_tva;
     END IF;
     RETURN NEW;
 END;
@@ -2772,6 +2795,40 @@ $$;
 
 
 ALTER FUNCTION "public"."dec_notifier_creation_litige"() OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."dec_notifier_depot_contrat_travail"() RETURNS "trigger"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+DECLARE
+  v_mission record;
+BEGIN
+  -- Destinataire lu sur la mission : la ligne insérée peut venir d'un client (ctm_insert).
+  SELECT m.soignant_assigne_id, m.etablissement_id
+    INTO v_mission
+    FROM public.missions m
+   WHERE m.id = NEW.mission_id;
+  IF NOT FOUND
+     OR v_mission.soignant_assigne_id IS NULL
+     OR v_mission.etablissement_id IS DISTINCT FROM NEW.etablissement_id
+     OR v_mission.soignant_assigne_id IS DISTINCT FROM NEW.soignant_id
+  THEN
+    RETURN NEW;
+  END IF;
+
+  PERFORM public.fn_creer_notification(
+    v_mission.soignant_assigne_id, 'SOIGNANT', 'CONTRAT_TRAVAIL_DEPOSE',
+    'Contrat de travail déposé',
+    'Votre établissement a déposé votre contrat de travail pour cette mission.',
+    '/soignant/missions/' || NEW.mission_id::text, 'mission', NEW.mission_id
+  );
+  RETURN NEW;
+END;
+$$;
+
+
+ALTER FUNCTION "public"."dec_notifier_depot_contrat_travail"() OWNER TO "postgres";
 
 
 CREATE OR REPLACE FUNCTION "public"."dec_notifier_nouveau_message"() RETURNS "trigger"
@@ -12851,6 +12908,63 @@ $$;
 ALTER FUNCTION "public"."fn_admin_modifier_template_contrat"("p_template_id" "uuid", "p_contenu_html" "text", "p_nom" "text", "p_variables" "jsonb") OWNER TO "postgres";
 
 
+CREATE OR REPLACE FUNCTION "public"."fn_admin_notifier_relance_facture"("p_facture_id" "uuid") RETURNS "uuid"
+    LANGUAGE "plpgsql" SECURITY DEFINER
+    SET "search_path" TO 'public'
+    AS $$
+DECLARE
+  v_facture record;
+  v_aujourdhui date := (pg_catalog.now() AT TIME ZONE 'Europe/Paris')::date;
+  v_relancable boolean;
+  v_montant text;
+  v_jours integer;
+BEGIN
+  IF NOT public.est_admin() THEN
+    RAISE EXCEPTION 'Accès réservé aux administrateurs' USING ERRCODE = '42501';
+  END IF;
+
+  SELECT f.numero_facture, f.etablissement_id, f.type_document, f.statut, f.date_echeance,
+         f.montant_a_payer, f.rapprochement_paiement_requis
+    INTO v_facture
+    FROM public.factures f
+    JOIN public.etablissements e ON e.id = f.etablissement_id AND e.supprime_le IS NULL
+   WHERE f.id = p_facture_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Facture introuvable' USING ERRCODE = 'P0002';
+  END IF;
+
+  v_relancable := COALESCE(
+        v_facture.type_document = 'FACTURE'
+    AND v_facture.statut IN ('EMISE', 'EN_RETARD')
+    AND v_facture.rapprochement_paiement_requis IS FALSE
+    AND v_facture.montant_a_payer > 0
+    AND NULLIF(pg_catalog.btrim(v_facture.numero_facture), '') IS NOT NULL
+    AND (v_facture.date_echeance < v_aujourdhui
+         OR (v_facture.date_echeance IS NULL AND v_facture.statut = 'EN_RETARD')),
+    false);
+  IF NOT v_relancable THEN
+    RAISE EXCEPTION 'Facture non relançable : échéance non dépassée, document soldé, annulé ou en attente de rapprochement' USING ERRCODE = '22023';
+  END IF;
+
+  v_montant := pg_catalog.translate(pg_catalog.to_char(v_facture.montant_a_payer, 'FM999,999,990.00'),
+                                    ',.', pg_catalog.chr(8239) || ',')
+               || pg_catalog.chr(160) || '€';
+  v_jours := COALESCE(GREATEST(v_aujourdhui - v_facture.date_echeance, 0), 0);
+
+  RETURN public.fn_creer_notification(
+    v_facture.etablissement_id, 'ETABLISSEMENT', 'MESSAGE_ADMIN',
+    'Relance facture ' || v_facture.numero_facture,
+    'Rappel : facture ' || v_facture.numero_facture || ', net dû ' || v_montant
+      || ', en retard de ' || v_jours::text || ' jour(s).',
+    '/etablissement/facturation', 'facture', p_facture_id
+  );
+END;
+$$;
+
+
+ALTER FUNCTION "public"."fn_admin_notifier_relance_facture"("p_facture_id" "uuid") OWNER TO "postgres";
+
+
 CREATE OR REPLACE FUNCTION "public"."fn_admin_planning_global"("p_debut" "date", "p_fin" "date") RETURNS "jsonb"
     LANGUAGE "plpgsql" STABLE SECURITY DEFINER
     SET "search_path" TO 'public'
@@ -21997,21 +22111,13 @@ BEGIN
   NEW.duree_heures := v_duree;
 
   SELECT taux_majoration_nuit_pourcent, taux_majoration_dimanche_pourcent,
-         taux_majoration_ferie_pourcent, taux_commission_negocie,
-         rist_plafond_actif, rist_taux_base_horaire
+         taux_majoration_ferie_pourcent, taux_commission_negocie
   INTO v_etab
   FROM public.etablissements WHERE id = NEW.etablissement_id;
 
-  v_taux_effectif := NEW.taux_horaire_base;
-  IF COALESCE(v_etab.rist_plafond_actif, true)
-     AND NEW.taux_horaire_base > COALESCE(v_etab.rist_taux_base_horaire, 25) THEN
-    NEW.rist_plafond_applique := true;
-    NEW.taux_rist_plafonne := COALESCE(v_etab.rist_taux_base_horaire, 25);
-    v_taux_effectif := NEW.taux_rist_plafonne;
-  ELSE
-    NEW.rist_plafond_applique := false;
-    NEW.taux_rist_plafonne := NULL;
-  END IF;
+  -- Taux posé plus tôt dans la même chaîne par dec_appliquer_plafond_rist (seul plafond : secteur public, régime
+  -- salarié, profession de rist_plafonds ; décision du 14/07/2026, 20260714000629). Aucun plafond générique ici.
+  v_taux_effectif := COALESCE(NEW.taux_rist_plafonne, NEW.taux_horaire_base);
 
   v_brut_base := v_taux_effectif * v_duree;
   NEW.montant_majoration_nuit := ROUND(
@@ -22068,6 +22174,10 @@ $$;
 
 
 ALTER FUNCTION "public"."fn_calculer_financier_mission"() OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."fn_calculer_financier_mission"() IS 'Déclencheur zzzz_calculer_financier : recalcule les montants après les protections et applique les heures arbitrées d''un litige ; taux = taux_rist_plafonne posé par dec_appliquer_plafond_rist, aucun plafond générique (20261210210000).';
+
 
 
 CREATE OR REPLACE FUNCTION "public"."fn_calculer_heures_majorees"("p_debut" timestamp with time zone, "p_fin" timestamp with time zone) RETURNS TABLE("heures_nuit" numeric, "heures_dimanche" numeric, "heures_ferie" numeric)
@@ -57357,7 +57467,18 @@ BEGIN
      OR NOT public.fn_a_permission_etablissement('profil_etab', v_etab_id) THEN
     RETURN jsonb_build_object('success', false, 'error', 'Accès refusé');
   END IF;
-  IF p_version IS DISTINCT FROM 'v1.0' THEN
+  -- Texte v1.0 retiré le 10/12/2026 (migration 20261210200000). Une page web
+  -- ancienne doit être rechargée ; l'application Android 1.0.9 (26) embarque
+  -- l'ancien texte sans mise à jour possible : signature sur le site
+  -- (docs/mobile-swift/DECISION_ANDROID.md, docs/recettes/2026-12-10-contrat-service-v101.md).
+  IF p_version = 'v1.0' THEN
+    RETURN jsonb_build_object(
+      'success', false,
+      'code', 'CONTRAT_VERSION_PERIMEE',
+      'error', 'Cette version du contrat n''est plus proposée. Rechargez la page ; depuis l''application Android, signez le contrat sur jolene.app.'
+    );
+  END IF;
+  IF p_version IS DISTINCT FROM 'v1.0.1' THEN
     RETURN jsonb_build_object('success', false, 'error', 'Version du contrat non reconnue');
   END IF;
   IF p_signature_s3_key IS NULL
@@ -57390,8 +57511,8 @@ BEGIN
   -- Cette empreinte ne dépend d'aucune valeur envoyée par le navigateur. Elle
   -- lie la version du modèle et les données légales relues en base.
   v_canonical_hash := encode(extensions.digest(convert_to(jsonb_build_object(
-    'template_fingerprint', '11202a832970b69fcccbcdb95f079cd3d2d4b7bfbf4dc39d64ff961100c547f8',
-    'version', 'v1.0',
+    'template_fingerprint', '87ab7c149d255be2f22df2bd6137bd833585bf42d148a9f7dac6dc42bd411464',
+    'version', 'v1.0.1',
     'etablissement_id', v_etab.id,
     'nom', COALESCE(v_etab.nom, ''),
     'siret', COALESCE(v_etab.siret, ''),
@@ -57420,7 +57541,7 @@ BEGIN
   INSERT INTO public.contrats_service_signatures
     (etablissement_id, version, ip_address, user_agent, contenu_hash, signature_s3_key)
   VALUES
-    (v_etab_id, 'v1.0', v_real_ip, v_user_agent, v_canonical_hash, p_signature_s3_key)
+    (v_etab_id, 'v1.0.1', v_real_ip, v_user_agent, v_canonical_hash, p_signature_s3_key)
   RETURNING signed_at INTO v_signature_le;
 
   UPDATE public.etablissements
@@ -57436,11 +57557,11 @@ BEGIN
     p_type_ressource := 'etablissement',
     p_id_ressource := v_etab_id,
     p_details := jsonb_build_object(
-      'type', 'contrat_service_jolene', 'version', 'v1.0',
+      'type', 'contrat_service_jolene', 'version', 'v1.0.1',
       'empreinte_serveur', true, 'has_signature_image', true
     )
   );
-  RETURN jsonb_build_object('success', true, 'version', 'v1.0', 'contenu_hash', v_canonical_hash);
+  RETURN jsonb_build_object('success', true, 'version', 'v1.0.1', 'contenu_hash', v_canonical_hash);
 END;
 $$;
 
@@ -63754,6 +63875,9 @@ DECLARE
   v_marge_jours    integer;
   v_methode        text;
   v_debit_prevu    timestamptz;
+  v_taux_commission numeric;
+  v_commission_ht  numeric;
+  v_commission_ttc numeric;
 BEGIN
   -- Garde flag : escrow éteint → no-op total (tout le trafic actuel).
   IF public.fn_param_num('feature_paiement_rapide_actif', 0) <> 1 THEN
@@ -63783,7 +63907,18 @@ BEGIN
     RETURN NEW;
   END IF;
 
-  v_commission_c := ROUND(COALESCE(NEW.montant_commission_ttc, 0) * 100)::integer;
+  -- Commission figée = celle que dec_calculer_commission facturera sur ce même
+  -- net (taux figé à l'assignation, même formule) ; jamais la valeur stockée
+  -- montant_commission_ttc, qui peut dater d'un état antérieur de la mission
+  -- (régime, plafond, taux).
+  v_taux_commission := COALESCE(
+    NEW.taux_commission_fige,
+    v_etab.taux_commission_negocie,
+    public.fn_param_num('commission_defaut_pct', 15)
+  );
+  v_commission_ht := ROUND(COALESCE(NEW.net_a_payer, 0) * (v_taux_commission / 100.0), 2);
+  v_commission_ttc := v_commission_ht + ROUND(v_commission_ht * 0.20, 2);
+  v_commission_c := ROUND(v_commission_ttc * 100)::integer;
   v_honoraires_c := ROUND(COALESCE(NEW.net_a_payer, 0) * 100)::integer;
   v_total_c := v_commission_c + v_honoraires_c;
 
@@ -71520,7 +71655,7 @@ CREATE TABLE IF NOT EXISTS "public"."notifications" (
     "email_envoye" boolean DEFAULT false,
     "email_envoye_le" timestamp with time zone,
     "cree_le" timestamp with time zone DEFAULT "now"(),
-    CONSTRAINT "notifications_type_check" CHECK (("type" = ANY (ARRAY['CANDIDATURE_ACCEPTEE'::"text", 'CANDIDATURE_REFUSEE'::"text", 'CANDIDATURE_PROPOSEE'::"text", 'CANDIDATURE_RECUE'::"text", 'MISSION_ACCEPTEE'::"text", 'MISSION_ANNULEE'::"text", 'MISSION_TERMINEE'::"text", 'MISSION_URGENTE'::"text", 'MISSION_NON_POURVUE'::"text", 'MISSION_ASSIGNEE'::"text", 'MISSION_A_POURVOIR'::"text", 'CONTRAT_A_SIGNER'::"text", 'CONTRAT_SIGNE'::"text", 'FACTURE_EMISE'::"text", 'FACTURE_PAYEE'::"text", 'DOCUMENT_EXPIRANT'::"text", 'RAPPEL_DOCUMENTS'::"text", 'DOCUMENT_VERIFIE'::"text", 'DOCUMENT_REJETE'::"text", 'MESSAGE_RECU'::"text", 'MESSAGE_ADMIN'::"text", 'POINTAGE_ARRIVEE'::"text", 'POINTAGE_DEPART'::"text", 'EVALUATION_RECUE'::"text", 'PARRAINAGE'::"text", 'CREDIT_PARRAINAGE'::"text", 'PARRAINAGE_PRIME_VERSEE'::"text", 'RAPPEL_MISSION'::"text", 'RAPPEL_CANDIDATURES'::"text", 'POOL_URGENCE'::"text", 'POOL_URGENCE_ACCEPTATION'::"text", 'SYSTEM'::"text", 'LITIGE_OUVERT'::"text", 'LITIGE_REPONSE'::"text", 'LITIGE_RESOLU'::"text", 'LITIGE_MEDIATION'::"text", 'LITIGE_RESOLU_AJUSTE'::"text", 'LITIGE_ESCALADE_ADMIN'::"text", 'LITIGE_MEDIATION_PRIORITAIRE'::"text", 'LITIGE_RAPPEL_J1'::"text", 'LITIGE_RAPPEL_J3'::"text", 'LITIGE_RAPPEL_J5'::"text", 'CHORUS_DEPOSEE'::"text", 'CHORUS_MISE_A_DISPOSITION'::"text", 'CHORUS_PAIEMENT_EN_COURS'::"text", 'CHORUS_PAIEMENT_COMPTABILISE'::"text", 'CHORUS_REJETEE'::"text", 'FAVORI_NOUVELLE_MISSION'::"text", 'AVOIR_EMIS'::"text", 'COMMISSION_AJUSTEE'::"text", 'REMBOURSEMENT_MANUEL_A_FAIRE'::"text", 'REMBOURSEMENT_CONFIRME'::"text", 'MATCHING_SUPER_LIKE'::"text", 'FAVORI_MISSION_EXPIRE'::"text", 'RAPPEL_VALIDATION_PRESENCE'::"text", 'CONTESTATION_PRESENCE'::"text", 'PRESENCE_VALIDEE'::"text"]))),
+    CONSTRAINT "notifications_type_check" CHECK (("type" = ANY (ARRAY['CANDIDATURE_ACCEPTEE'::"text", 'CANDIDATURE_REFUSEE'::"text", 'CANDIDATURE_PROPOSEE'::"text", 'CANDIDATURE_RECUE'::"text", 'MISSION_ACCEPTEE'::"text", 'MISSION_ANNULEE'::"text", 'MISSION_TERMINEE'::"text", 'MISSION_URGENTE'::"text", 'MISSION_NON_POURVUE'::"text", 'MISSION_ASSIGNEE'::"text", 'MISSION_A_POURVOIR'::"text", 'CONTRAT_A_SIGNER'::"text", 'CONTRAT_SIGNE'::"text", 'FACTURE_EMISE'::"text", 'FACTURE_PAYEE'::"text", 'DOCUMENT_EXPIRANT'::"text", 'RAPPEL_DOCUMENTS'::"text", 'DOCUMENT_VERIFIE'::"text", 'DOCUMENT_REJETE'::"text", 'MESSAGE_RECU'::"text", 'MESSAGE_ADMIN'::"text", 'POINTAGE_ARRIVEE'::"text", 'POINTAGE_DEPART'::"text", 'EVALUATION_RECUE'::"text", 'PARRAINAGE'::"text", 'CREDIT_PARRAINAGE'::"text", 'PARRAINAGE_PRIME_VERSEE'::"text", 'RAPPEL_MISSION'::"text", 'RAPPEL_CANDIDATURES'::"text", 'POOL_URGENCE'::"text", 'POOL_URGENCE_ACCEPTATION'::"text", 'SYSTEM'::"text", 'LITIGE_OUVERT'::"text", 'LITIGE_REPONSE'::"text", 'LITIGE_RESOLU'::"text", 'LITIGE_MEDIATION'::"text", 'LITIGE_RESOLU_AJUSTE'::"text", 'LITIGE_ESCALADE_ADMIN'::"text", 'LITIGE_MEDIATION_PRIORITAIRE'::"text", 'LITIGE_RAPPEL_J1'::"text", 'LITIGE_RAPPEL_J3'::"text", 'LITIGE_RAPPEL_J5'::"text", 'CHORUS_DEPOSEE'::"text", 'CHORUS_MISE_A_DISPOSITION'::"text", 'CHORUS_PAIEMENT_EN_COURS'::"text", 'CHORUS_PAIEMENT_COMPTABILISE'::"text", 'CHORUS_REJETEE'::"text", 'FAVORI_NOUVELLE_MISSION'::"text", 'AVOIR_EMIS'::"text", 'COMMISSION_AJUSTEE'::"text", 'REMBOURSEMENT_MANUEL_A_FAIRE'::"text", 'REMBOURSEMENT_CONFIRME'::"text", 'MATCHING_SUPER_LIKE'::"text", 'FAVORI_MISSION_EXPIRE'::"text", 'RAPPEL_VALIDATION_PRESENCE'::"text", 'CONTESTATION_PRESENCE'::"text", 'PRESENCE_VALIDEE'::"text", 'CONTRAT_TRAVAIL_DEPOSE'::"text"]))),
     CONSTRAINT "notifications_type_destinataire_check" CHECK (("type_destinataire" = ANY (ARRAY['SOIGNANT'::"text", 'ETABLISSEMENT'::"text", 'ADMIN'::"text"])))
 );
 
@@ -76835,6 +76970,10 @@ CREATE OR REPLACE TRIGGER "trg_notifier_creation_litige" AFTER INSERT ON "public
 
 
 
+CREATE OR REPLACE TRIGGER "trg_notifier_depot_contrat_travail" AFTER INSERT ON "public"."contrats_travail_missions" FOR EACH ROW EXECUTE FUNCTION "public"."dec_notifier_depot_contrat_travail"();
+
+
+
 CREATE OR REPLACE TRIGGER "trg_notifier_nouveau_message" AFTER INSERT ON "public"."messages_mission" FOR EACH ROW EXECUTE FUNCTION "public"."dec_notifier_nouveau_message"();
 
 
@@ -81153,6 +81292,11 @@ GRANT ALL ON FUNCTION "public"."dec_notifier_creation_litige"() TO "service_role
 
 
 
+REVOKE ALL ON FUNCTION "public"."dec_notifier_depot_contrat_travail"() FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."dec_notifier_depot_contrat_travail"() TO "service_role";
+
+
+
 REVOKE ALL ON FUNCTION "public"."dec_notifier_nouveau_message"() FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."dec_notifier_nouveau_message"() TO "service_role";
 
@@ -82020,6 +82164,12 @@ GRANT ALL ON FUNCTION "public"."fn_admin_modifier_taux_commission"("p_etablissem
 REVOKE ALL ON FUNCTION "public"."fn_admin_modifier_template_contrat"("p_template_id" "uuid", "p_contenu_html" "text", "p_nom" "text", "p_variables" "jsonb") FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."fn_admin_modifier_template_contrat"("p_template_id" "uuid", "p_contenu_html" "text", "p_nom" "text", "p_variables" "jsonb") TO "authenticated";
 GRANT ALL ON FUNCTION "public"."fn_admin_modifier_template_contrat"("p_template_id" "uuid", "p_contenu_html" "text", "p_nom" "text", "p_variables" "jsonb") TO "service_role";
+
+
+
+REVOKE ALL ON FUNCTION "public"."fn_admin_notifier_relance_facture"("p_facture_id" "uuid") FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."fn_admin_notifier_relance_facture"("p_facture_id" "uuid") TO "service_role";
+GRANT ALL ON FUNCTION "public"."fn_admin_notifier_relance_facture"("p_facture_id" "uuid") TO "authenticated";
 
 
 
