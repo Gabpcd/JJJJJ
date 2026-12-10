@@ -1,0 +1,69 @@
+name: Sonde — clés du runtime Edge (lecture seule)
+
+# Répond à la question du § 2.2 de docs/MIGRATION_CLES_API_SUPABASE.md : que
+# contiennent SUPABASE_SERVICE_ROLE_KEY et SUPABASE_ANON_KEY dans les Edge
+# Functions (JWT legacy, sb_secret_, sb_publishable_, rien) ?
+#
+# Aucune fonction n'est déployée et aucune écriture n'est faite : le script lit
+# deux routes de l'API de gestion (clés du projet, empreintes des secrets Edge)
+# et ne publie que des catégories. Staging d'abord, production ensuite.
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'scripts/ci/sonde-cles-runtime-edge.mjs'
+      - 'tests/node/sonde-cles-runtime-edge.node.mjs'
+      - 'supabase/functions/_shared/cles-supabase.ts'
+      - '.github/workflows/sonde-cles-edge.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sonde-cles-edge-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sonde:
+    name: Nature des variables de clés (staging puis production)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Gardes de la sonde, sans réseau
+        run: node --test tests/node/sonde-cles-runtime-edge.node.mjs
+      - name: Staging — catégories seulement
+        id: staging
+        continue-on-error: true
+        run: node scripts/ci/sonde-cles-runtime-edge.mjs
+        env:
+          SONDE_CIBLE: staging
+          STAGING_SUPABASE_PROJECT_REF: ${{ secrets.STAGING_SUPABASE_PROJECT_REF }}
+          STAGING_SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+      - name: Production — catégories seulement
+        id: production
+        continue-on-error: true
+        run: node scripts/ci/sonde-cles-runtime-edge.mjs
+        env:
+          SONDE_CIBLE: production
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      - name: Verdict
+        if: always()
+        run: |
+          if [ "$STAGING" != 'success' ] || [ "$PRODUCTION" != 'success' ]; then
+            echo "::error::Sonde incomplète (staging : $STAGING, production : $PRODUCTION)."
+            exit 1
+          fi
+          echo "Sonde complète : staging et production lus."
+        env:
+          STAGING: ${{ steps.staging.outcome }}
+          PRODUCTION: ${{ steps.production.outcome }}
