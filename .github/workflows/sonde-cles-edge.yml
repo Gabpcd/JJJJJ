@@ -24,7 +24,6 @@ concurrency:
 jobs:
   sonde:
     name: Nature des variables de clés (staging puis production)
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

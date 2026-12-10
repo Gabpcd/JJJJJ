@@ -275,9 +275,12 @@ production, `SUPABASE_SERVICE_ROLE_KEY` porte déjà la clé **secret** `default
    `_shared/admin-auth.ts`, `delete-account`, `send-sms` (garde de suppression de compte, contrat
    fermé des SMS du staging).
 
-Les règles 1 à 3 et la liste `verify_jwt` sont gardées par `tests/node/cles-supabase-edge.node.mjs`
-(étape de `validate-pr`) : lecture de clé hors helper, import d'`admin-auth`, comparaison manuelle à
-la clé secrète, appel sortant sans `enTetesAppelService`.
+`tests/node/cles-supabase-edge.node.mjs` (étape de `validate-pr`) signale les **formes courantes**
+d'un écart aux règles 1 à 3 (lecture de clé hors helper, import d'`admin-auth`, comparaison à la clé
+secrète, appel sortant sans `enTetesAppelService`) et tient la liste `verify_jwt`. Il ne voit pas une
+clé passée sous un nom neutre ou rangée dans un objet : la relecture reste nécessaire. Deux
+comparaisons connues restent, qui **refusent** une clé de service à la place d'une session :
+`register-etablissement` et `copies-bulletins/auth.ts`.
 
 ## Pièges Safari iOS mobile
 

@@ -246,10 +246,17 @@ Trois précisions par rapport à l'énoncé du tableau :
    a été relue en production le 10/12 (six fonctions, identiques). Aucune cible de la liste blanche
    d'`admin-invoke` n'en fait partie : aucun appel existant n'est retiré.
 
-Une garde interdit désormais à une fonction de comparer elle-même une valeur reçue à la clé
-secrète (seule exception nommée : `register-etablissement`, qui **refuse** une clé de service
-présentée à la place d'une session). La sonde ne tourne plus qu'à la demande
-(`workflow_dispatch`) : elle lit les clés du projet avec le jeton de gestion.
+Une garde signale les **formes courantes** d'une comparaison à la clé secrète écrite dans une
+fonction : `===`, `includes` et voisins, comparaison en temps constant, sur une variable qui
+reçoit `cleSecrete()` ou qui porte un nom usuel de clé de service, y compris en paramètre. Deux
+comparaisons connues restent, nommées dans la garde, et toutes deux **refusent** une clé de
+service présentée à la place d'une session : `register-etablissement/index.ts` et
+`copies-bulletins/auth.ts`. La garde ne voit pas une clé rangée dans un objet ou passée sous un
+nom neutre, ni un nom de variable d'environnement assemblé par concaténation : elle arrête un
+retour en arrière par habitude, pas un contournement voulu, et la relecture reste nécessaire.
+Chaque garde est appliquée, dans le test, à des témoins fautifs et à des témoins légitimes. La
+sonde ne tourne plus qu'à la demande (`workflow_dispatch`) : elle lit les clés du projet avec le
+jeton de gestion.
 
 **Ce qui est prouvé, ce qui ne l'est pas.** Prouvé hors ligne : tests des deux helpers, test
 différentiel, gardes statiques, bancs des fonctions (node et vitest), typage. Prouvé en lecture

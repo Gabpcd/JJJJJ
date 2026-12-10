@@ -1,6 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2"
 import { verifierAppelDeService } from "../_shared/appel-service.ts";
-import { cleSecrete, estClePublique } from "../_shared/cles-supabase.ts";
+import { cleSecrete } from "../_shared/cles-supabase.ts";
 
 function getCorsOrigin(req: Request): string {
   const origin = req.headers.get("origin") || "";
@@ -28,10 +28,14 @@ Deno.serve(async (req) => {
     return new Response(null, { headers: corsHeaders(req) });
   }
 
-  // Aucune preuve présentée : pas de Bearer, et dans `apikey` rien d'autre que
-  // la clé publique que tout client y envoie.
-  const apikeyPresentee = (req.headers.get("apikey") || "").trim();
-  if (!req.headers.get("Authorization") && (!apikeyPresentee || estClePublique(apikeyPresentee))) {
+  // Appel de service uniquement : clé secrète du projet, par `apikey` ou en
+  // Bearer, comparée en temps constant (_shared/appel-service.ts). Aucun
+  // utilisateur ne peut s'attribuer un rôle ; le secret des crons n'ouvre rien.
+  const isAuthorized = (await verifierAppelDeService(req)).ok;
+
+  // Sans Bearer, la seule preuve possible est une clé secrète dans `apikey` :
+  // à défaut, 401 comme avant.
+  if (!isAuthorized && !req.headers.get("Authorization")) {
     return new Response(JSON.stringify({ error: "Non autorisé" }), {
       status: 401,
       headers: { ...corsHeaders(req), 'Content-Type': 'application/json' },
@@ -51,10 +55,6 @@ Deno.serve(async (req) => {
       });
     }
 
-    // Appel de service uniquement : clé secrète du projet, par `apikey` ou en
-    // Bearer, comparée en temps constant (_shared/appel-service.ts). Aucun
-    // utilisateur ne peut s'attribuer un rôle ; le secret des crons n'ouvre rien.
-    const isAuthorized = (await verifierAppelDeService(req)).ok;
     if (!isAuthorized) {
       return new Response(JSON.stringify({ error: "Interdit — accès service_role uniquement" }), {
         status: 403,

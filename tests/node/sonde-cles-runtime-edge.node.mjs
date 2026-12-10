@@ -156,7 +156,9 @@ test('le workflow est en lecture seule : deux GET, staging avant production, auc
   const workflow = readFileSync(new URL('../../.github/workflows/sonde-cles-edge.yml', import.meta.url), 'utf8');
   assert.doesNotMatch(workflow, /supabase functions|supabase db|psql|setup-cli|curl/);
   assert.match(workflow, /permissions:\n {2}contents: read\n/);
-  assert.match(workflow, /head\.repo\.full_name == github\.repository/);
+  // Exécution manuelle seulement : elle lit les clés du projet avec le jeton de gestion.
+  assert.match(workflow, /\non:\n {2}workflow_dispatch:\n\npermissions:/);
+  assert.doesNotMatch(workflow, /pull_request|\bpush:|schedule:|workflow_run/);
   assert.ok(workflow.indexOf('SONDE_CIBLE: staging') > 0 && workflow.indexOf('SONDE_CIBLE: staging') < workflow.indexOf('SONDE_CIBLE: production'));
   assert.equal([...workflow.matchAll(/secrets\.([A-Z_]+)/g)].map(m => m[1]).sort().join(','),
     'STAGING_SUPABASE_ACCESS_TOKEN,STAGING_SUPABASE_PROJECT_REF,SUPABASE_ACCESS_TOKEN,SUPABASE_PROJECT_REF');

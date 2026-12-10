@@ -397,111 +397,244 @@ function sansCommentaires(source) {
   return sortie;
 }
 
-/** Noms des variables d'un fichier qui reçoivent `cleSecrete()`. */
-function porteursDeCleSecrete(source) {
-  return [...new Set([...source.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*cleSecrete\(\)/g)].map(([, nom]) => nom))];
-}
+// ── Prédicats des gardes ─────────────────────────────────────────────────────
+// Chaque garde est un prédicat pur sur une source sans commentaires. Il est
+// appliqué aux fichiers réels, puis à des témoins écrits ici : une forme fautive
+// doit être vue, une forme légitime doit passer.
+//
+// Ces gardes voient des FORMES COURANTES. Elles ne voient pas : une clé rangée
+// dans un objet ou passée sous un nom neutre, un alias calculé, un nom de
+// variable d'environnement assemblé par concaténation, un import dynamique à
+// chemin calculé. Elles arrêtent un retour en arrière par habitude, pas un
+// contournement voulu : la relecture reste nécessaire.
+
 const echapper = (texte) => texte.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/** Variables qui reçoivent `cleSecrete()` : déclaration, typée ou non, et réaffectation. */
+function porteursDeCleSecrete(source) {
+  const motifs = [
+    /\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=;]+)?=\s*cleSecrete\(\)/g,
+    /(?<![\w$.])([A-Za-z_$][\w$]*)\s*=\s*cleSecrete\(\)/g,
+  ];
+  return [...new Set(motifs.flatMap((motif) => [...source.matchAll(motif)].map(([, nom]) => nom)))];
+}
+
+/** Noms sous lesquels la clé secrète voyage d'habitude, y compris en paramètre. */
+// Les clés secrètes de tiers (`STRIPE_SECRET_KEY`, `TURNSTILE_SECRET_KEY`) n'en font pas partie.
+const NOM_USUEL_DE_CLE = /^(?:[\w$]*?(?:[sS]ervice_?(?:[rR]ole_?)?[kK]ey|[aA]dmin_?[kK]ey|SERVICE_(?:ROLE_)?KEY)|(?:SUPABASE|SB)_SECRET_KEY|(?:supabase|sb|new)SecretKey|cleDeService|cleService)$/;
+
+/** Motif d'un opérande qui porte la clé secrète dans cette source. */
+function operandeCle(source) {
+  const usuels = (source.match(/[A-Za-z_$][\w$]*/g) ?? []).filter((nom) => NOM_USUEL_DE_CLE.test(nom));
+  const noms = [...new Set([...porteursDeCleSecrete(source), ...usuels])].map(echapper);
+  return `(?:${[...noms, 'cleSecrete\\(\\)'].join('|')})`;
+}
+
+/** Lecture d'une clé d'API hors du helper : nom de clé entre guillemets, ou `Deno.env` autrement que par ses accès nommés. */
+function lecturesDeCle(source) {
+  const motifs = [
+    /['"`](?:SUPABASE_(?:SERVICE_ROLE_KEY|ANON_KEY|SECRET_KEYS?|PUBLISHABLE_KEYS?)|SB_(?:SECRET|PUBLISHABLE)_KEY)['"`]/g,
+    /\bDeno\s*\.\s*env\b(?!\s*\.\s*(?:get|set|has|delete)\s*\()/g,
+    /\bDeno\s*\[/g,
+  ];
+  return motifs.flatMap((motif) => [...source.matchAll(motif)].map(([texte]) => texte));
+}
+
+/** Import d'`admin-auth.ts` qui prend autre chose que des noms sans rapport avec le contrôle de service. */
+function importsDuControleAncien(source) {
+  const motif = /(?:\bimport\b|\bexport\b)([^;'"`]*?)\bfrom\s*['"][^'"]*admin-auth\.ts['"]|\bimport\s*\(\s*['"`][^'"`]*admin-auth\.ts/g;
+  const fautes = [];
+  for (const [texte, clause] of source.matchAll(motif)) {
+    const nommes = /^\s*(?:type\s+)?\{([^}]*)\}\s*$/.exec(clause ?? '');
+    if (!nommes || /verifyAdminOrServiceRole|verifyUserOrServiceRole|getServiceRoleClient/.test(nommes[1])) fautes.push(texte);
+  }
+  return fautes;
+}
+
+/** Adresses de fonctions plus nombreuses que les appels à `enTetesAppelService`, ou Bearer de service écrit à la main. */
+function appelsSortantsFautifs(source) {
+  const fautes = [];
+  const adresses = (source.match(/\/functions\/v1(?![\w-])/g) ?? []).length;
+  const parHelper = (source.match(/enTetesAppelService\(/g) ?? []).length;
+  if (adresses > parHelper) fautes.push(`${adresses} adresse(s) de fonction pour ${parHelper} appel(s) à enTetesAppelService`);
+  const cle = operandeCle(source);
+  if (new RegExp(`Bearer \\$\\{\\s*${cle}\\s*\\}|['"\`]Bearer ['"\`]\\s*\\+\\s*${cle}(?![\\w$])`).test(source)) fautes.push('Bearer de service écrit à la main');
+  return fautes;
+}
+
+/** Comparaison d'une valeur à la clé secrète, écrite dans la fonction. */
+function comparaisonsManuelles(source) {
+  const cle = operandeCle(source);
+  const enveloppe = `(?:\`Bearer \\$\\{\\s*${cle}\\s*\\}\`|['"\`]Bearer ['"\`]\\s*\\+\\s*${cle}|${cle})`;
+  const vide = `(?:''|""|\`\`|null\\b|undefined\\b)`;
+  const formes = [
+    new RegExp(`(?<![!=])(?<!${vide}\\s*)[!=]==?\\s*${enveloppe}(?![\\w$.(])`, 'g'),
+    new RegExp(`(?<![\\w$.])(?<!\\btypeof\\s+)${enveloppe}\\s*[!=]==?(?!=)(?!\\s*${vide})`, 'g'),
+    new RegExp(`\\.(?:includes|startsWith|endsWith|indexOf|localeCompare)\\(\\s*${enveloppe}\\s*[,)]`, 'g'),
+    new RegExp(`(?<![\\w$.])${cle}\\s*\\.\\s*(?:includes|startsWith|endsWith|indexOf|localeCompare)\\(`, 'g'),
+    new RegExp(`\\b[\\w$]*(?:[tT]imingSafe|[cC]onstantTime|[sS]afeEqual|[sS]ecretEqual)[\\w$]*\\([^()]*(?<![\\w$.])${cle}(?![\\w$(])`, 'g'),
+    new RegExp(`\\.encode\\(\\s*${enveloppe}\\s*\\)`, 'g'),
+  ];
+  return formes.flatMap((forme) => [...source.matchAll(forme)].map(([texte]) => texte));
+}
 
 // Fichiers figés par une empreinte (garde « comptes » de delete-account v56,
 // contrat SMS du staging) : ils gardent l'ancienne lecture et l'ancien contrôle,
 // de valeur identique d'après la sonde. Les dégeler demande un redéploiement du
 // staging et un nouvel épinglage (suite du lot C, docs/MIGRATION_CLES_API_SUPABASE.md).
 const FIGES = ['supabase/functions/delete-account/index.ts', 'supabase/functions/send-sms/index.ts'];
+const ADMIN_AUTH = 'supabase/functions/_shared/admin-auth.ts';
+const CRON_AUTH = 'supabase/functions/_shared/cron-service-auth.ts';
+const HELPER_CLES = 'supabase/functions/_shared/cles-supabase.ts';
+const APPEL_SERVICE = 'supabase/functions/_shared/appel-service.ts';
+const propre = (fichier) => sansCommentaires(lire(fichier));
+/** Fichiers fautifs pour un prédicat, hors exceptions ; une exception qui ne déclenche plus rien est signalée. */
+function fautifs(predicat, exceptions) {
+  const liste = [];
+  for (const f of sources()) {
+    const fautes = predicat(propre(f));
+    if (fautes.length > 0 && !exceptions.has(f)) liste.push(`${f} : ${fautes[0]}`);
+    if (fautes.length === 0 && exceptions.has(f)) liste.push(`${f} : exception morte`);
+  }
+  for (const f of exceptions) if (!sources().includes(f)) liste.push(`${f} : exception sans fichier`);
+  return liste;
+}
+/** Applique un prédicat à ses témoins : tout témoin fautif est vu, tout témoin légitime passe. */
+function temoins(predicat, { fautifs: mauvais, legitimes }) {
+  for (const source of mauvais) assert.ok(predicat(sansCommentaires(source)).length > 0, `faute non vue : ${source}`);
+  for (const source of legitimes) egal(predicat(sansCommentaires(source)), [], `faux positif : ${source}`);
+}
 
 test('garde : aucune fonction ne lit une clé d\'API hors du helper', () => {
-  const autorises = new Set([
-    'supabase/functions/_shared/cles-supabase.ts',
+  egal(fautifs(lecturesDeCle, new Set([
+    HELPER_CLES,
     // Juge des jetons d'utilisateur, figé par empreinte (voir FIGES).
-    'supabase/functions/_shared/admin-auth.ts',
+    ADMIN_AUTH,
     // Contrôle des crons : il ACCEPTE des clés, il n'en choisit pas pour un client.
-    'supabase/functions/_shared/cron-service-auth.ts',
+    CRON_AUTH,
     // Admission de test du staging, lecteur injecté, Bearer exact voulu.
     'supabase/functions/_shared/honoraires-staging-test.ts',
     ...FIGES,
-  ]);
-  const motif = /['"`](SUPABASE_(SERVICE_ROLE_KEY|ANON_KEY|SECRET_KEYS?|PUBLISHABLE_KEYS?)|SB_(SECRET|PUBLISHABLE)_KEY)['"`]/;
-  const fautifs = sources().filter((f) => !autorises.has(f) && motif.test(sansCommentaires(lire(f))));
-  egal(fautifs, []);
-  // Le motif voit tout nom de clé écrit entre guillemets, même passé par une
-  // variable. Reste la lecture en bloc de l'environnement, interdite partout.
-  const enBloc = /Deno\s*\.\s*env\s*\.\s*toObject\s*\(/;
-  egal(sources().filter((f) => enBloc.test(sansCommentaires(lire(f)))), []);
-  // Les exceptions existent encore : une exception morte se retire de la liste.
-  for (const f of autorises) assert.match(lire(f), motif, f);
+  ])), []);
+  temoins(lecturesDeCle, {
+    fautifs: [
+      "const k = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY');",
+      'const nom = "SUPABASE_ANON_KEY"; const k = Deno.env.get(nom);',
+      "const accepte = 'image/*'; const k = Deno.env.get('SB_SECRET_KEY'); /* fin */",
+      "const lien = 'https://exemple.test/a'; const k = Deno.env.get(`SUPABASE_SECRET_KEYS`);",
+      'const tout = Deno.env.toObject();',
+      'const env = Deno.env; const k = env.get(nom);',
+      "const k = Deno['env'].get(nom);",
+    ],
+    legitimes: [
+      "const url = Deno.env.get('SUPABASE_URL') || '';",
+      "// Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')\nconst k = cleSecrete();",
+      "/* 'SUPABASE_ANON_KEY' */ const k = clePublique();",
+      "const lu = Deno.env.get(nom); if (Deno.env.has('APP_URL')) Deno.env.set('X', '1');",
+    ],
+  });
 });
 
 test('garde : le contrôle d\'appel de service vient d\'appel-service, sauf dans les fichiers figés', () => {
-  // Tout import d'admin-auth, à toute profondeur et sous toute forme (nommé,
-  // espace de noms, défaut, dynamique, réexport).
-  const importAdminAuth = /(?:\bimport\b|\bexport\b)([^;'"`]*?)\bfrom\s*['"][^'"]*admin-auth\.ts['"]|\bimport\s*\(\s*['"`][^'"`]*admin-auth\.ts/g;
-  const fautifs = [];
-  for (const f of sources()) {
-    if (f === 'supabase/functions/_shared/appel-service.ts' || FIGES.includes(f)) continue;
-    for (const [, clause] of sansCommentaires(lire(f)).matchAll(importAdminAuth)) {
-      const nommes = /^\s*(?:type\s+)?\{([^}]*)\}\s*$/.exec(clause ?? '');
-      if (!nommes || /verifyAdminOrServiceRole|verifyUserOrServiceRole|getServiceRoleClient/.test(nommes[1])) fautifs.push(f);
-    }
-  }
-  egal(fautifs, []);
-  for (const f of FIGES) assert.match(lire(f), /from '\.\.\/_shared\/admin-auth\.ts'/, f);
+  // `process-externalisation-actions` n'y prend qu'une constante de groupes d'accès.
+  egal(fautifs(importsDuControleAncien, new Set([APPEL_SERVICE, ...FIGES])), []);
+  temoins(importsDuControleAncien, {
+    fautifs: [
+      "import { verifyAdminOrServiceRole } from '../_shared/admin-auth.ts';",
+      "import { verifyUserOrServiceRole as v } from '../../functions/_shared/admin-auth.ts';",
+      "import {\n  ADMIN_LAUNCH_ACCESS_GROUPS,\n  getServiceRoleClient,\n} from \"./admin-auth.ts\";",
+      "import * as ancien from '../_shared/admin-auth.ts';",
+      "import ancien from '../_shared/admin-auth.ts';",
+      "export * from '../_shared/admin-auth.ts';",
+      "const m = await import('../_shared/admin-auth.ts');",
+    ],
+    legitimes: [
+      "import { ADMIN_LAUNCH_ACCESS_GROUPS } from '../_shared/admin-auth.ts';",
+      "import type { AdminAuthResult } from './admin-auth.ts';",
+      "import { verifyAdminOrServiceRole } from '../_shared/appel-service.ts';",
+      "// import { verifyAdminOrServiceRole } from '../_shared/admin-auth.ts';\nimport { cleSecrete } from '../_shared/cles-supabase.ts';",
+    ],
+  });
 });
 
 test('garde : tout appel explicite d\'une fonction vers une autre passe par enTetesAppelService', () => {
-  // Toute mention de `/functions/v1/` hors commentaire est un appel sortant,
-  // sauf exception nommée ici avec sa raison.
-  const mentionsSansAppel = new Set([
+  egal(fautifs(appelsSortantsFautifs, new Set([
+    // Le helper lui-même : c'est lui qui écrit l'en-tête.
+    HELPER_CLES,
     // Adresses attendues des webhooks Stripe, comparées à celles que Stripe déclare.
     'supabase/functions/stripe-config-health/index.ts',
-  ]);
-  // `functions.invoke` d'un client d'administration : supabase-js pose déjà
-  // `apikey` et le Bearer ; l'en-tête explicite répète la même clé.
-  const bearerParInvoke = new Set(['supabase/functions/email-cron/index.ts']);
-  const fautifs = [];
-  for (const f of sources()) {
-    if (f.endsWith('_shared/cles-supabase.ts')) continue;
-    const source = sansCommentaires(lire(f));
-    if (source.includes('/functions/v1/') && !mentionsSansAppel.has(f) && !/enTetesAppelService\(/.test(source)) fautifs.push(f);
-    // Plus aucun Bearer de service écrit à la main, quel que soit le nom de la variable.
-    const porteurs = [...porteursDeCleSecrete(source), 'cleSecrete\\(\\)'];
-    const bearerManuel = new RegExp(`Bearer \\$\\{\\s*(?:${porteurs.map((nom) => (nom.endsWith('\\)') ? nom : echapper(nom))).join('|')})\\s*\\}`);
-    if (bearerManuel.test(source) && !bearerParInvoke.has(f)) fautifs.push(`${f} (Bearer manuel)`);
-  }
-  egal(fautifs, []);
-  for (const f of [...mentionsSansAppel, ...bearerParInvoke]) assert.ok(sources().includes(f), `exception morte : ${f}`);
-  assert.ok(sansCommentaires(lire('supabase/functions/stripe-config-health/index.ts')).includes('/functions/v1/'));
-  assert.match(sansCommentaires(lire('supabase/functions/email-cron/index.ts')), /functions\s*\.invoke\([^)]*\{[\s\S]{0,200}?Bearer \$\{KEY\}/);
-  const appelants = sources().filter((f) => /enTetesAppelService\(/.test(sansCommentaires(lire(f))) && !f.endsWith('cles-supabase.ts'));
+    // Base des liens cliquables publics insérés dans les e-mails.
+    'supabase/functions/send-email/index.ts',
+    // `functions.invoke` d'un client d'administration : supabase-js pose déjà
+    // `apikey` et le Bearer ; l'en-tête explicite répète la même clé.
+    'supabase/functions/email-cron/index.ts',
+  ])), []);
+  assert.match(propre('supabase/functions/email-cron/index.ts'), /functions\s*\.invoke\([^)]*\{[\s\S]{0,200}?Bearer \$\{KEY\}/);
+  assert.doesNotMatch(propre('supabase/functions/send-email/index.ts'), /fetch\([^)]*FUNCTIONS_URL/);
+  temoins(appelsSortantsFautifs, {
+    fautifs: [
+      'const serviceRoleKey = cleSecrete(); await fetch(`${url}/functions/v1/send-email`, { headers: { Authorization: `Bearer ${serviceRoleKey}` } });',
+      "const adresse = url + '/functions/v1/send-email'; await fetch(adresse, { headers: { apikey: cle } });",
+      'await fetch(`${url}/functions/v1/a`, { headers: enTetesAppelService() }); await fetch(`${url}/functions/v1/b`, { headers: { apikey: k } });',
+      'const maCle = cleSecrete(); const h = enTetesAppelService({ Authorization: `Bearer ${maCle}` }); await fetch(`${url}/functions/v1/a`, { headers: h });',
+      'const cle: string = cleSecrete(); const h = { Authorization: "Bearer " + cle };',
+      'function appeler(serviceKey: string) { return { Authorization: `Bearer ${serviceKey}` }; }',
+    ],
+    legitimes: [
+      'await fetch(`${url}/functions/v1/send-email`, { method: "POST", headers: enTetesAppelService({ "Content-Type": "application/json" }) });',
+      'const h = { Authorization: `Bearer ${STRIPE_SECRET_KEY}` }; await fetch("https://api.stripe.com/v1/x", { headers: h });',
+      '// POST /functions/v1/messagerie-validate\nconst jeton = `Bearer ${accessToken}`;',
+    ],
+  });
+  const appelants = sources().filter((f) => /enTetesAppelService\(/.test(propre(f)) && f !== HELPER_CLES);
   egal(appelants.map((f) => f.split('/').at(-2)), ['admin-invoke', 'import-annuaire-cnam', 'import-annuaire-rpps',
     'import-finess', 'process-externalisation-actions', 'register-soignant', 'send-push']);
 });
 
-test('garde : aucune fonction ne compare elle-même une valeur reçue à la clé secrète', () => {
+test('garde : pas de comparaison à la clé secrète écrite dans une fonction, dans les formes courantes', () => {
   // Un contrôle écrit à la main ne voit ni `apikey`, ni les autres noms du
   // dictionnaire, ni la clé du Vault : il passe par `verifierAppelDeService`.
-  const exceptions = new Set([
-    // REFUSE une clé de service présentée à la place d'une session : n'accorde rien.
+  egal(fautifs(comparaisonsManuelles, new Set([
+    // Le helper lui-même : il reconnaît une clé publique parmi les clés connues.
+    HELPER_CLES,
+    // Juge figé des jetons d'utilisateur et de l'ancien Bearer de service.
+    ADMIN_AUTH,
+    // Deux comparaisons connues, qui REFUSENT une clé de service présentée à la
+    // place d'une session et n'accordent rien (vérifié ci-dessous).
     'supabase/functions/register-etablissement/index.ts',
-  ]);
-  const fautifs = [];
-  for (const f of sources()) {
-    if (FIGES.includes(f) || f.endsWith('_shared/admin-auth.ts')) continue;
-    const source = sansCommentaires(lire(f));
-    const porteurs = porteursDeCleSecrete(source).map(echapper);
-    const operande = `(?:\`Bearer \\$\\{\\s*)?(?:${[...porteurs, 'cleSecrete\\(\\)'].join('|')})(?:\\s*\\}\`)?`;
-    const comparaison = new RegExp(`[!=]==?\\s*${operande}(?![\\w$.(])|(?<![\\w$.])${operande}\\s*[!=]==?`);
-    if (comparaison.test(source) && !exceptions.has(f)) fautifs.push(f);
-    if (!comparaison.test(source) && exceptions.has(f)) fautifs.push(`${f} (exception morte)`);
-  }
-  egal(fautifs, []);
-  // L'exception refuse bien : la comparaison mène à un 401, jamais à un accès.
-  assert.match(sansCommentaires(lire('supabase/functions/register-etablissement/index.ts')),
+    'supabase/functions/copies-bulletins/auth.ts',
+  ])), []);
+  assert.match(propre('supabase/functions/register-etablissement/index.ts'),
     /if \(!token \|\| token === serviceRoleKey\) \{\s*return errorResponse\(cors, 401,/);
-  // La garde voit la forme qu'elle interdit.
-  const temoin = 'const serviceKey = cleSecrete();\nif (jeton === serviceKey) autoriser();\nif (entete !== `Bearer ${serviceKey}`) refuser();';
-  const porteursTemoin = porteursDeCleSecrete(temoin).map(echapper);
-  egal(porteursTemoin, ['serviceKey']);
-  assert.match(temoin, new RegExp(`[!=]==?\\s*(?:\`Bearer \\$\\{\\s*)?(?:${porteursTemoin.join('|')})`));
+  assert.match(propre('supabase/functions/copies-bulletins/auth.ts'),
+    /if \(!bearer \|\| bearer === serviceKey \|\| bearer\.startsWith\('sb_secret_'\)\) return null;/);
+  temoins(comparaisonsManuelles, {
+    fautifs: [
+      'const serviceKey = cleSecrete(); if (jeton === serviceKey) autoriser();',
+      'const serviceKey = cleSecrete(); if (entete !== `Bearer ${serviceKey}`) refuser();',
+      "const k: string = cleSecrete(); const ok = authHeader === 'Bearer ' + k;",
+      'let k = ""; k = cleSecrete(); if (k == bearer) autoriser();',
+      'if (bearer === cleSecrete()) autoriser();',
+      // Clé reçue en paramètre sous un nom usuel (forme de copies-bulletins/auth.ts).
+      'export function f(req: Request, serviceKey: string) { return bearer === serviceKey; }',
+      'function g(bearer: string, SERVICE_ROLE_KEY: string) { return SERVICE_ROLE_KEY !== bearer; }',
+      // Comparaison en temps constant écrite à la main (forme de set-user-claims avant ce lot).
+      'const serviceRoleKey = cleSecrete(); const b = encoder.encode(serviceRoleKey); const ok = timingSafeEqual(a, b);',
+      'const cle = cleSecrete(); const ok = await timingSafeSecretEqual(bearer, cle);',
+      'const adminKey = cleSecrete(); if ([adminKey].includes(bearer) || entete.includes(adminKey)) autoriser();',
+      'const serviceRoleKey = cleSecrete(); if (serviceRoleKey.startsWith(bearer)) autoriser();',
+    ],
+    legitimes: [
+      'const serviceRoleKey = cleSecrete(); if (!supabaseUrl || !serviceRoleKey) return indisponible();',
+      "const serviceKey = cleSecrete(); if (serviceKey === '') return indisponible();",
+      "const serviceKey = cleSecrete(); if ('' === serviceKey || typeof serviceKey !== 'string' || serviceKey == null) return indisponible();",
+      'const h = { Authorization: `Bearer ${STRIPE_SECRET_KEY}` }; if (signature !== stripeSecretKey) refuser();',
+      'const serviceRoleKey = cleSecrete(); const admin = createClient(url, serviceRoleKey, { auth: { persistSession: false } });',
+      'const ok = (await verifierAppelDeService(req)).ok; if (!ok) return refuser();',
+      '// if (bearer === serviceRoleKey) autoriser();\nconst serviceRoleKey = cleSecrete();',
+      'const estService = auth.isServiceRole === true; const cle = cleSecrete(); const h = enTetesAppelService();',
+    ],
+  });
 });
 
 // ── verify_jwt : la liste du helper, la configuration et admin-invoke ────────
