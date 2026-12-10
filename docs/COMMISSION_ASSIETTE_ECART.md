@@ -128,9 +128,9 @@ commentaire, qui montre que l'assiette est voulue dans le code :
 `fn_preparer_facture_commission_periode` applique le taux au montant HT de la facture
 d'honoraires.
 
-**Données.** En production, la seule mission salariée assignée dont la commission est calculée a
-une commission égale au taux appliqué à `net_a_payer`, et différente du taux appliqué à
-`total_brut` ; pour la seule mission libérale, les deux coïncident.
+**Données.** Recoupé en production, en lecture seule : sur une mission salariée assignée, la
+commission enregistrée est égale au taux appliqué à `net_a_payer` et différente du taux appliqué
+à `total_brut` ; sur une mission libérale, les deux coïncident.
 
 ## 4. Écart n°1 : indemnités de la mission salariée
 
@@ -211,11 +211,16 @@ appliqué à « taux horaire × durée », sans majorations, IFM ni ICP.
   25 % : brut 220,00 € ; estimation 30,00 € ; 33,00 € selon la parenthèse du contrat ; 39,93 €
   calculés (15 % de 266,20 €).
 
-Les textes qui entourent ce montant ne contredisent ni l'un ni l'autre : la base est affichée
-(« Base brute estimée (taux × durée) »), et la mention « Estimation indicative. Le bulletin
-employeur fera foi et ajoutera les charges, majorations CCN, IFM 10 % et ICP 10 % applicables au
-CDD. » parle du bulletin, pas des frais de Jolene. En libéral, le récapitulatif inclut déjà les
-majorations (« Honoraires estimés HT, majorations incluses »).
+Les textes qui entourent ce montant n'énoncent pas l'assiette : la base est affichée (libellé
+« Base brute estimée », suivi du taux horaire et de la durée entre parenthèses), et la mention
+« Estimation indicative. Le bulletin employeur fera foi et ajoutera les charges, majorations CCN,
+IFM 10 % et ICP 10 % applicables au CDD. » parle du bulletin, pas des frais de Jolene. En libéral,
+le récapitulatif inclut déjà les majorations (« Honoraires estimés HT, majorations incluses »).
+
+**Choix de lecture à faire valider.** La ligne « Frais Jolene », suivie du taux (« 15 % HT » au
+taux par défaut) et placée juste sous cette base, peut se lire comme l'énoncé d'une assiette sans
+majorations ni indemnités. Cette note la traite comme un calcul à corriger, pas comme un texte à
+aligner : la fondatrice doit voir ce choix.
 
 Ce montant n'est pas corrigé par la PR qui apporte cette note : c'est un calcul affiché sur un
 écran établissement, pas un texte, et sa formule complète dépend de la décision du §8. Y inclure

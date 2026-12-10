@@ -28,7 +28,7 @@ it('décrit les pièces du Soignant comme le serveur les traite : effacées à l
     'Documents professionnels du Soignant (copies et informations lues sur le document, hors trace ci-dessous) | Pendant la durée du compte | Effacés à la suppression du compte',
   );
   expect(lignes).toContain(
-    'Trace de la vérification de ces documents (type de document, dates, résultat et qualification vérifiée, sans copie) | Pendant la durée du compte | 5 ans',
+    'Trace de la vérification de ces documents (type de document, dates, résultat, qualification vérifiée et décision motivée correspondante, sans copie) | Pendant la durée du compte | 5 ans',
   );
   // Les deux lignes se suivent, juste après les données d'identification.
   const rang = lignes.findIndex((l) => l.startsWith('Documents professionnels'));
@@ -53,7 +53,17 @@ it("ne promet l'effacement que pour les pièces du Soignant, et pas pour ce que 
   expect(pieces).toContain('du Soignant');
   expect(pieces).toContain('hors trace ci-dessous');
   expect(trace).toContain('de ces documents');
-  expect(trace).toContain('dates, résultat et qualification vérifiée');
+  expect(trace).toContain('dates, résultat, qualification vérifiée et décision motivée correspondante');
+});
+
+it("rappelle que la purge à cinq ans de la trace reste à automatiser avant la première échéance", () => {
+  // docs/CONFORMITE.md §6.6, point 2 : la page annonce « 5 ans », la purge n'est pas automatisée. Aucun compte soignant
+  // n'était supprimé en production le 10/12/2026 : aucune trace ne peut avoir cinq ans avant décembre 2031. Ce test
+  // échoue six mois avant ; il se retire avec la livraison de la purge, pas en repoussant la date.
+  expect(
+    Date.now(),
+    'Purge à 5 ans de la trace de vérification des pièces non livrée (docs/CONFORMITE.md §6.6, point 2) : la livrer, puis retirer ce test.',
+  ).toBeLessThan(Date.UTC(2031, 5, 1));
 });
 
 it('garde les autres lignes du tableau et date la mise à jour', () => {

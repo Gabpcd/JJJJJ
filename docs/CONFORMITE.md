@@ -429,29 +429,58 @@ d'inactivité par une décision documentée.
     anonymise l'établissement mais n'efface ni les fichiers déposés pour sa vérification (pièce
     d'identité du représentant, justificatif de fonction, RIB), ni leurs chemins
     (`representant_piece_s3_key`, `justificatif_fonction_s3_key`, `rib_s3_key`), ni ce que l'IA y a
-    lu (`representant_identite_resultat_ia`, `justificatif_fonction_resultat_ia`), ni le nom et le
-    prénom du représentant. Aucun fichier n'est mis en file de purge. Le §6 ne traite que du compte
+    lu (`representant_identite_resultat_ia`, `justificatif_fonction_resultat_ia`,
+    `rib_ia_resultat`), ni le nom et le prénom du représentant. Aucun fichier n'est mis en file de purge. Le §6 ne traite que du compte
     soignant : sort de ces pièces à décider, puis effacement à livrer (migration B9 à partir de la
     définition LIVE). D'ici là, la politique de confidentialité ne promet l'effacement que pour les
     pièces du Soignant (§6.7).
-13. **Neuf champs du profil soignant issus d'une pièce** (même constat) : la vérification d'une
-    licence de remplacement ou d'une attestation de scolarité recopie sur le profil
+13. **Champs du profil soignant issus d'une licence de remplacement ou d'une attestation de
+    scolarité** (même constat) : la vérification de l'une de ces pièces recopie sur le profil
     `licence_remplacement_specialite`, `licence_remplacement_valide_jusqua`,
     `licence_remplacement_le`, `licence_remplacement_verifiee`, `scolarite_formation`,
-    `scolarite_annee_validee`, `scolarite_profession_autorisee`, `scolarite_verifiee` et
-    `scolarite_verifiee_le` (`fn_finaliser_document_verification`). Ni `fn_supprimer_mon_compte` ni
-    `private.fn_rgpd_effacer_pieces_soignant` ne les vident : ils restent sur le profil anonymisé.
-    Les autres valeurs recopiées depuis une pièce (date et lieu de naissance, sexe, IBAN) sont
-    bien effacées. Le tableau du §6.2 ne prévoyait pas ces neuf champs : soit les effacer à la
-    suppression (migration B9, avec une assertion dans la suite SQL), soit acter leur conservation
-    dans la trace. D'ici là, la politique les range dans la trace (« résultat et qualification
-    vérifiée », §6.7) ; s'ils sont effacés, retirer « et qualification vérifiée ».
+    `scolarite_annee_validee`, `scolarite_profession_autorisee`, `scolarite_verifiee`,
+    `scolarite_verifiee_le` et met `est_etudiant` à vrai (`fn_finaliser_document_verification`) ;
+    `internat_medical_identifie` en dérive et ne revient jamais à faux
+    (`private.fn_identifier_parcours_interne`). Ni `fn_supprimer_mon_compte` ni
+    `private.fn_rgpd_effacer_pieces_soignant` ne vident ces onze champs : ils restent sur le profil
+    anonymisé. Le reste de ce qu'une pièce ou une vérification a posé sur le profil est bien effacé
+    à la suppression : date et lieu de naissance, sexe et IBAN par `fn_supprimer_mon_compte` ; noms
+    et profession renvoyés par les annuaires RPPS et ADELI, spécialité, détail de cohérence
+    d'identité par `fn_invalider_preuves_identite_sur_changement` (le nom et le prénom changent) ;
+    preuves de la vérification du SIRET par `fn_proteger_verification_siret_liberal`. Le tableau du
+    §6.2 ne prévoyait pas ces onze champs : soit les effacer à la suppression (migration B9, avec
+    une assertion dans la suite SQL), soit acter leur conservation dans la trace. D'ici là, la
+    politique les range dans la trace (« qualification vérifiée », §6.7).
 14. **Suppressions hors du parcours de l'application** (relevées par la même revue, non
     instruites) : `fn_admin_supprimer_compte_test`, la suppression physique d'un utilisateur Auth
     (`fn_auth_user_deleted_cleanup_soignant`) et `fn_purger_demo` suppriment la ligne du soignant
     sans passer par `private.fn_rgpd_effacer_pieces_soignant` (corps LIVE, 10/12/2026) ; la demande
     de suppression par e-mail annoncée par `/supprimer-mon-compte` n'a pas de voie serveur
-    outillée. À outiller ou à verrouiller.
+    outillée. « Effacés à la suppression du compte » ne vaut donc que pour la suppression faite
+    depuis l'application. Ces voies ne sont pas verrouillées (principe « un gap connu reste
+    verrouillé ») : à outiller, ou à faire passer par l'effacement des pièces.
+15. **Décisions de qualification après internat** (constat du 10/12/2026, seconde revue fraîche de
+    la PR #1218) : `private.qualifications_medicales` garde, pour chaque décision prise par un
+    administrateur devant l'attestation de l'Ordre, `specialite_code`, `preuve_empreinte`
+    (empreinte du fichier, pas une copie), `decide_par`, `decide_le`, `motif` (texte libre de 20 à
+    1 000 caractères) et, en cas de révocation, `revoque_le`, `revoque_par`, `motif_revocation`.
+    La table n'a ni clé étrangère ni déclencheur ; aucune des quatre fonctions qui la citent
+    (`fn_admin_decider_qualification_medicale`, `fn_admin_revoquer_qualification_medicale`,
+    `fn_admin_lire_qualification_medicale`, `private.fn_qualification_medicale_actuelle`) n'efface
+    une ligne ni un motif, et ni `fn_supprimer_mon_compte` ni
+    `private.fn_rgpd_effacer_pieces_soignant` ne la citent : elle survit entière à la suppression
+    du compte, alors que la spécialité est retirée du profil. Les deux motifs sont aussi recopiés
+    dans le journal d'audit, immuable. Cette table manquait à l'inventaire du §6.2, qui range les
+    motifs des décisions de revue parmi les données effacées : un texte libre peut reprendre ce
+    qui est lu sur l'attestation. Conservation constatée, pas décidée : soit neutraliser les deux
+    motifs à la suppression (migration B9 à partir de la définition LIVE, avec une assertion dans
+    la suite SQL ; recommandé, par cohérence avec le §6.2), soit acter leur conservation. D'ici là,
+    la politique nomme cette décision dans la trace (« décision motivée correspondante », §6.7) ;
+    si les motifs sont neutralisés, retirer ces mots.
+16. **Autres champs du profil non vidés à la suppression** (relevés le 10/12/2026, non instruits) :
+    `telephone_en_attente_verification` et `etudiant_details` (texte déclaré par le soignant) ne
+    sont cités ni par les deux fonctions de suppression ni par les déclencheurs lus au point 13.
+    Ils relèvent des données d'identification, pas des pièces.
 
 ### 6.7 Texte utilisateur — politique de confidentialité alignée le 10/12/2026 (HARD STOP n°4)
 
@@ -464,7 +493,7 @@ page web `/confidentialite`) ne la reprennent pas.
 |---|---|---|---|
 | Ancien texte (jusqu'au 10/12/2026) | Documents professionnels | Durée de validité | 5 ans |
 | Nouveau texte, ligne 1 | Documents professionnels du Soignant (copies et informations lues sur le document, hors trace ci-dessous) | Pendant la durée du compte | Effacés à la suppression du compte |
-| Nouveau texte, ligne 2 | Trace de la vérification de ces documents (type de document, dates, résultat et qualification vérifiée, sans copie) | Pendant la durée du compte | 5 ans |
+| Nouveau texte, ligne 2 | Trace de la vérification de ces documents (type de document, dates, résultat, qualification vérifiée et décision motivée correspondante, sans copie) | Pendant la durée du compte | 5 ans |
 
 **Texte de départ.** La proposition du 28/11/2026 : « Documents professionnels (copies et
 informations lues sur le document) : pendant la durée du compte ; effacés à la suppression du
@@ -475,9 +504,10 @@ compte. Trace de la vérification (type de document, date, résultat, sans copie
 | Mots ajoutés ou changés | Ce que fait le serveur |
 |---|---|
 | « du Soignant », « de ces documents » | La suppression d'un compte établissement n'efface pas ses pièces (§6.6, point 12). La promesse d'effacement et la durée de 5 ans ne valent que pour le compte soignant. |
-| « hors trace ci-dessous » | Tout ce qui est lu sur une pièce n'est pas effacé : les dates de validité restent sur la ligne de la pièce (décision du §6.2), et neuf champs du profil restent pour une licence de remplacement ou une attestation de scolarité (§6.6, point 13). |
+| « hors trace ci-dessous » | Tout ce qui est lu sur une pièce n'est pas effacé : les dates de validité restent sur la ligne de la pièce (décision du §6.2), onze champs du profil restent pour une licence de remplacement ou une attestation de scolarité (§6.6, point 13), et la décision de qualification après internat reste entière (§6.6, point 15). |
 | « dates » au pluriel | La trace garde les dates de dépôt, de vérification et de validité. |
-| « résultat et qualification vérifiée » | La trace garde le statut de vérification et, pour une licence de remplacement ou une attestation de scolarité, ce que la vérification a établi : spécialité et validité de la licence, formation, année validée, profession autorisée. |
+| « résultat, qualification vérifiée » | La trace garde le statut de vérification et ce que la vérification a établi : spécialité et validité de la licence de remplacement, formation, année validée, profession autorisée, statut d'étudiant ou d'interne, spécialité reconnue après internat. |
+| « et décision motivée correspondante » | Pour la qualification après internat, le serveur garde la décision de l'administrateur : date, auteur, empreinte du justificatif, motif en texte libre, révocation éventuelle et son motif (§6.6, point 15). |
 
 Autres adaptations, de forme : la phrase est répartie sur deux lignes du tableau, et la trace
 reçoit la même durée active que la pièce dont elle est issue. La date de mise à jour affichée par
@@ -501,11 +531,19 @@ pièces du soignant sont effacées à la suppression du compte ; seule la trace 
   jours) et l'edge `purge-stockage-rgpd` est déployée.
 - Effacé dans la transaction, sur la ligne de la pièce : `nom_fichier`, `libelle`, `motif_rejet`,
   `resultat_ia`, `nom_extrait_ia`, `prenom_extrait_ia`, `coherence_nom`, `score_confiance_ia`,
-  `s3_version_id`, `verification_attempt_id`. Effacé sur le profil, parmi ce qu'une pièce y avait
-  recopié : date et lieu de naissance, sexe, IBAN.
-- Gardé (la « trace ») : sur la ligne de la pièce, type, statut de vérification, dates de dépôt,
-  de vérification et de validité, vérificateur, type et taille du fichier, révocation éventuelle ;
-  sur le profil anonymisé, les neuf champs du §6.6, point 13.
+  `s3_version_id`, `verification_attempt_id`. Effacé sur le profil, parmi ce qu'une pièce ou une
+  vérification y avait posé : date et lieu de naissance, sexe, IBAN, noms et profession des
+  annuaires RPPS et ADELI, spécialité, détail de cohérence d'identité, preuves du SIRET (§6.6,
+  point 13).
+- Gardé (la « trace »), inventaire fait le 10/12/2026 sur les colonnes du profil et sur les tables
+  liées à une pièce que les deux fonctions de suppression ne citent pas :
+  - sur la ligne de la pièce : type, statut de vérification, dates de dépôt, de vérification et de
+    validité, vérificateur, type et taille du fichier, révocation éventuelle ;
+  - sur le profil anonymisé : les onze champs du §6.6, point 13 ;
+  - dans `private.qualifications_medicales` : la décision de qualification après internat, motifs
+    compris (§6.6, point 15).
+- Le journal d'audit, immuable, garde ses propres entrées (dont les motifs du point 15) : il a sa
+  ligne dans le même tableau de la politique (« Journaux d'audit | — | 5 ans »).
 - Aucun compte soignant n'est supprimé en production à cette date : les files de purge sont vides.
 
 **Deux précisions que le texte ne détaille pas**, sans le contredire :
@@ -518,7 +556,14 @@ pièces du soignant sont effacées à la suppression du compte ; seule la trace 
 
 **Ce que le texte ne couvre pas** : les pièces de vérification d'un établissement, dont le sort à
 la suppression du compte reste à décider (§6.6, point 12). La politique n'en disait rien d'exact
-avant ; elle n'en dit rien après.
+avant ; elle n'en dit rien après. Et il ne vaut que pour la suppression faite depuis
+l'application (§6.6, point 14).
+
+**Force des sources.** « Effacés à la suppression du compte » et le contenu de la trace décrivent
+le serveur. « 5 ans » est un *choix de conformité Jolene* (§6.2 : preuve de la vérification si une
+mise en relation est contestée, durée de la prescription de C. civ. 2224), pas une durée imposée
+par un texte. Décrire ce que le serveur garde ne décide pas qu'il doit le garder : les points 13
+et 15 du §6.6 restent des décisions à prendre.
 
 Décision prise par Claude sur délégation explicite de la fondatrice du 10/12/2026 (« Prends toutes
 les décisions »), dans la continuité de celle du 24/11/2026 (« t'as mon go pour tout faire et tout
@@ -536,9 +581,11 @@ sources à l'appui ; aucune règle de droit nouvelle, ni contrat ni CGU modifié
 | Verrou docs santé (VACCINATIONS/MEDECINE_TRAVAIL) | Fait | Dev (trigger) | ✅ Verrouillé |
 | ARRET_MALADIE : attestation sur l'honneur + verrou | Fait (10/07/2026) | Produit + Dev | ✅ Livré — migration 20260710090000 (§1.4) |
 | Suppression compte soignant : fichiers et noms lus par l'IA effacés | Fait (28/11/2026) | Dev | ✅ Migrations 20261128140000 et 20261128140100 (§6) |
-| Politique de confidentialité, ligne « Documents professionnels » | Fait (10/12/2026) | HARD STOP n°4, sur délégation du 10/12/2026 | ✅ Alignée sur le serveur (§6.7) |
+| Politique de confidentialité, ligne « Documents professionnels » | PR #1218, texte daté du 10/12/2026 | HARD STOP n°4, sur délégation du 10/12/2026 | Alignée sur le serveur (§6.7) |
 | Purge à 5 ans de la trace de vérification des pièces | Avant décembre 2031 | Dev | À faire (§6.6, point 2 ; §6.7) |
 | Suppression compte établissement : pièces de vérification non effacées | À décider | Décision + Dev (B9) | À faire (§6.6, point 12) |
-| Suppression compte soignant : neuf champs de licence et de scolarité gardés sur le profil | À décider | Décision + Dev (B9) | À faire (§6.6, point 13) |
+| Suppression compte soignant : onze champs de licence et de scolarité gardés sur le profil | À décider | Décision + Dev (B9) | À faire (§6.6, point 13) |
+| Suppression compte soignant : décisions de qualification après internat gardées, motifs compris | À décider | Décision + Dev (B9) | À faire (§6.6, point 15) |
+| Suppressions hors du parcours de l'application : pièces non effacées, voie par e-mail non outillée | À planifier | Dev (B9) | À faire, non verrouillé (§6.6, point 14) |
 | Purge des inactifs : réalignement avant planification | Avant planification | Dev + décision | Verrouillée (§6.5) |
 | Nom d'objet opaque à l'upload (audit immuable) | À planifier | Dev web + iOS | À faire (§6.6) |
