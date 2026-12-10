@@ -390,7 +390,10 @@ d'inactivité par une décision documentée.
    `DOCUMENT_VERIFICATION_AUTO` contient le chemin Storage, dont le nom de fichier d'origine
    (horodatage suivi du nom choisi par le soignant). Non effaçable (journal immuable) ; correctif à
    la source : nom d'objet opaque à l'upload (web et iOS).
-2. **Traces de vérification et profils anonymisés** : purge à 5 ans non automatisée.
+2. **Traces de vérification et profils anonymisés** : purge à 5 ans non automatisée. Le journal
+   d'audit n'a pas de purge non plus, et ne peut pas en avoir tant que ses trois déclencheurs
+   refusent toute suppression (point 17) : la durée de 5 ans que la politique de confidentialité
+   lui donne (art. 4 et art. 5) reste à outiller.
 3. **Quatorze autres actions d'audit** écrites par des fonctions LIVE sont absentes du CHECK
    (`BULLETIN_PAIE_EMIS`, `CADRE_ETUDIANT_AS_CONFIRME`, `COMPTE_LEVEE_SUSPENSION`, `COMPTE_SUSPENDU`,
    `CONDITIONS_SCOLARITE_CONFIRMEES`, `LITIGE_ADMIN_TRANCHE`, `MEDIATION_OUVERTE`,
@@ -443,8 +446,9 @@ d'inactivité par une décision documentée.
     `internat_medical_identifie` en dérive et ne revient jamais à faux
     (`private.fn_identifier_parcours_interne`). Ni `fn_supprimer_mon_compte` ni
     `private.fn_rgpd_effacer_pieces_soignant` ne vident ces onze champs : ils restent sur le profil
-    anonymisé. Le reste de ce qu'une pièce ou une vérification a posé sur le profil est bien effacé
-    à la suppression : date et lieu de naissance, sexe et IBAN par `fn_supprimer_mon_compte` ; noms
+    anonymisé. Les autres informations lues sur une pièce ou renvoyées par une vérification et
+    posées sur le profil sont bien effacées à la suppression (les états du profil qui en découlent
+    sont au point 16) : date et lieu de naissance, sexe et IBAN par `fn_supprimer_mon_compte` ; noms
     et profession renvoyés par les annuaires RPPS et ADELI, spécialité, détail de cohérence
     d'identité par `fn_invalider_preuves_identite_sur_changement` (le nom et le prénom changent) ;
     preuves de la vérification du SIRET par `fn_proteger_verification_siret_liberal`. Le tableau du
@@ -487,7 +491,10 @@ d'inactivité par une décision documentée.
     `otps_telephone` (numéro de téléphone), `parcours_inscription` et `parcours_liberal_soignants`
     ne sont pas citées non plus ; `sms_envoyes` perd le numéro et le lien au soignant mais garde
     `contenu`. Elles relèvent de la ligne « Données d'identification » de la politique, pas des
-    pièces.
+    pièces. Des états du profil posés par la vérification du SIRET ou par le parcours ne sont pas
+    non plus remis à leur valeur de départ (`statut_liberal`, `date_passage_liberal`, `code_ape`,
+    `type_exercice`, `type_contrat`, `nir_verifie`) : ce sont des états, pas des informations lues
+    sur une pièce.
 17. **Journal d'audit : informations d'une pièce écrites lors d'une revue manuelle** (constat du
     10/12/2026, même revue). Le journal est immuable (`dec_audit_immuable`,
     `dec_proteger_audit_delete`, `dec_proteger_audit_update`) et la suppression du compte n'y fait
@@ -509,10 +516,11 @@ d'inactivité par une décision documentée.
     La suite SQL de la suppression ne le voit pas : elle ne relit que les entrées d'audit
     rattachées au soignant, pas à ses pièces. L'article 4 de la politique de confidentialité
     (« Seules les métadonnées administratives (qui a fait quoi, quand, depuis où) sont
-    enregistrées ») est donc inexact pour ces entrées. Deux voies, à décider : ne plus écrire ces
-    valeurs dans le journal (migration B9 à partir de la définition LIVE ; recommandé ; les entrées
-    déjà écrites ne se corrigent pas), ou aligner l'article 4 (HARD STOP n°4). D'ici là, la ligne
-    « Documents professionnels » de la politique exclut nommément les journaux d'audit (§6.7).
+    enregistrées ») est donc inexact pour ces entrées. Deux voies, qui ne s'excluent pas : ne plus
+    écrire ces valeurs dans le journal (migration B9 à partir de la définition LIVE ; recommandé),
+    et aligner l'article 4 (HARD STOP n°4), puisque les entrées déjà écrites ne se corrigent pas.
+    D'ici là, la ligne « Documents professionnels » de la politique exclut nommément les journaux
+    d'audit (§6.7).
 
 ### 6.7 Texte utilisateur — politique de confidentialité alignée le 10/12/2026 (HARD STOP n°4)
 
@@ -598,8 +606,11 @@ l'application (§6.6, point 14).
 le serveur. « 5 ans » est un *choix de conformité Jolene* (§6.2 : preuve de la vérification si une
 mise en relation est contestée, durée de la prescription de C. civ. 2224), pas une durée imposée
 par un texte. Décrire ce que le serveur garde ne décide pas qu'il doit le garder : les points 13,
-15 et 17 du §6.6 restent des décisions à prendre. Si le serveur est corrigé sur ces trois points,
-le texte peut revenir à la proposition du 28/11/2026, bornée au Soignant.
+15 et 17 du §6.6 restent des décisions à prendre. Si le serveur est corrigé, le texte se
+resserre d'autant : « et décision motivée correspondante » se retire si les motifs sont neutralisés
+(point 15) ; « qualification vérifiée » si les onze champs et la décision elle-même sont effacés
+(points 13 et 15). L'exclusion des journaux d'audit reste due tant que des entrées déjà écrites
+portent ces informations (point 17), et « dates » au pluriel reste exact dans tous les cas.
 
 Décision prise par Claude sur délégation explicite de la fondatrice du 10/12/2026 (« Prends toutes
 les décisions »), dans la continuité de celle du 24/11/2026 (« t'as mon go pour tout faire et tout
