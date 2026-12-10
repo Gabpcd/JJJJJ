@@ -19,8 +19,13 @@ export const SEED_SHA256='57dd7f97e8cc7c0996a108abe51c62cbdf5a0218e775ddb14558c9
 // migration 20261128150000 (four public routines, no trigger, no column) reached the staging through
 // a PR bootstrap. Provenance is traced by the CI logs between two witness reads, not by a
 // reconstruction (doc limits). Triggers and columns keep the 2026-12-09 values.
+// Second review 2026-12-10, same doc, « Second recalage du 10 décembre 2026 »: routines and triggers
+// repinned after the main migrations 20261210110000 (two public routines and one trigger added),
+// 20261210200000 (one public routine redefined) and 20261210200100 (data only) reached the staging
+// through two PR bootstraps. 20261210210000 is not in this pin: no bootstrap had applied it yet.
+// Provenance is traced by the CI logs between two witness reads (doc limits). Columns unchanged.
 // No automatic repin: the next staging migration is refused until a new review.
-export const REVIEWED_CATALOGUE=Object.freeze({routines:'55bdaa1c5c92cef47b419a183b709bfe',triggers:'709edc8129a153cb20cd34b35815907f',columns:'79d1a31741f690a651a66f1abce9f767'});
+export const REVIEWED_CATALOGUE=Object.freeze({routines:'df8960642e8e076993ef69cdf3bc127c',triggers:'db77cfc764c59df58acedfca716b6dca',columns:'79d1a31741f690a651a66f1abce9f767'});
 const ROOT=fileURLToPath(new URL('../../',import.meta.url));
 const ENDPOINT=`https://api.supabase.com/v1/projects/${PROJECT}/database/query`;
 const sha=value=>createHash('sha256').update(value).digest('hex');

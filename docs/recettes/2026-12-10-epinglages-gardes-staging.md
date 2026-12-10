@@ -38,7 +38,7 @@ sur le staging en dehors des jobs de CI.
 | Garde | Ce qu'elle épingle | Restauration | Refus avant ce lot | Décision |
 |---|---|---|---|---|
 | `staging-delete-account-safety.mjs` (workflow `staging-comptes`) | version, identifiant et empreinte de `delete-account`, catalogue | **casse**, observé le 9/12 | anonyme | fait par #1216 : `DELETE_ACCOUNT_SAFETY_*` et diagnostic par champ |
-| `connect-test-fixture-rollback.mjs` (témoin du seed Connect) | trois md5 : routines de `public` et `private` ; triggers et colonnes de `public`, `private`, `auth`, `storage` | **casse**, observé le 9/12 (run `48159576988`) ; refuse aussi après toute migration qui touche une fonction, observé le 10/12 (run `48540988544`) | `STAGING_PREFLIGHT_REFUSED`, le même code pour les trois épinglages, les canaux fermés et la cohorte | **durci ici** : le code est suivi du contrôle refusé ; empreinte des routines recalée le 10/12 après revue |
+| `connect-test-fixture-rollback.mjs` (témoin du seed Connect) | trois md5 : routines de `public` et `private` ; triggers et colonnes de `public`, `private`, `auth`, `storage` | **casse**, observé le 9/12 (run `48159576988`) ; refuse aussi après toute migration qui touche une fonction ou un trigger, observé deux fois le 10/12 (runs `48540988544` et `48600831120`) | `STAGING_PREFLIGHT_REFUSED`, le même code pour les trois épinglages, les canaux fermés et la cohorte | **durci ici** : le code est suivi du contrôle refusé ; empreintes des routines, puis des routines et des triggers, recalées le 10/12 après revue |
 | `contrat-v11-sql-proof.mjs` (preuve du draft contrat v1.1) | md5 de 29 tables et 52 fonctions, dont `auth.users`, `storage.buckets`, `storage.objects` ; absence de `storage.prefixes` | **refuse aujourd'hui**, observé le 10/12 dans #1220 : sept objets en écart, dont quatre gérés par la plateforme | `catalogue_divergent`, sans nom d'objet | durcissement écrit dans #1220, **non livrable seul** (voir plus bas) |
 | `paiements-staging-installed.mjs` | sha256 des sept migrations PR1063 et leurs `statements` | ne casse pas (registre restauré tel quel) | inerte : imprimait « unrecognized » sans lire le staging | **réécrit ici** : `PAIEMENTS_INSTALLED_*` et état par version |
 | `check-staging-migration-base.mjs` | aucune empreinte : compare le registre aux fichiers de la base | ne casse pas | codes propres | rien à faire |
@@ -71,6 +71,14 @@ routines (run `48540988544`). La revue et le recalage sont dans
 10 décembre 2026 » : une migration de main, quatre routines, aucun trigger ;
 provenance tracée par les journaux de CI entre deux lectures du témoin, sans
 reconstruction.
+
+**Second usage, le même jour.** Deux bootstraps ont ensuite appliqué au staging
+`20261210110000` (#1223), puis `20261210200000` et `20261210200100` (#1225).
+Le témoin a refusé les routines et les triggers (run `48600831120`) : deux
+routines et un trigger ajoutés, une routine redéfinie, aucune colonne. La revue
+est dans le même document, « Second recalage du 10 décembre 2026 ».
+`20261210210000` (#1227), mergée ensuite, n'était pas encore appliquée : le
+verrou se périmera au prochain bootstrap qui l'appliquera.
 
 Ce que cet épisode montre : ce verrou ne casse pas seulement à une
 restauration. L'empreinte des routines change à chaque migration qui ajoute,
@@ -158,7 +166,8 @@ ces recettes sont reprises. Elles ne bloquent aucune PR.
    `docs/recettes/2026-12-09-recalage-catalogue-connect.sql`). Empreinte
    `routines` seule changée : chercher d'abord la migration de main appliquée
    par un bootstrap depuis le dernier passage vert du témoin (précédent du
-   10 décembre, même document).
+   10 décembre, même document). Un trigger ajouté par une migration de main
+   relève de la même chaîne des journaux (second précédent du 10 décembre).
 4. `PAIEMENTS_INSTALLED_MIGRATIONS_ABSENTES` ou `…_STATEMENTS_CHANGED` : le
    registre n'a pas été restauré tel quel. Ne rien rejouer avant d'avoir compris.
    La garde précède le bootstrap et le bloque : sur un staging reconstruit sans
