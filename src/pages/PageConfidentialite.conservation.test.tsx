@@ -25,7 +25,7 @@ it('décrit les pièces du Soignant comme le serveur les traite : effacées à l
   const lignes = lignesArticle5();
 
   expect(lignes).toContain(
-    'Documents professionnels du Soignant (copies et informations lues sur le document, hors trace ci-dessous) | Pendant la durée du compte | Effacés à la suppression du compte',
+    "Documents professionnels du Soignant (copies et informations lues sur le document, hors trace et journaux d'audit ci-dessous) | Pendant la durée du compte | Effacés à la suppression du compte",
   );
   expect(lignes).toContain(
     'Trace de la vérification de ces documents (type de document, dates, résultat, qualification vérifiée et décision motivée correspondante, sans copie) | Pendant la durée du compte | 5 ans',
@@ -45,13 +45,17 @@ it("ne promet plus une conservation calée sur la validité de la pièce ni un a
   expect(lignes.filter((l) => l.startsWith('Documents professionnels'))).toHaveLength(1);
 });
 
-it("ne promet l'effacement que pour les pièces du Soignant, et pas pour ce que la trace garde", () => {
+it("ne promet l'effacement que pour les pièces du Soignant, et pas pour ce que gardent la trace et les journaux d'audit", () => {
   const lignes = lignesArticle5();
   const pieces = lignes.find((l) => l.startsWith('Documents professionnels')) ?? '';
   const trace = lignes.find((l) => l.startsWith('Trace de la vérification')) ?? '';
 
   expect(pieces).toContain('du Soignant');
-  expect(pieces).toContain('hors trace ci-dessous');
+  expect(pieces).toContain("hors trace et journaux d'audit ci-dessous");
+  // Les deux exceptions nommées ont bien leur ligne plus bas dans le même tableau.
+  const rang = lignes.indexOf(pieces);
+  expect(lignes.findIndex((l) => l.startsWith('Trace de la vérification'))).toBeGreaterThan(rang);
+  expect(lignes.findIndex((l) => l.startsWith("Journaux d'audit"))).toBeGreaterThan(rang);
   expect(trace).toContain('de ces documents');
   expect(trace).toContain('dates, résultat, qualification vérifiée et décision motivée correspondante');
 });

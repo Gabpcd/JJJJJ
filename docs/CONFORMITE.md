@@ -338,7 +338,7 @@ sur ces deux artefacts uniquement, puis merge + cascade section D.
 | Numéro de DPAE sur la mission | **Conservé** avec la mission (inchangé) | déclaration faite par l'employeur (L1221-10) ; Jolene ne garde que la référence, art. 17.3 e | comme la mission |
 | Copies de bulletins de paie (bucket `copies-bulletins-paie`, déposées par l'établissement) | Inchangées, **hors périmètre** | à instruire (§6.6) | — |
 | Alertes de fraude au pointage et revues de suspension (file de revue manuelle) | **Conservées** (inchangé) | art. 17.3 e : preuve en cas de litige | comme le litige |
-| Journal d'audit | **Conservé, immuable** | art. 17.3 e ; identifiants pseudonymes, compteurs, noms de champs (exception relevée §6.6) | jusqu'à 5 ans (politique de confidentialité, art. 4) |
+| Journal d'audit | **Conservé, immuable** | art. 17.3 e ; identifiants pseudonymes, compteurs, noms de champs (exceptions relevées §6.6, points 1 et 17) | jusqu'à 5 ans (politique de confidentialité, art. 4) |
 
 Un fichier du préfixe du soignant hors des dossiers connus, ou un chemin de pièce saisi hors de ce
 préfixe, n'est **jamais effacé à l'aveugle** : il est conservé et une alerte CRITICAL
@@ -462,8 +462,10 @@ d'inactivité par une décision documentée.
 15. **Décisions de qualification après internat** (constat du 10/12/2026, seconde revue fraîche de
     la PR #1218) : `private.qualifications_medicales` garde, pour chaque décision prise par un
     administrateur devant l'attestation de l'Ordre, `specialite_code`, `preuve_empreinte`
-    (empreinte du fichier, pas une copie), `decide_par`, `decide_le`, `motif` (texte libre de 20 à
-    1 000 caractères) et, en cas de révocation, `revoque_le`, `revoque_par`, `motif_revocation`.
+    (empreinte SHA-256 de l'état du profil et de la ligne de la pièce au moment de la décision,
+    `private.fn_empreinte_qualification` ; pas une copie, ni l'empreinte du fichier), `decide_par`,
+    `decide_le`, `motif` (texte libre de 20 à 1 000 caractères) et, en cas de révocation,
+    `revoque_le`, `revoque_par`, `motif_revocation`.
     La table n'a ni clé étrangère ni déclencheur ; aucune des quatre fonctions qui la citent
     (`fn_admin_decider_qualification_medicale`, `fn_admin_revoquer_qualification_medicale`,
     `fn_admin_lire_qualification_medicale`, `private.fn_qualification_medicale_actuelle`) n'efface
@@ -473,14 +475,44 @@ d'inactivité par une décision documentée.
     dans le journal d'audit, immuable. Cette table manquait à l'inventaire du §6.2, qui range les
     motifs des décisions de revue parmi les données effacées : un texte libre peut reprendre ce
     qui est lu sur l'attestation. Conservation constatée, pas décidée : soit neutraliser les deux
-    motifs à la suppression (migration B9 à partir de la définition LIVE, avec une assertion dans
-    la suite SQL ; recommandé, par cohérence avec le §6.2), soit acter leur conservation. D'ici là,
+    motifs à la suppression et cesser de les recopier dans le journal d'audit, où ils ne peuvent
+    plus être retirés (migration B9 à partir de la définition LIVE, avec une assertion dans la
+    suite SQL ; recommandé, par cohérence avec le §6.2), soit acter leur conservation. D'ici là,
     la politique nomme cette décision dans la trace (« décision motivée correspondante », §6.7) ;
-    si les motifs sont neutralisés, retirer ces mots.
-16. **Autres champs du profil non vidés à la suppression** (relevés le 10/12/2026, non instruits) :
-    `telephone_en_attente_verification` et `etudiant_details` (texte déclaré par le soignant) ne
-    sont cités ni par les deux fonctions de suppression ni par les déclencheurs lus au point 13.
-    Ils relèvent des données d'identification, pas des pièces.
+    si les motifs sont neutralisés dans la table, retirer ces mots.
+16. **Autres données d'identification non effacées à la suppression** (relevées le 10/12/2026, non
+    instruites) : sur le profil, `telephone_en_attente_verification` et `etudiant_details` (texte
+    déclaré par le soignant) ne sont cités ni par les deux fonctions de suppression ni par les
+    déclencheurs lus au point 13 ; les tables `emails_envoyes` (adresse du destinataire),
+    `otps_telephone` (numéro de téléphone), `parcours_inscription` et `parcours_liberal_soignants`
+    ne sont pas citées non plus ; `sms_envoyes` perd le numéro et le lien au soignant mais garde
+    `contenu`. Elles relèvent de la ligne « Données d'identification » de la politique, pas des
+    pièces.
+17. **Journal d'audit : informations d'une pièce écrites lors d'une revue manuelle** (constat du
+    10/12/2026, même revue). Le journal est immuable (`dec_audit_immuable`,
+    `dec_proteger_audit_delete`, `dec_proteger_audit_update`) et la suppression du compte n'y fait
+    que des insertions : ce qui y est écrit reste. Or il ne contient pas que des identifiants
+    pseudonymes, des compteurs et des noms de champs (ligne « Journal d'audit » du §6.2). Relevé non
+    exhaustif des écrivains :
+    - `fn_admin_moderer_document_internal_20260810` (corps LIVE, md5
+      `a7202351ae742b236aa4c08360a2df08`), appelée quand un administrateur valide ou rejette une
+      pièce : l'entrée `MODERATION_DOCUMENT` porte, à la validation, `champs_confirmes` (nom et
+      prénom lus sur la pièce, date de naissance, numéro professionnel, quatre derniers caractères
+      de l'IBAN, dates d'émission et d'expiration, profession, formation, année validée, spécialité
+      de la licence) et `override_raison` en texte libre ; au rejet, le motif en texte libre ; dans
+      les deux cas un `snapshot` avec le nom, le prénom et la date de naissance du profil, le motif
+      du rejet précédent et la clé de stockage ;
+    - `fn_verifier_coherence_documents` : l'entrée `COHERENCE_DOCUMENTS_ALERTE` porte le nom et le
+      prénom du profil ;
+    - les deux motifs du point 15 et le chemin de fichier du point 1.
+
+    La suite SQL de la suppression ne le voit pas : elle ne relit que les entrées d'audit
+    rattachées au soignant, pas à ses pièces. L'article 4 de la politique de confidentialité
+    (« Seules les métadonnées administratives (qui a fait quoi, quand, depuis où) sont
+    enregistrées ») est donc inexact pour ces entrées. Deux voies, à décider : ne plus écrire ces
+    valeurs dans le journal (migration B9 à partir de la définition LIVE ; recommandé ; les entrées
+    déjà écrites ne se corrigent pas), ou aligner l'article 4 (HARD STOP n°4). D'ici là, la ligne
+    « Documents professionnels » de la politique exclut nommément les journaux d'audit (§6.7).
 
 ### 6.7 Texte utilisateur — politique de confidentialité alignée le 10/12/2026 (HARD STOP n°4)
 
@@ -492,7 +524,7 @@ page web `/confidentialite`) ne la reprennent pas.
 | | Catégorie de données | Durée active | Archivage |
 |---|---|---|---|
 | Ancien texte (jusqu'au 10/12/2026) | Documents professionnels | Durée de validité | 5 ans |
-| Nouveau texte, ligne 1 | Documents professionnels du Soignant (copies et informations lues sur le document, hors trace ci-dessous) | Pendant la durée du compte | Effacés à la suppression du compte |
+| Nouveau texte, ligne 1 | Documents professionnels du Soignant (copies et informations lues sur le document, hors trace et journaux d'audit ci-dessous) | Pendant la durée du compte | Effacés à la suppression du compte |
 | Nouveau texte, ligne 2 | Trace de la vérification de ces documents (type de document, dates, résultat, qualification vérifiée et décision motivée correspondante, sans copie) | Pendant la durée du compte | 5 ans |
 
 **Texte de départ.** La proposition du 28/11/2026 : « Documents professionnels (copies et
@@ -504,10 +536,11 @@ compte. Trace de la vérification (type de document, date, résultat, sans copie
 | Mots ajoutés ou changés | Ce que fait le serveur |
 |---|---|
 | « du Soignant », « de ces documents » | La suppression d'un compte établissement n'efface pas ses pièces (§6.6, point 12). La promesse d'effacement et la durée de 5 ans ne valent que pour le compte soignant. |
-| « hors trace ci-dessous » | Tout ce qui est lu sur une pièce n'est pas effacé : les dates de validité restent sur la ligne de la pièce (décision du §6.2), onze champs du profil restent pour une licence de remplacement ou une attestation de scolarité (§6.6, point 13), et la décision de qualification après internat reste entière (§6.6, point 15). |
+| « hors trace […] ci-dessous » | Tout ce qui est lu sur une pièce n'est pas effacé : les dates de validité restent sur la ligne de la pièce (décision du §6.2), onze champs du profil restent pour une licence de remplacement ou une attestation de scolarité (§6.6, point 13), et la décision de qualification après internat reste entière (§6.6, point 15). |
 | « dates » au pluriel | La trace garde les dates de dépôt, de vérification et de validité. |
 | « résultat, qualification vérifiée » | La trace garde le statut de vérification et ce que la vérification a établi : spécialité et validité de la licence de remplacement, formation, année validée, profession autorisée, statut d'étudiant ou d'interne, spécialité reconnue après internat. |
-| « et décision motivée correspondante » | Pour la qualification après internat, le serveur garde la décision de l'administrateur : date, auteur, empreinte du justificatif, motif en texte libre, révocation éventuelle et son motif (§6.6, point 15). |
+| « et décision motivée correspondante » | Pour la qualification après internat, le serveur garde la décision de l'administrateur : date, auteur, empreinte de l'état vérifié, motif en texte libre, révocation éventuelle et son motif (§6.6, point 15). |
+| « et journaux d'audit » | Le journal d'audit est immuable et la suppression n'y retire rien. Quand un administrateur a validé ou rejeté une pièce à la main, l'entrée garde ce qu'il a confirmé sur la pièce (nom, prénom, date de naissance, numéro professionnel, dates, formation) et ses motifs (§6.6, point 17). Les journaux ont leur ligne plus bas dans le même tableau (« Journaux d'audit | — | 5 ans »). |
 
 Autres adaptations, de forme : la phrase est répartie sur deux lignes du tableau, et la trace
 reçoit la même durée active que la pièce dont elle est issue. La date de mise à jour affichée par
@@ -542,8 +575,10 @@ pièces du soignant sont effacées à la suppression du compte ; seule la trace 
   - sur le profil anonymisé : les onze champs du §6.6, point 13 ;
   - dans `private.qualifications_medicales` : la décision de qualification après internat, motifs
     compris (§6.6, point 15).
-- Le journal d'audit, immuable, garde ses propres entrées (dont les motifs du point 15) : il a sa
-  ligne dans le même tableau de la politique (« Journaux d'audit | — | 5 ans »).
+- Le journal d'audit, immuable, n'est pas touché par la suppression : il garde ce qui y a été
+  écrit, dont des informations lues sur une pièce quand un administrateur l'a validée ou rejetée à
+  la main, et les motifs du point 15 (§6.6, point 17). Le texte l'exclut nommément ; il a sa ligne
+  dans le même tableau de la politique (« Journaux d'audit | — | 5 ans »).
 - Aucun compte soignant n'est supprimé en production à cette date : les files de purge sont vides.
 
 **Deux précisions que le texte ne détaille pas**, sans le contredire :
@@ -562,8 +597,9 @@ l'application (§6.6, point 14).
 **Force des sources.** « Effacés à la suppression du compte » et le contenu de la trace décrivent
 le serveur. « 5 ans » est un *choix de conformité Jolene* (§6.2 : preuve de la vérification si une
 mise en relation est contestée, durée de la prescription de C. civ. 2224), pas une durée imposée
-par un texte. Décrire ce que le serveur garde ne décide pas qu'il doit le garder : les points 13
-et 15 du §6.6 restent des décisions à prendre.
+par un texte. Décrire ce que le serveur garde ne décide pas qu'il doit le garder : les points 13,
+15 et 17 du §6.6 restent des décisions à prendre. Si le serveur est corrigé sur ces trois points,
+le texte peut revenir à la proposition du 28/11/2026, bornée au Soignant.
 
 Décision prise par Claude sur délégation explicite de la fondatrice du 10/12/2026 (« Prends toutes
 les décisions »), dans la continuité de celle du 24/11/2026 (« t'as mon go pour tout faire et tout
@@ -587,5 +623,6 @@ sources à l'appui ; aucune règle de droit nouvelle, ni contrat ni CGU modifié
 | Suppression compte soignant : onze champs de licence et de scolarité gardés sur le profil | À décider | Décision + Dev (B9) | À faire (§6.6, point 13) |
 | Suppression compte soignant : décisions de qualification après internat gardées, motifs compris | À décider | Décision + Dev (B9) | À faire (§6.6, point 15) |
 | Suppressions hors du parcours de l'application : pièces non effacées, voie par e-mail non outillée | À planifier | Dev (B9) | À faire, non verrouillé (§6.6, point 14) |
+| Journal d'audit : informations d'une pièce écrites à la revue manuelle ; article 4 de la politique inexact pour ces entrées | À décider | Décision + Dev (B9) ou HARD STOP n°4 | À faire (§6.6, point 17) |
 | Purge des inactifs : réalignement avant planification | Avant planification | Dev + décision | Verrouillée (§6.5) |
 | Nom d'objet opaque à l'upload (audit immuable) | À planifier | Dev web + iOS | À faire (§6.6) |
