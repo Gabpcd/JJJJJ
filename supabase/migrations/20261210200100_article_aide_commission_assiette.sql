@@ -8,8 +8,10 @@
 -- exemple sans IFM ni ICP et arrondi à 31,87 € (le serveur arrondit à 31,88 €).
 -- Après : mots de l'article 2 des CGV, heures retenues, libellés déjà affichés
 -- par le détail financier et la facture (« honoraires bruts », « brut total
--- (base + IFM + ICP) »), exemple libéral et salarié recalculé avec les
--- arrondis de fn_calculer_financier_mission.
+-- (base + IFM + ICP) »). Aucune formule « heures × taux » énoncée comme règle
+-- (le serveur peut retenir un taux plafonné) : les chiffres sont un exemple
+-- aux hypothèses dites, recalculé avec les arrondis de
+-- fn_calculer_financier_mission.
 --
 -- Mise à jour par slug, sur la seule version lue en production le 10/12/2026
 -- (md5 8793e27b168b1f58ab5d53f75abb3b41). Idempotente : sans effet si le
@@ -58,11 +60,9 @@ La commission est calculée sur la base financière validée dans la Plateforme 
 
 Les heures retenues pour cette base sont, pauses exclues, le plus élevé du total des heures prévues et du total des heures pointées, sauf lorsque la résolution d'un litige fixe les heures.
 
-Dans le détail financier de la mission et sur la facture de commission, la base apparaît ainsi :
-- mission libérale : **honoraires bruts** (heures × taux horaire + majorations nuit / dimanche / férié) ;
-- mission salariée : **brut total (base + IFM + ICP)** : la base comprend les heures × taux horaire et les majorations, l'IFM vaut 10 % de la base, l'ICP 10 % de la base et de l'IFM.
+Dans le détail financier de la mission et sur la facture de commission, cette base apparaît sous le libellé **honoraires bruts** pour une mission libérale, et **brut total (base + IFM + ICP)** pour une mission salariée.
 
-Exemple : mission de 8 h à 25 €/h dont 2 h de nuit majorées de 25 %, au taux standard de 15 % HT.
+Exemple, avec ces hypothèses : 8 heures retenues à 25 €/h (taux appliqué sans plafond), dont 2 heures de nuit majorées de 25 %, au taux de commission standard de 15 % HT ; pour la mission salariée, une IFM de 10 % de la base et une ICP de 10 % de la base et de l'IFM.
 - Base = 8 × 25 + 2 × 25 × 25 % = 200 + 12,50 = **212,50 €**
 - Mission libérale : commission = 15 % × 212,50 € = **31,88 € HT**
 - Mission salariée : IFM = 21,25 € ; ICP = 10 % × (212,50 + 21,25) = 23,38 € ; brut total (base + IFM + ICP) = **257,13 €** ; commission = 15 % × 257,13 € = **38,57 € HT**
