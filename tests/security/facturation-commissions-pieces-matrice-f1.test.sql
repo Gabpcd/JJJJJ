@@ -175,7 +175,8 @@ DECLARE
     'fn_preparer_facture_commission_periode(uuid)',
     'fn_preparer_commission_complement_honoraires(uuid)',
     'fn_preparer_commission_remplacement_honoraires(uuid)',
-    'fn_preparer_avoir_commission_honoraires(uuid)'];
+    'fn_preparer_avoir_commission_honoraires(uuid)',
+    'dec_calculer_commission()'];
 BEGIN
   IF session_user NOT IN ('postgres','supabase_admin') OR auth.uid() IS NOT NULL
      OR EXISTS(SELECT 1 FROM cron.job WHERE active)
@@ -230,6 +231,27 @@ BEGIN
         WHERE signature=r.signature AND categorie='SERVICE_ONLY_REVOQUE' AND definition_md5=r.nouveau_corps;
       IF NOT FOUND THEN RAISE EXCEPTION 'F1 inventaire : registre historique non préparé'; END IF;
     END LOOP;
+    -- Successeur de dec_calculer_commission (20261210210000 : estimation des
+    -- missions non terminées, branche ELSIF ajoutée seule) : le corps rejoué
+    -- par les blocs historiques est reconstruit exactement en retirant cette
+    -- branche, puis restauré avec le reste par l'annulation JF174.
+    SELECT * INTO v_proc FROM pg_proc WHERE oid='public.dec_calculer_commission()'::regprocedure;
+    IF md5(v_proc.prosrc)='edc8b93134164873f5296f0ad87be617' THEN
+      IF strpos(v_proc.prosrc,E'    ELSIF NEW.statut IN (''OUVERTE''')=0
+        OR strpos(v_proc.prosrc,E'    END IF;\n    RETURN NEW;')=0
+      THEN RAISE EXCEPTION 'F1 inventaire : successeur commission illisible'; END IF;
+      v_previous:=left(v_proc.prosrc,strpos(v_proc.prosrc,E'    ELSIF NEW.statut IN (''OUVERTE''')-1)
+        ||substr(v_proc.prosrc,strpos(v_proc.prosrc,E'    END IF;\n    RETURN NEW;'));
+      IF md5(v_previous) IS DISTINCT FROM '2767aab47df4d531744cd751a4faed95'
+      THEN RAISE EXCEPTION 'F1 inventaire : prédécesseur commission non reconstruit'; END IF;
+      EXECUTE replace(pg_get_functiondef(v_proc.oid),v_proc.prosrc,v_previous);
+      IF md5(pg_get_functiondef(v_proc.oid)) IS DISTINCT FROM '4c0238a79c1e54e0b17ad55f89e35104'
+      THEN RAISE EXCEPTION 'F1 inventaire : définition commission historique inexacte'; END IF;
+      UPDATE private.security_definer_inventory SET definition_md5='2767aab47df4d531744cd751a4faed95'
+        WHERE signature='dec_calculer_commission()' AND categorie='SERVICE_ONLY_REVOQUE'
+          AND definition_md5='edc8b93134164873f5296f0ad87be617';
+      IF NOT FOUND THEN RAISE EXCEPTION 'F1 inventaire : registre commission non préparé'; END IF;
+    END IF;
     PERFORM pg_temp.f1_inventory_test();
     RAISE EXCEPTION 'F1_INVENTAIRE_SUCCESSEUR_ANNULATION' USING ERRCODE='JF174';
   EXCEPTION WHEN SQLSTATE 'JF174' THEN
@@ -242,7 +264,7 @@ BEGIN
     INTO v_after FROM private.security_definer_inventory i
     JOIN pg_proc p ON p.oid=to_regprocedure('public.'||i.signature)
     WHERE i.signature=ANY(v_signatures);
-  IF NOT v_rolled_back OR v_before IS NULL OR jsonb_array_length(v_before)<>4
+  IF NOT v_rolled_back OR v_before IS NULL OR jsonb_array_length(v_before)<>5
     OR v_after IS DISTINCT FROM v_before
   THEN RAISE EXCEPTION 'F1 inventaire : successeurs non restaurés intégralement'; END IF;
 END;
