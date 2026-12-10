@@ -26,7 +26,7 @@ const workflow = read('.github/workflows/validate-pr.yml');
 
 const EMPREINTES = {
   fn_calculer_financier_mission: { live: '0c3fc9261f2a8dfe16c8f62fe3dfa635', apres: 'e5f331d1f986b88e27e87334d3727d35' },
-  dec_calculer_commission: { live: '2767aab47df4d531744cd751a4faed95', apres: 'aec58df68a96484f75f5509c5e7cecc0' },
+  dec_calculer_commission: { live: '2767aab47df4d531744cd751a4faed95', apres: 'edc8b93134164873f5296f0ad87be617' },
   fn_trg_escrow_creer_a_confirmation: { live: '88a4ecdb05a9cde241be2725e48fe9db', apres: '101f4f7316e2708291777ef8ee3349ab' },
 };
 
@@ -121,6 +121,13 @@ test('commission : même taux et même formule avant et à la facturation', () =
   const commission = corps(sql, 'dec_calculer_commission');
   assert.match(commission, /ELSIF NEW\.statut IN \('OUVERTE', 'ASSIGNEE', 'EN_COURS'\)/);
   assert.match(commission, /NEW\.montant_commission_ht := ROUND\(NEW\.net_a_payer \* \(v_taux \/ 100\.0\), 2\);[\s\S]*NEW\.montant_commission_ht := ROUND\(NEW\.net_a_payer \* \(v_taux \/ 100\.0\), 2\);/);
+  // Avant le gel : le taux que fn_geler_mission_a_assignation figera (établissement, groupe, 15), pas taux_commission.
+  const branche = commission.slice(commission.indexOf("ELSIF NEW.statut IN ('OUVERTE'"));
+  assert.match(branche, /COALESCE\(e\.taux_commission_negocie, g\.taux_commission_negocie, 15\)/);
+  assert.match(branche, /LEFT JOIN groupes_sante g ON g\.id = e\.groupe_sante_id/);
+  assert.doesNotMatch(sansCommentaires(branche), /NEW\.taux_commission,|commission_defaut_pct/);
+  const gel = /Cascade taux commission : etab > groupe > 15[\s\S]*?v_taux_comm_resolved := 15;/.exec(read('supabase/schema/public.sql'));
+  assert.ok(gel, 'cascade du gel introuvable dans le dump : la branche OUVERTE/ASSIGNEE/EN_COURS doit la suivre');
   const escrow = corps(sql, 'fn_trg_escrow_creer_a_confirmation');
   assert.doesNotMatch(sansCommentaires(escrow), /montant_commission_ttc/, 'escrow recopié de la commission stockée');
   assert.match(escrow, /NEW\.taux_commission_fige,\s*v_etab\.taux_commission_negocie,/);
@@ -135,6 +142,11 @@ test('lignes stockées : non terminées seulement, tolérant, NOTICE sans identi
   assert.match(bloc, /UPDATE public\.missions SET taux_horaire_base = taux_horaire_base WHERE id = v_ligne\.id;/);
   assert.match(bloc, /EXCEPTION WHEN OTHERS THEN\s+v_refusees := v_refusees \+ 1;/);
   assert.doesNotMatch(bloc, /UPDATE public\.paiements_escrow/);
+  // Taux plafonné périmé hors de 6a : taux seul, ligne annulée si un montant bouge.
+  assert.match(bloc, /UPDATE public\.missions SET taux_rist_plafonne = taux_rist_plafonne WHERE id = v_ligne\.id;/);
+  assert.match(bloc, /RAISE EXCEPTION 'montant modifié' USING ERRCODE = 'P0C01';/);
+  assert.match(bloc, /WHEN SQLSTATE 'P0C01' THEN\s+v_taux_annulees := v_taux_annulees \+ 1;/);
+  assert.match(bloc, /% retenue\(s\), % corrigée\(s\)[^']*% inchangée\(s\), % refusée\(s\)/);
   for (const notice of bloc.matchAll(/RAISE NOTICE '(?:[^']|'')*'([^;]*);/g)) {
     assert.doesNotMatch(notice[1], /v_ligne\.id|\bid\b/, 'identifiant dans une NOTICE');
   }

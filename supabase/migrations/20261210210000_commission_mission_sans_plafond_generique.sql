@@ -23,8 +23,10 @@
 --      à appliquer les heures arbitrées d'un litige (jolene.heures_litige_override).
 --   2. dec_calculer_commission (dec_mission_zz_commission, md5 LIVE 2767aab47df4d531744cd751a4faed95) : branche
 --      TERMINEE / EN_COURS libéral inchangée ; une mission OUVERTE, ASSIGNEE ou EN_COURS reçoit en plus la
---      commission estimée sur le net que dec_calculer_finance_mission vient de calculer, avec le taux et la formule
---      de fn_calculer_financier_mission. Sans cela, une mise à jour qui change le net sans toucher les colonnes
+--      commission estimée sur le net que dec_calculer_finance_mission vient de calculer, avec la formule de
+--      fn_calculer_financier_mission et le taux figé, ou à défaut celui que fn_geler_mission_a_assignation figera
+--      (établissement, groupe, 15) : à l'assignation, la commission stockée est celle de l'escrow et de la
+--      facture, bien que ce déclencheur s'exécute avant trg_zz_geler_mission. Sans cela, une mise à jour qui change le net sans toucher les colonnes
 --      surveillées par zzzz (passage en ASSIGNEE d'un libéral : plus d'IFM ni d'ICP ; plafond public salarié posé à
 --      l'assignation) laissait une commission calculée sur un net périmé.
 --   3. fn_trg_escrow_creer_a_confirmation (md5 LIVE 88a4ecdb05a9cde241be2725e48fe9db) : commission_cents est
@@ -34,6 +36,8 @@
 -- Puis les missions OUVERTE, ASSIGNEE ou EN_COURS non facturées dont la commission stockée ne correspond pas au
 -- calcul (ou qui portent encore un taux plafonné par l'ancien déclencheur) sont recalculées par une mise à jour
 -- neutre, ligne par ligne, tolérante : un refus d'un déclencheur est compté et signalé par NOTICE, jamais bloquant.
+-- Les missions non terminées déjà facturées qui portent encore ce taux plafonné reçoivent le taux seul, sans aucun
+-- montant modifié (ligne annulée sinon). Comptes dans la NOTICE COMMISSION_PLAFOND_LIGNES.
 -- Aucune mission TERMINEE, EXPIREE ou annulée n'est touchée ; aucun escrow existant n'est modifié (compté seulement).
 --
 -- Catégorie B9 (paiements, escrow). Pas de BEGIN/COMMIT : la transaction appartient à l'outil de migration.
@@ -47,7 +51,7 @@ BEGIN
   FOR v_attendu IN
     SELECT * FROM (VALUES
       ('public.fn_calculer_financier_mission()', '0c3fc9261f2a8dfe16c8f62fe3dfa635', 'e5f331d1f986b88e27e87334d3727d35'),
-      ('public.dec_calculer_commission()', '2767aab47df4d531744cd751a4faed95', 'aec58df68a96484f75f5509c5e7cecc0'),
+      ('public.dec_calculer_commission()', '2767aab47df4d531744cd751a4faed95', 'edc8b93134164873f5296f0ad87be617'),
       ('public.fn_trg_escrow_creer_a_confirmation()', '88a4ecdb05a9cde241be2725e48fe9db', '101f4f7316e2708291777ef8ee3349ab')
     ) AS t(signature, avant, apres)
   LOOP
@@ -234,15 +238,20 @@ BEGIN
     ELSIF NEW.statut IN ('OUVERTE', 'ASSIGNEE', 'EN_COURS')
        AND NEW.net_a_payer IS NOT NULL THEN
         -- Mission non terminée : la commission stockée suit le net que
-        -- dec_calculer_finance_mission vient de calculer (taux et formule de
-        -- fn_calculer_financier_mission), pour annoncer ce que la facture
-        -- reprendra sur ce même net. Les protections qui remettent les montants
+        -- dec_calculer_finance_mission vient de calculer (même formule que
+        -- fn_calculer_financier_mission). Taux : le taux figé s'il existe,
+        -- sinon le taux que fn_geler_mission_a_assignation figera (établissement,
+        -- puis groupe, puis 15). Ce déclencheur s'exécute avant trg_zz_geler_mission :
+        -- à l'assignation, il prend donc déjà le taux qui sera figé, celui de
+        -- l'escrow et de la facture. Les protections qui remettent les montants
         -- à leur valeur précédente s'exécutent après ce déclencheur.
         v_taux := COALESCE(
             NEW.taux_commission_fige,
-            NEW.taux_commission,
-            (SELECT e.taux_commission_negocie FROM etablissements e WHERE e.id = NEW.etablissement_id),
-            public.fn_param_num('commission_defaut_pct', 15)
+            (SELECT COALESCE(e.taux_commission_negocie, g.taux_commission_negocie, 15)
+               FROM etablissements e
+               LEFT JOIN groupes_sante g ON g.id = e.groupe_sante_id
+              WHERE e.id = NEW.etablissement_id),
+            15
         );
 
         NEW.taux_commission := v_taux;
@@ -405,27 +414,41 @@ SET categorie = EXCLUDED.categorie,
     recense_le = EXCLUDED.recense_le;
 
 -- ── 6. Lignes déjà stockées : missions non terminées, tolérant, jamais bloquant ─────────────────────────
--- Mise à jour neutre (taux_horaire_base inchangé) : dec_appliquer_plafond_rist repose le taux, puis
--- zzzz_calculer_financier, dernier de la chaîne, recalcule montants et commission sur le même net. Aucune
--- notification : les déclencheurs de notification et de courriel ne réagissent qu'à un changement de statut, et
--- aucune colonne d'un déclencheur « UPDATE OF » autre que zzzz n'est dans la liste SET. Comptes seulement dans les
--- NOTICE (dépôt public : aucun identifiant).
+-- 6a. Missions non facturées dont la commission ne suit pas le net, ou qui portent encore le taux plafonné écrit par
+-- l'ancien zzzz. Mise à jour neutre (taux_horaire_base inchangé) : dec_appliquer_plafond_rist repose le taux, puis
+-- zzzz_calculer_financier, dernier de la chaîne, recalcule le net ET la commission (le net peut donc bouger de
+-- quelques euros : méthode de majoration de zzzz, cf. description de la PR). Aucune notification : les déclencheurs
+-- de notification et de courriel ne réagissent qu'à un changement de statut, et aucune colonne d'un déclencheur
+-- « UPDATE OF » autre que zzzz n'est dans la liste SET.
+-- 6b. Missions non terminées hors de 6a (déjà facturées) ou refusées par 6a, qui portent un taux plafonné différent
+-- de celui que dec_appliquer_plafond_rist pose : on ne repose QUE le taux (SET taux_rist_plafonne, colonne absente
+-- de la liste « UPDATE OF » de zzzz, qui ne se déclenche donc pas). En contexte migration (auth.uid() NULL,
+-- est_admin_etablissement() NULL), aucune protection ne remet les montants : dec_calculer_finance_mission et
+-- dec_calculer_commission recalculent sur le taux reposé. Chaque ligne est donc contrôlée : si brut, net, net estimé,
+-- durée, commission, drapeau facturé ou facture bougent, la ligne est annulée (taux laissé en l'état) et comptée.
+-- Comptes seulement dans les NOTICE (dépôt public : aucun identifiant).
 DO $commission_plafond_lignes$
 DECLARE
   v_ligne record;
-  v_cibles integer := 0;
+  v_apres record;
+  v_retenues integer := 0;
   v_corrigees integer := 0;
   v_inchangees integer := 0;
   v_refusees integer := 0;
   v_ht_avant numeric := 0;
   v_ht_apres numeric := 0;
-  v_ht numeric;
+  v_taux_retenues integer := 0;
+  v_taux_corrigees integer := 0;
+  v_taux_inchangees integer := 0;
+  v_taux_annulees integer := 0;
+  v_taux_refusees integer := 0;
   v_escrow_ecart integer := 0;
 BEGIN
   FOR v_ligne IN
     SELECT m.id, m.montant_commission_ht
       FROM public.missions m
       LEFT JOIN public.etablissements e ON e.id = m.etablissement_id
+      LEFT JOIN public.groupes_sante g ON g.id = e.groupe_sante_id
      WHERE m.statut IN ('OUVERTE', 'ASSIGNEE', 'EN_COURS')
        AND m.facture_id IS NULL
        AND COALESCE(m.commission_facturee, false) = false
@@ -433,25 +456,59 @@ BEGIN
          m.rist_plafond_applique IS TRUE
          OR m.taux_rist_plafonne IS NULL
          OR m.montant_commission_ht IS DISTINCT FROM ROUND(m.net_a_payer * COALESCE(
-              m.taux_commission_fige, m.taux_commission, e.taux_commission_negocie,
-              public.fn_param_num('commission_defaut_pct', 15)) / 100.0, 2)
+              m.taux_commission_fige, e.taux_commission_negocie, g.taux_commission_negocie, 15) / 100.0, 2)
        )
      ORDER BY m.id
   LOOP
-    v_cibles := v_cibles + 1;
+    v_retenues := v_retenues + 1;
     BEGIN
       UPDATE public.missions SET taux_horaire_base = taux_horaire_base WHERE id = v_ligne.id;
-      SELECT m.montant_commission_ht INTO v_ht FROM public.missions m WHERE m.id = v_ligne.id;
-      IF v_ht IS DISTINCT FROM v_ligne.montant_commission_ht THEN
+      SELECT m.montant_commission_ht AS ht INTO v_apres FROM public.missions m WHERE m.id = v_ligne.id;
+      IF v_apres.ht IS DISTINCT FROM v_ligne.montant_commission_ht THEN
         v_corrigees := v_corrigees + 1;
         v_ht_avant := v_ht_avant + COALESCE(v_ligne.montant_commission_ht, 0);
-        v_ht_apres := v_ht_apres + COALESCE(v_ht, 0);
+        v_ht_apres := v_ht_apres + COALESCE(v_apres.ht, 0);
       ELSE
         v_inchangees := v_inchangees + 1;
       END IF;
     EXCEPTION WHEN OTHERS THEN
       v_refusees := v_refusees + 1;
       RAISE NOTICE 'COMMISSION_PLAFOND_LIGNE_REFUSEE : une mission non terminée laissée en l''état (SQLSTATE %).', SQLSTATE;
+    END;
+  END LOOP;
+
+  FOR v_ligne IN
+    SELECT m.id, m.taux_rist_plafonne, m.total_brut, m.net_a_payer, m.net_estime, m.montant_commission_ht,
+           m.montant_commission_ttc, m.commission_facturee, m.facture_id, m.duree_heures
+      FROM public.missions m
+     WHERE m.statut IN ('OUVERTE', 'ASSIGNEE', 'EN_COURS')
+       AND (m.rist_plafond_applique IS TRUE OR m.taux_rist_plafonne IS DISTINCT FROM m.taux_horaire_base)
+     ORDER BY m.id
+  LOOP
+    v_taux_retenues := v_taux_retenues + 1;
+    BEGIN
+      UPDATE public.missions SET taux_rist_plafonne = taux_rist_plafonne WHERE id = v_ligne.id;
+      SELECT m.taux_rist_plafonne, m.total_brut, m.net_a_payer, m.net_estime, m.montant_commission_ht,
+             m.montant_commission_ttc, m.commission_facturee, m.facture_id, m.duree_heures
+        INTO v_apres FROM public.missions m WHERE m.id = v_ligne.id;
+      IF (v_apres.total_brut, v_apres.net_a_payer, v_apres.net_estime, v_apres.montant_commission_ht,
+          v_apres.montant_commission_ttc, v_apres.commission_facturee, v_apres.facture_id, v_apres.duree_heures)
+         IS DISTINCT FROM
+         (v_ligne.total_brut, v_ligne.net_a_payer, v_ligne.net_estime, v_ligne.montant_commission_ht,
+          v_ligne.montant_commission_ttc, v_ligne.commission_facturee, v_ligne.facture_id, v_ligne.duree_heures) THEN
+        RAISE EXCEPTION 'montant modifié' USING ERRCODE = 'P0C01';
+      END IF;
+      IF v_apres.taux_rist_plafonne IS DISTINCT FROM v_ligne.taux_rist_plafonne THEN
+        v_taux_corrigees := v_taux_corrigees + 1;
+      ELSE
+        v_taux_inchangees := v_taux_inchangees + 1;
+      END IF;
+    EXCEPTION
+      WHEN SQLSTATE 'P0C01' THEN
+        v_taux_annulees := v_taux_annulees + 1;
+      WHEN OTHERS THEN
+        v_taux_refusees := v_taux_refusees + 1;
+        RAISE NOTICE 'COMMISSION_PLAFOND_TAUX_REFUSE : un taux plafonné laissé en l''état (SQLSTATE %).', SQLSTATE;
     END;
   END LOOP;
 
@@ -466,8 +523,9 @@ BEGIN
            + ROUND(ROUND(pe.honoraires_cents / 100.0 * COALESCE(m.taux_commission_fige, e.taux_commission_negocie,
              public.fn_param_num('commission_defaut_pct', 15)) / 100.0, 2) * 0.20, 2)) * 100);
 
-  RAISE NOTICE 'COMMISSION_PLAFOND_LIGNES : % ciblée(s), % corrigée(s) (commission HT % → %), % inchangée(s), % refusée(s) ; escrow INITIE dont la commission diffère du calcul : % (non modifié).',
-    v_cibles, v_corrigees, v_ht_avant, v_ht_apres, v_inchangees, v_refusees, v_escrow_ecart;
+  RAISE NOTICE 'COMMISSION_PLAFOND_LIGNES : % retenue(s), % corrigée(s) (commission HT % → %), % inchangée(s), % refusée(s) ; taux plafonné : % retenu(s), % reposé(s) sans montant modifié, % déjà juste(s), % annulé(s) car un montant bougeait, % refusé(s) ; escrow INITIE dont la commission diffère du calcul : % (non modifié).',
+    v_retenues, v_corrigees, v_ht_avant, v_ht_apres, v_inchangees, v_refusees,
+    v_taux_retenues, v_taux_corrigees, v_taux_inchangees, v_taux_annulees, v_taux_refusees, v_escrow_ecart;
 EXCEPTION WHEN OTHERS THEN
   RAISE NOTICE 'COMMISSION_PLAFOND_LIGNES_INTERROMPU : recalcul des lignes abandonné (SQLSTATE %), aucune ligne de cette étape conservée ; les définitions restent installées.', SQLSTATE;
 END;
@@ -482,7 +540,7 @@ BEGIN
   FOR v_attendu IN
     SELECT * FROM (VALUES
       ('public.fn_calculer_financier_mission()', 'fn_calculer_financier_mission()', 'e5f331d1f986b88e27e87334d3727d35'),
-      ('public.dec_calculer_commission()', 'dec_calculer_commission()', 'aec58df68a96484f75f5509c5e7cecc0'),
+      ('public.dec_calculer_commission()', 'dec_calculer_commission()', 'edc8b93134164873f5296f0ad87be617'),
       ('public.fn_trg_escrow_creer_a_confirmation()', 'fn_trg_escrow_creer_a_confirmation()', '101f4f7316e2708291777ef8ee3349ab')
     ) AS t(regproc, signature, apres)
   LOOP

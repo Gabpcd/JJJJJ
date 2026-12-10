@@ -109,9 +109,12 @@ SELECT m.id, m.etablissement_id, m.soignant_assigne_id,
   CASE WHEN m.type_contrat_applique = 'LIBERAL' THEN 'REMPLACEMENT_LIBERAL' ELSE 'CDD' END,
   'BANC-CP-' || right(m.id::text, 6), '<p>Contrat fictif de banc.</p>', 'SIGNE_COMPLET', true, now(), true, now(), 'JOLENE_OTP'
 FROM public.missions m WHERE ${filtre};`;
+// Taux attendu : le taux figé, sinon celui que fn_geler_mission_a_assignation figera (établissement, groupe, 15).
+const TAUX_ATTENDU = `COALESCE(m.taux_commission_fige, (SELECT COALESCE(e.taux_commission_negocie, g.taux_commission_negocie, 15)
+  FROM public.etablissements e LEFT JOIN public.groupes_sante g ON g.id = e.groupe_sante_id WHERE e.id = m.etablissement_id))`;
 const ETAT = p => `SELECT m.intitule, m.statut::text AS statut, m.taux_rist_plafonne::text AS tp, m.total_brut::text AS brut,
   m.net_a_payer::text AS net, m.montant_commission_ht::text AS ht,
-  round(m.net_a_payer * COALESCE(m.taux_commission_fige, m.taux_commission) / 100.0, 2)::text AS attendu
+  round(m.net_a_payer * ${TAUX_ATTENDU} / 100.0, 2)::text AS attendu
   FROM public.missions m WHERE m.id::text LIKE 'c0a1f0${p}%'`;
 
 /** Parcours complet (transaction annulée) : la ligne de chaque mission après chaque étape, et l'escrow créé. */
@@ -184,6 +187,28 @@ SELECT jsonb_agg(jsonb_build_object('intitule', a.intitule, 'succes', r.r->>'suc
     'ht', m.montant_commission_ht::text)) ORDER BY a.intitule) AS lignes
 FROM banc_resultats r JOIN banc_avant a ON a.id = r.mission_id JOIN public.missions m ON m.id = a.id;`;
 
+/** Taux à l'assignation : établissement rattaché à un groupe (taux de groupe), et taux négocié modifié entre la
+ *  création et l'assignation. Commission stockée en ASSIGNEE, escrow et commission TERMINEE. */
+const TAUX_ASSIGNATION = (p = '14') => `${fixtures(p)}
+INSERT INTO public.groupes_sante (id, nom, taux_commission_negocie) VALUES ('${id(p, 90)}', 'Banc CP groupe', 12);
+UPDATE public.etablissements SET taux_commission_negocie = NULL, groupe_sante_id = '${id(p, 90)}' WHERE id = '${id(p, ETAB_PRIVE)}';
+UPDATE public.etablissements SET taux_commission_negocie = 15, mode_paiement_commission = 'SEPA_DEBIT',
+  stripe_sepa_payment_method_id = 'pm_banc_${p}_b', stripe_customer_id = 'cus_banc_${p}_b' WHERE id = '${id(p, ETAB_PUBLIC)}';
+${INSERT_MISSIONS}
+ ${mission(p, 51, 'T groupe', ETAB_PRIVE, 'SAGE_FEMME', '2035-06-19 09:00+02', '2035-06-19 17:00+02', 30, 'LIBERAL')},
+ ${mission(p, 52, 'T taux modifie', ETAB_PUBLIC, 'SAGE_FEMME', '2035-06-20 09:00+02', '2035-06-20 17:00+02', 30, 'LIBERAL')};
+UPDATE public.etablissements SET taux_commission_negocie = 10 WHERE id = '${id(p, ETAB_PUBLIC)}';
+${assigner(p, `m.id::text LIKE 'c0a1f0${p}%'`)}
+CREATE TEMP TABLE banc_assignee AS SELECT id, intitule, montant_commission_ht, montant_commission_ttc, net_a_payer, taux_commission_fige
+  FROM public.missions WHERE id::text LIKE 'c0a1f0${p}%';
+UPDATE public.missions SET statut = 'EN_COURS', modifie_le = now() WHERE id::text LIKE 'c0a1f0${p}%';
+UPDATE public.missions SET statut = 'TERMINEE', modifie_le = now() WHERE id::text LIKE 'c0a1f0${p}%';
+SELECT jsonb_agg(jsonb_build_object('intitule', a.intitule, 'fige', a.taux_commission_fige::text,
+  'ttc_assignee_cents', round(a.montant_commission_ttc * 100)::int, 'escrow_cents', pe.commission_cents,
+  'ttc_terminee_cents', round(m.montant_commission_ttc * 100)::int,
+  'ht_assignee', a.montant_commission_ht::text, 'ht_terminee', m.montant_commission_ht::text) ORDER BY a.intitule) AS lignes
+FROM banc_assignee a JOIN public.missions m ON m.id = a.id LEFT JOIN public.paiements_escrow pe ON pe.mission_id = a.id;`;
+
 // Lot « lignes enregistrées » : validé avant la migration, relu après.
 const PL = '21';
 const LIGNES_AVANT = `${fixtures(PL)}
@@ -195,9 +220,24 @@ ${INSERT_MISSIONS}
  ${mission(PL, 45, 'E expiree 30', ETAB_PRIVE, 'IDE', '2035-06-23 09:00+02', '2035-06-23 17:00+02', 30, 'SALARIE')},
  ${mission(PL, 46, 'F ouverte 20', ETAB_PRIVE, 'IDE', '2035-06-25 09:00+02', '2035-06-25 17:00+02', 20, 'SALARIE')},
  ${mission(PL, 47, 'G public assignee 30', ETAB_PUBLIC, 'IDE', '2035-06-26 09:00+02', '2035-06-26 17:00+02', 30, 'SALARIE')},
- ${mission(PL, 48, 'H ouverte refusee 30', ETAB_PRIVE, 'IDE', '2035-06-27 09:00+02', '2035-06-27 17:00+02', 30, 'SALARIE')};
-${assigner(PL, `m.id IN ('${id(PL, 42)}', '${id(PL, 43)}', '${id(PL, 44)}', '${id(PL, 47)}')`)}
-UPDATE public.missions SET statut = 'EN_COURS', modifie_le = now() WHERE id IN ('${id(PL, 43)}', '${id(PL, 44)}');
+ ${mission(PL, 48, 'H ouverte refusee 30', ETAB_PRIVE, 'IDE', '2035-06-27 09:00+02', '2035-06-27 17:00+02', 30, 'SALARIE')},
+ ${mission(PL, 49, 'I en cours facturee taux perime', ETAB_PRIVE, 'IDE', '2035-06-28 09:00+02', '2035-06-28 17:00+02', 30, 'SALARIE')},
+ ${mission(PL, 50, 'J en cours facturee taux et commission perimes', ETAB_PRIVE, 'IDE', '2035-06-29 09:00+02', '2035-06-29 17:00+02', 30, 'SALARIE')};
+${assigner(PL, `m.id IN ('${id(PL, 42)}', '${id(PL, 43)}', '${id(PL, 44)}', '${id(PL, 47)}', '${id(PL, 49)}', '${id(PL, 50)}')`)}
+UPDATE public.missions SET statut = 'EN_COURS', modifie_le = now() WHERE id IN ('${id(PL, 43)}', '${id(PL, 44)}', '${id(PL, 49)}', '${id(PL, 50)}');
+-- I et J : commission déjà facturée (hors étape 6a), taux plafonné à 25 €/h laissé par l'ancien zzzz. I a une commission
+-- égale au calcul sur son net ; J garde celle de l'ancien zzzz sur 25 €/h : reposer son taux ferait bouger sa commission,
+-- J doit rester en l'état.
+SET LOCAL session_replication_role = replica;
+UPDATE public.missions SET taux_rist_plafonne = 25, rist_plafond_applique = true, commission_facturee = true
+ WHERE id IN ('${id(PL, 49)}', '${id(PL, 50)}');
+UPDATE public.missions SET montant_commission_ht = round(net_a_payer * taux_commission_fige / 100, 2),
+  montant_commission_tva = round(round(net_a_payer * taux_commission_fige / 100, 2) * 0.20, 2),
+  montant_commission_ttc = round(net_a_payer * taux_commission_fige / 100, 2) + round(round(net_a_payer * taux_commission_fige / 100, 2) * 0.20, 2)
+ WHERE id = '${id(PL, 49)}';
+UPDATE public.missions SET montant_commission_ht = 36.30, montant_commission_tva = 7.26, montant_commission_ttc = 43.56
+ WHERE id = '${id(PL, 50)}';
+SET LOCAL session_replication_role = origin;
 UPDATE public.missions SET statut = 'TERMINEE', modifie_le = now() WHERE id = '${id(PL, 44)}';
 SELECT public.fn_test_update_mission('${id(PL, 45)}', '{"statut":"EXPIREE"}'::jsonb);
 CREATE TABLE public.banc_cp_lignes_avant AS SELECT * FROM public.missions WHERE id::text LIKE 'c0a1f0${PL}%';
@@ -226,14 +266,17 @@ SELECT
   (SELECT jsonb_agg(to_jsonb(c) - 'quand' ORDER BY c.quand DESC) FROM public.banc_cp_compteurs c) AS compteurs,
   (SELECT jsonb_agg(jsonb_build_object('intitule', a.intitule, 'statut', m.statut::text,
      'ht_avant', a.montant_commission_ht::text, 'ht_apres', m.montant_commission_ht::text,
-     'attendu', round(m.net_a_payer * COALESCE(m.taux_commission_fige, m.taux_commission) / 100.0, 2)::text,
-     'tp', m.taux_rist_plafonne::text, 'ligne_identique', to_jsonb(m) = to_jsonb(a)) ORDER BY a.intitule)
+     'attendu', round(m.net_a_payer * ${TAUX_ATTENDU} / 100.0, 2)::text,
+     'tp', m.taux_rist_plafonne::text, 'applique', m.rist_plafond_applique,
+     'montants_avant', jsonb_build_array(a.total_brut, a.net_a_payer, a.montant_commission_ht, a.montant_commission_ttc, a.commission_facturee),
+     'montants_apres', jsonb_build_array(m.total_brut, m.net_a_payer, m.montant_commission_ht, m.montant_commission_ttc, m.commission_facturee),
+     'ligne_identique', to_jsonb(m) = to_jsonb(a)) ORDER BY a.intitule)
      FROM public.banc_cp_lignes_avant a JOIN public.missions m ON m.id = a.id) AS lignes;`;
 
 /** Fonctions redéfinies par la migration : corps LIVE (dump d'avant) et corps installés. */
 export const REDEFINITIONS = [
   { schema: 'public', nom: 'fn_calculer_financier_mission', avant: '0c3fc9261f2a8dfe16c8f62fe3dfa635', apres: 'e5f331d1f986b88e27e87334d3727d35' },
-  { schema: 'public', nom: 'dec_calculer_commission', avant: '2767aab47df4d531744cd751a4faed95', apres: 'aec58df68a96484f75f5509c5e7cecc0' },
+  { schema: 'public', nom: 'dec_calculer_commission', avant: '2767aab47df4d531744cd751a4faed95', apres: 'edc8b93134164873f5296f0ad87be617' },
   { schema: 'public', nom: 'fn_trg_escrow_creer_a_confirmation', avant: '88a4ecdb05a9cde241be2725e48fe9db', apres: '101f4f7316e2708291777ef8ee3349ab' },
 ];
 
@@ -294,6 +337,12 @@ test('commission sans plafond générique : constat sur le LIVE, corrigé par la
     }
     assert.equal(apres['A ouverte 30'].ht_apres, '43.56');
     assert.equal(apres['G public assignee 30'].tp, '24.05', 'plafond public perdu');
+    const i = apres['I en cours facturee taux perime'];
+    assert.deepEqual([lignesAvant['I en cours facturee taux perime'].tp, i.tp, i.applique], ['25.00', '30.00', false],
+      'taux plafonné périmé non reposé');
+    assert.deepEqual(i.montants_apres, i.montants_avant, 'montant facturé modifié en reposant le taux');
+    assert.equal(apres['J en cours facturee taux et commission perimes'].ligne_identique, true,
+      'J : taux reposé alors que la commission facturée aurait bougé');
     for (const intitule of ['D terminee 30', 'E expiree 30', 'H ouverte refusee 30', 'C en cours liberal 30']) {
       assert.equal(apres[intitule].ligne_identique, true, `${intitule} modifiée par la migration`);
     }
@@ -320,6 +369,11 @@ test('commission sans plafond générique : constat sur le LIVE, corrigé par la
       assert.deepEqual(l.apres, l.avant, `${intitule} : rectification à heures inchangées non neutre`);
     }
     assert.equal(litigeApres['L2 public'].apres.tp, '24.05');
+    const taux = parIntitule((await lire(TAUX_ASSIGNATION('34'))).lignes);
+    assert.deepEqual(taux['T groupe'], { intitule: 'T groupe', fige: '12', ttc_assignee_cents: 3456, escrow_cents: 3456,
+      ttc_terminee_cents: 3456, ht_assignee: '28.80', ht_terminee: '28.80' }, 'taux de groupe : ASSIGNEE, escrow et TERMINEE divergent');
+    assert.deepEqual(taux['T taux modifie'], { intitule: 'T taux modifie', fige: '10.00', ttc_assignee_cents: 2880, escrow_cents: 2880,
+      ttc_terminee_cents: 2880, ht_assignee: '24.00', ht_terminee: '24.00' }, 'taux modifié : ASSIGNEE, escrow et TERMINEE divergent');
     console.log('Banc commission plafond : constat reproduit, lignes non terminées recalculées sans effet de bord, parcours, escrow et litige conformes.');
   } finally {
     avant.nettoyer();
