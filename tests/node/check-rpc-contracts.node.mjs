@@ -38,6 +38,9 @@ const LOT1_CONSOMMEES = [
   'fn_confirmer_action_planning_v1', 'fn_repondre_proposition', // T6a
   'fn_confirmer_presence_mission', // T6c
   'fn_annuler_candidature_soignant', 'fn_annuler_mission_soignant', 'fn_ecrire_audit_safe', // T7
+  // Audit de session : gateway de T1, câblage du 10/12/2026 dans `SessionStore` (la tranche T9 qui devait le porter
+  // n'a jamais rejoint `main` : 2.0.0 n'écrivait ni CONNEXION ni DECONNEXION, LOT7.md §6).
+  'fn_audit_connexion', 'fn_maj_activite_soignant',
 ];
 // `fn_suggestions_missions_pour_soignant` en est sortie (revue B8 de T3) : reclassée lot 4.
 const LOT1 = [

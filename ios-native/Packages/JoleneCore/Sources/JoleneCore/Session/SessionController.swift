@@ -194,6 +194,23 @@ public actor SessionController {
 
     /// Connexion email + mot de passe. Le mot de passe n'est ni stocké ni journalisé.
     public func signIn(email: String, password: String) async -> SessionState {
+        await signInConnexion(email: email, password: password).state
+    }
+
+    /// Issue d'une connexion explicite, pour l'audit de session (décision 5 du lot 1, `SessionStore.signIn`) :
+    /// l'état rendu et, si le port d'auth a ouvert une session pour **cette** connexion, l'epoch de cette session.
+    /// Le web journalise `CONNEXION` dès que `signInWithPassword` aboutit, avant de savoir si le rôle et le profil se
+    /// lisent (`AuthContext.tsx`, `connexion`) : `epochSessionOuverte` est donc posé même quand la résolution qui suit
+    /// rend `.signedOut` (rôle ou profil illisible : le SDK détient la session, le lancement suivant la restaure sans
+    /// mot de passe). nil : identifiants refusés, délai dépassé, ou connexion supplantée avant le retour du port.
+    struct Connexion: Sendable, Equatable {
+        let state: SessionState
+        let epochSessionOuverte: Int?
+    }
+
+    /// La connexion explicite avec le fait « session ouverte » de cet appel, rendu par l'appel lui-même : une
+    /// connexion supplantée par une autre ne lit jamais la session de celle qui l'a supplantée.
+    func signInConnexion(email: String, password: String) async -> Connexion {
         bumpEpoch()
         activeUserId = nil
         restoreRetryable = false
@@ -206,14 +223,14 @@ public actor SessionController {
         do {
             user = try await bounded(timeout: resolutionTimeout) { try await auth.signIn(email: trimmedEmail, password: password) }
         } catch {
-            guard signedInAt == currentEpoch else { return currentState }
+            guard signedInAt == currentEpoch else { return Connexion(state: currentState, epochSessionOuverte: nil) }
             noter("connexion", error)
             currentState = .signedOut(message: Self.signInMessage(for: error))
-            return currentState
+            return Connexion(state: currentState, epochSessionOuverte: nil)
         }
-        guard signedInAt == currentEpoch else { return currentState }
+        guard signedInAt == currentEpoch else { return Connexion(state: currentState, epochSessionOuverte: nil) }
         activeUserId = user.id
-        return await resolveAndStore(user: user, quiet: false)
+        return Connexion(state: await resolveAndStore(user: user, quiet: false), epochSessionOuverte: signedInAt)
     }
 
     /// Déconnexion : l'écran bascule immédiatement, l'epoch avance avant même

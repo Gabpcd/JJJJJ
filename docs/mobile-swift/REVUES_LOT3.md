@@ -669,7 +669,10 @@ mineurs : verrou biométrique de L1-T9, délais du test de parallélisme, réent
 déconnexion retenue, `RootView` parmi les écarts, preuve niveau 2) ; les rapports de revue eux-mêmes restent à
 reproduire ici par l'intégrateur.
 
-- **D3 — audit `DECONNEXION` et désactivation du token en parallèle, au merge de L1-T9.** L1-T9 (`origin/lot1/t9`)
+- **D3 — audit `DECONNEXION` et désactivation du token en parallèle, au merge de L1-T9.** *Suite du 10/12/2026 :
+  L1-T9 n'a jamais été mergée ; l'audit de session est câblé directement dans `SessionStore`, en `async let` avec
+  la désactivation et borné à 2,5 s (clôture de l'écart sous D3 dans `DECISIONS_LOT3.md`). Ce qui suit reste la
+  consigne d'une éventuelle reprise du reste de T9 (biométrie).* L1-T9 (`origin/lot1/t9`)
   n'est ni sur `main` ni sur `feat/ios-lot3` : T4 n'a ni `async let` ni test d'ordre (écart consigné sous D3 dans
   `DECISIONS_LOT3.md`). Au merge de L1-T9 dans `feat/ios-lot3`, le conflit de
   `ios-native/Packages/JoleneCore/Sources/JoleneCore/Session/SessionStore.swift` **ne se résout pas en gardant les
