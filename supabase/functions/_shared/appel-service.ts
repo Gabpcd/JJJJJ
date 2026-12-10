@@ -13,8 +13,10 @@
  * Clés acceptées : les clés SECRÈTES du projet, et elles seules —
  * celles de l'environnement (`clesSecretesConnues`) puis, si aucune ne
  * correspond, celle que la base lit dans le Vault (`service_role_key`, par
- * `fn_lire_secret_cron`). C'est exactement ce qu'acceptaient `admin-auth.ts` et
- * les contrôles écrits dans chaque fonction ; seul le canal `apikey` s'ajoute.
+ * `fn_lire_secret_cron`). Tout ce qu'acceptaient `admin-auth.ts` et les contrôles
+ * écrits dans chaque fonction reste accepté. S'ajoutent le canal `apikey` et,
+ * pour les contrôles qui ne connaissaient qu'une partie de ces clés, les autres
+ * clés secrètes du projet.
  *
  * Le secret d'automatisation des crons (`cron_automations_key`, en-tête
  * `x-jolene-cron-secret`) n'ouvre RIEN ici : il reste réservé aux fonctions de

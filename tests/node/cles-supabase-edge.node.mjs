@@ -370,7 +370,38 @@ function sources() {
   parcourir(FONCTIONS);
   return fichiers.sort();
 }
-const sansCommentaires = (source) => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+
+// Commentaires retirés d'après l'arbre syntaxique, pas par motif : une chaîne
+// comme 'image/*' ou une adresse 'https://…' ne masque ainsi aucun code.
+const cacheSansCommentaires = new Map();
+function sansCommentaires(source) {
+  if (cacheSansCommentaires.has(source)) return cacheSansCommentaires.get(source);
+  const fichier = ts.createSourceFile('source.ts', source, ts.ScriptTarget.ESNext, true);
+  const plages = new Map();
+  const noter = (debut, fin) => { plages.set(debut, fin); };
+  const visiter = (noeud) => {
+    ts.forEachLeadingCommentRange(source, noeud.getFullStart(), noter);
+    ts.forEachTrailingCommentRange(source, noeud.getEnd(), noter);
+    for (const enfant of noeud.getChildren(fichier)) visiter(enfant);
+  };
+  visiter(fichier);
+  let sortie = '';
+  let curseur = 0;
+  for (const [debut, fin] of [...plages].sort((a, b) => a[0] - b[0])) {
+    if (debut < curseur) continue;
+    sortie += `${source.slice(curseur, debut)} `;
+    curseur = fin;
+  }
+  sortie += source.slice(curseur);
+  cacheSansCommentaires.set(source, sortie);
+  return sortie;
+}
+
+/** Noms des variables d'un fichier qui reçoivent `cleSecrete()`. */
+function porteursDeCleSecrete(source) {
+  return [...new Set([...source.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*cleSecrete\(\)/g)].map(([, nom]) => nom))];
+}
+const echapper = (texte) => texte.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 // Fichiers figés par une empreinte (garde « comptes » de delete-account v56,
 // contrat SMS du staging) : ils gardent l'ancienne lecture et l'ancien contrôle,
@@ -392,17 +423,24 @@ test('garde : aucune fonction ne lit une clé d\'API hors du helper', () => {
   const motif = /['"`](SUPABASE_(SERVICE_ROLE_KEY|ANON_KEY|SECRET_KEYS?|PUBLISHABLE_KEYS?)|SB_(SECRET|PUBLISHABLE)_KEY)['"`]/;
   const fautifs = sources().filter((f) => !autorises.has(f) && motif.test(sansCommentaires(lire(f))));
   egal(fautifs, []);
+  // Le motif voit tout nom de clé écrit entre guillemets, même passé par une
+  // variable. Reste la lecture en bloc de l'environnement, interdite partout.
+  const enBloc = /Deno\s*\.\s*env\s*\.\s*toObject\s*\(/;
+  egal(sources().filter((f) => enBloc.test(sansCommentaires(lire(f)))), []);
   // Les exceptions existent encore : une exception morte se retire de la liste.
   for (const f of autorises) assert.match(lire(f), motif, f);
 });
 
 test('garde : le contrôle d\'appel de service vient d\'appel-service, sauf dans les fichiers figés', () => {
-  const importAdminAuth = /import\s*\{([^}]*)\}\s*from\s*['"]\.\.?\/(?:_shared\/)?admin-auth\.ts['"]/g;
+  // Tout import d'admin-auth, à toute profondeur et sous toute forme (nommé,
+  // espace de noms, défaut, dynamique, réexport).
+  const importAdminAuth = /(?:\bimport\b|\bexport\b)([^;'"`]*?)\bfrom\s*['"][^'"]*admin-auth\.ts['"]|\bimport\s*\(\s*['"`][^'"`]*admin-auth\.ts/g;
   const fautifs = [];
   for (const f of sources()) {
     if (f === 'supabase/functions/_shared/appel-service.ts' || FIGES.includes(f)) continue;
-    for (const [, noms] of sansCommentaires(lire(f)).matchAll(importAdminAuth)) {
-      if (/verifyAdminOrServiceRole|verifyUserOrServiceRole|getServiceRoleClient/.test(noms)) fautifs.push(f);
+    for (const [, clause] of sansCommentaires(lire(f)).matchAll(importAdminAuth)) {
+      const nommes = /^\s*(?:type\s+)?\{([^}]*)\}\s*$/.exec(clause ?? '');
+      if (!nommes || /verifyAdminOrServiceRole|verifyUserOrServiceRole|getServiceRoleClient/.test(nommes[1])) fautifs.push(f);
     }
   }
   egal(fautifs, []);
@@ -410,27 +448,70 @@ test('garde : le contrôle d\'appel de service vient d\'appel-service, sauf dans
 });
 
 test('garde : tout appel explicite d\'une fonction vers une autre passe par enTetesAppelService', () => {
+  // Toute mention de `/functions/v1/` hors commentaire est un appel sortant,
+  // sauf exception nommée ici avec sa raison.
+  const mentionsSansAppel = new Set([
+    // Adresses attendues des webhooks Stripe, comparées à celles que Stripe déclare.
+    'supabase/functions/stripe-config-health/index.ts',
+  ]);
+  // `functions.invoke` d'un client d'administration : supabase-js pose déjà
+  // `apikey` et le Bearer ; l'en-tête explicite répète la même clé.
+  const bearerParInvoke = new Set(['supabase/functions/email-cron/index.ts']);
   const fautifs = [];
   for (const f of sources()) {
+    if (f.endsWith('_shared/cles-supabase.ts')) continue;
     const source = sansCommentaires(lire(f));
-    if (!/fetch(?:WithTimeout)?\s*\(\s*`\$\{[^}]+\}\/functions\/v1\//.test(source)
-      && !/`\$\{[^}]+\}\/functions\/v1\/[^`]*`\s*,\s*\{/.test(source) && !/const targetUrl = `\$\{supabaseUrl\}\/functions\/v1\//.test(source)) continue;
-    if (!/enTetesAppelService\(/.test(source)) fautifs.push(f);
-    // Plus aucun Bearer de service écrit à la main sur ces appels.
-    if (/Bearer \$\{\s*(SERVICE_ROLE_KEY|serviceRoleKey|serviceKey|adminKey|cleSecrete\(\))\s*\}/.test(source)) fautifs.push(`${f} (Bearer manuel)`);
+    if (source.includes('/functions/v1/') && !mentionsSansAppel.has(f) && !/enTetesAppelService\(/.test(source)) fautifs.push(f);
+    // Plus aucun Bearer de service écrit à la main, quel que soit le nom de la variable.
+    const porteurs = [...porteursDeCleSecrete(source), 'cleSecrete\\(\\)'];
+    const bearerManuel = new RegExp(`Bearer \\$\\{\\s*(?:${porteurs.map((nom) => (nom.endsWith('\\)') ? nom : echapper(nom))).join('|')})\\s*\\}`);
+    if (bearerManuel.test(source) && !bearerParInvoke.has(f)) fautifs.push(`${f} (Bearer manuel)`);
   }
   egal(fautifs, []);
+  for (const f of [...mentionsSansAppel, ...bearerParInvoke]) assert.ok(sources().includes(f), `exception morte : ${f}`);
+  assert.ok(sansCommentaires(lire('supabase/functions/stripe-config-health/index.ts')).includes('/functions/v1/'));
+  assert.match(sansCommentaires(lire('supabase/functions/email-cron/index.ts')), /functions\s*\.invoke\([^)]*\{[\s\S]{0,200}?Bearer \$\{KEY\}/);
   const appelants = sources().filter((f) => /enTetesAppelService\(/.test(sansCommentaires(lire(f))) && !f.endsWith('cles-supabase.ts'));
   egal(appelants.map((f) => f.split('/').at(-2)), ['admin-invoke', 'import-annuaire-cnam', 'import-annuaire-rpps',
     'import-finess', 'process-externalisation-actions', 'register-soignant', 'send-push']);
+});
+
+test('garde : aucune fonction ne compare elle-même une valeur reçue à la clé secrète', () => {
+  // Un contrôle écrit à la main ne voit ni `apikey`, ni les autres noms du
+  // dictionnaire, ni la clé du Vault : il passe par `verifierAppelDeService`.
+  const exceptions = new Set([
+    // REFUSE une clé de service présentée à la place d'une session : n'accorde rien.
+    'supabase/functions/register-etablissement/index.ts',
+  ]);
+  const fautifs = [];
+  for (const f of sources()) {
+    if (FIGES.includes(f) || f.endsWith('_shared/admin-auth.ts')) continue;
+    const source = sansCommentaires(lire(f));
+    const porteurs = porteursDeCleSecrete(source).map(echapper);
+    const operande = `(?:\`Bearer \\$\\{\\s*)?(?:${[...porteurs, 'cleSecrete\\(\\)'].join('|')})(?:\\s*\\}\`)?`;
+    const comparaison = new RegExp(`[!=]==?\\s*${operande}(?![\\w$.(])|(?<![\\w$.])${operande}\\s*[!=]==?`);
+    if (comparaison.test(source) && !exceptions.has(f)) fautifs.push(f);
+    if (!comparaison.test(source) && exceptions.has(f)) fautifs.push(`${f} (exception morte)`);
+  }
+  egal(fautifs, []);
+  // L'exception refuse bien : la comparaison mène à un 401, jamais à un accès.
+  assert.match(sansCommentaires(lire('supabase/functions/register-etablissement/index.ts')),
+    /if \(!token \|\| token === serviceRoleKey\) \{\s*return errorResponse\(cors, 401,/);
+  // La garde voit la forme qu'elle interdit.
+  const temoin = 'const serviceKey = cleSecrete();\nif (jeton === serviceKey) autoriser();\nif (entete !== `Bearer ${serviceKey}`) refuser();';
+  const porteursTemoin = porteursDeCleSecrete(temoin).map(echapper);
+  egal(porteursTemoin, ['serviceKey']);
+  assert.match(temoin, new RegExp(`[!=]==?\\s*(?:\`Bearer \\$\\{\\s*)?(?:${porteursTemoin.join('|')})`));
 });
 
 // ── verify_jwt : la liste du helper, la configuration et admin-invoke ────────
 
 function fonctionsJetonObligatoireDeLaConfig() {
   const config = lire('supabase/config.toml');
-  return [...config.matchAll(/\[functions\.([^\]]+)\]\s*\nverify_jwt = (true|false)/g)]
-    .filter(([, , valeur]) => valeur === 'true').map(([, nom]) => nom).sort();
+  // Par bloc : `verify_jwt` peut être sur n'importe quelle ligne de `[functions.<nom>]`.
+  const blocs = config.split(/^(?=\[)/m).map((bloc) => /^\[functions\.([^\]]+)\]/.exec(bloc) && [/^\[functions\.([^\]]+)\]/.exec(bloc)[1], bloc]).filter(Boolean);
+  assert.ok(blocs.length > 50, `blocs de fonctions lus : ${blocs.length}`);
+  return blocs.filter(([, bloc]) => /^\s*verify_jwt\s*=\s*true\b/m.test(bloc.replace(/#.*$/gm, ''))).map(([nom]) => nom).sort();
 }
 
 test('verify_jwt : la liste du helper est exactement celle de supabase/config.toml', () => {

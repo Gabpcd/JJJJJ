@@ -215,10 +215,15 @@ du dictionnaire, puis la variable d'origine. Aucune fonction ne lit plus une cl�
 projet, présentée dans `apikey` ou en `Authorization: Bearer`, comparée par égalité stricte en
 temps constant : d'abord aux clés de l'environnement (tous les noms de `SUPABASE_SECRET_KEYS`, les
 variables d'origine), puis à la clé que la base garde dans le Vault (`fn_lire_secret_cron`, cache
-de cinq minutes). C'est ce qu'acceptaient `admin-auth.ts` et les contrôles écrits dans chaque
-fonction ; seul le canal `apikey` s'ajoute. Une clé publique n'est jamais une preuve, et un jeton
-d'utilisateur ne déclenche aucune lecture du Vault. Un test différentiel exécute le vrai
-`admin-auth.ts` et vérifie que tout appel de service qu'il acceptait l'est encore.
+de cinq minutes). Tout ce qu'acceptaient `admin-auth.ts` et les contrôles écrits dans chaque
+fonction reste accepté. S'ajoutent le canal `apikey` et, pour les fonctions dont le contrôle ne
+connaissait qu'une partie de ces clés (`set-user-claims`, `generate-contrat-mission-pdf`,
+`verify-siret` ne comparaient qu'à la variable d'origine), les autres clés secrètes du projet :
+les autres noms du dictionnaire, `SUPABASE_SECRET_KEY`, `SB_SECRET_KEY` et la clé du Vault.
+Chacune donne déjà tous les droits sur la base. Une clé publique n'est jamais une preuve, et un
+jeton d'utilisateur ne déclenche aucune lecture du Vault. Un test différentiel exécute le vrai
+`admin-auth.ts` et vérifie que tout appel de service qu'il acceptait l'est encore ; les contrôles
+écrits à la main ont été comparés à la lecture, un par un, par l'auteur puis par la revue B8.
 
 Trois précisions par rapport à l'énoncé du tableau :
 
@@ -240,6 +245,11 @@ Trois précisions par rapport à l'énoncé du tableau :
    liste (`FONCTIONS_JETON_OBLIGATOIRE`) est tenue égale à `supabase/config.toml` par la garde, et
    a été relue en production le 10/12 (six fonctions, identiques). Aucune cible de la liste blanche
    d'`admin-invoke` n'en fait partie : aucun appel existant n'est retiré.
+
+Une garde interdit désormais à une fonction de comparer elle-même une valeur reçue à la clé
+secrète (seule exception nommée : `register-etablissement`, qui **refuse** une clé de service
+présentée à la place d'une session). La sonde ne tourne plus qu'à la demande
+(`workflow_dispatch`) : elle lit les clés du projet avec le jeton de gestion.
 
 **Ce qui est prouvé, ce qui ne l'est pas.** Prouvé hors ligne : tests des deux helpers, test
 différentiel, gardes statiques, bancs des fonctions (node et vitest), typage. Prouvé en lecture

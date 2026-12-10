@@ -1,6 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2"
 import { verifierAppelDeService } from "../_shared/appel-service.ts";
-import { cleSecrete } from "../_shared/cles-supabase.ts";
+import { cleSecrete, estClePublique } from "../_shared/cles-supabase.ts";
 
 function getCorsOrigin(req: Request): string {
   const origin = req.headers.get("origin") || "";
@@ -28,8 +28,10 @@ Deno.serve(async (req) => {
     return new Response(null, { headers: corsHeaders(req) });
   }
 
-  // Aucune preuve présentée : ni `apikey`, ni Bearer.
-  if (!req.headers.get("Authorization") && !req.headers.get("apikey")) {
+  // Aucune preuve présentée : pas de Bearer, et dans `apikey` rien d'autre que
+  // la clé publique que tout client y envoie.
+  const apikeyPresentee = (req.headers.get("apikey") || "").trim();
+  if (!req.headers.get("Authorization") && (!apikeyPresentee || estClePublique(apikeyPresentee))) {
     return new Response(JSON.stringify({ error: "Non autorisé" }), {
       status: 401,
       headers: { ...corsHeaders(req), 'Content-Type': 'application/json' },

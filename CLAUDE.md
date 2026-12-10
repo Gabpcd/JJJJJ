@@ -275,7 +275,9 @@ production, `SUPABASE_SERVICE_ROLE_KEY` porte déjà la clé **secret** `default
    `_shared/admin-auth.ts`, `delete-account`, `send-sms` (garde de suppression de compte, contrat
    fermé des SMS du staging).
 
-Ces règles sont gardées par `tests/node/cles-supabase-edge.node.mjs` (étape de `validate-pr`).
+Les règles 1 à 3 et la liste `verify_jwt` sont gardées par `tests/node/cles-supabase-edge.node.mjs`
+(étape de `validate-pr`) : lecture de clé hors helper, import d'`admin-auth`, comparaison manuelle à
+la clé secrète, appel sortant sans `enTetesAppelService`.
 
 ## Pièges Safari iOS mobile
 

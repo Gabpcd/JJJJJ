@@ -8,14 +8,10 @@ name: Sonde — clés du runtime Edge (lecture seule)
 # deux routes de l'API de gestion (clés du projet, empreintes des secrets Edge)
 # et ne publie que des catégories. Staging d'abord, production ensuite.
 
+# Exécution manuelle seulement. Le résultat du 10/12/2026 est consigné dans
+# docs/MIGRATION_CLES_API_SUPABASE.md (§ 2.2) : la sonde lit les clés du projet
+# avec le jeton de gestion, elle ne tourne donc pas à chaque PR.
 on:
-  pull_request:
-    branches: [main]
-    paths:
-      - 'scripts/ci/sonde-cles-runtime-edge.mjs'
-      - 'tests/node/sonde-cles-runtime-edge.node.mjs'
-      - 'supabase/functions/_shared/cles-supabase.ts'
-      - '.github/workflows/sonde-cles-edge.yml'
   workflow_dispatch:
 
 permissions:
