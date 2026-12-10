@@ -39,6 +39,9 @@ DECLARE
   v_resultat jsonb;
   v_rejeu jsonb;
   v_snapshot jsonb;
+  -- Vrai quand zzzz_calculer_financier n'écrit plus taux_rist_plafonne (migration 20261210210000).
+  v_zzzz_sans_plafond boolean := (SELECT p.prosrc NOT LIKE '%taux_rist_plafonne :=%'
+    FROM pg_catalog.pg_proc p WHERE p.oid = 'public.fn_calculer_financier_mission()'::regprocedure);
   v_numero text;
   v_nom text;
   v_annule boolean := false;
@@ -234,9 +237,12 @@ BEGIN
         AND pdf_s3_key='fixture-f1.pdf' AND facturx_xml_url='fixture-f1.xml'
         AND emise_le=notifiee_soignant_le AND verification_echeance_le>emise_le AND NOT is_public_sector)
     THEN RAISE EXCEPTION 'F1 : émission non confirmée'; END IF;
-    -- Pour la finale, ce helper lie la commission à la mission. Son UPDATE
-    -- normalise aussi taux_rist_plafonne de NULL vers20, sans plafond appliqué
-    -- (dec_appliquer_plafond_rist) : cette mutation est vérifiée séparément.
+    -- Pour la finale, ce helper lie la commission à la mission. Depuis
+    -- 20261210210000, zzzz_calculer_financier n'écrit plus taux_rist_plafonne :
+    -- la colonne vaut 20 (taux publié, sans plafond appliqué) dès l'INSERT et
+    -- l'UPDATE du helper ne change que commission_facturee et facture_id.
+    -- Avant cette migration (staging pas encore migré, voie sans migration),
+    -- l'ancien zzzz laissait NULL, que l'UPDATE du helper normalisait vers 20.
     v_resultat:=public.fn_preparer_facture_commission_periode(v_honoraire);
     v_commission:=(v_resultat->>'facture_id')::uuid;
     v_rejeu:=public.fn_preparer_facture_commission_periode(v_honoraire);
@@ -246,9 +252,14 @@ BEGIN
       OR NOT EXISTS(SELECT 1 FROM public.factures WHERE id=v_commission AND montant_ht=12 AND montant_tva=2.4
         AND montant_ttc=14.4 AND statut='EMISE' AND NOT est_secteur_public AND chorus_pro_statut='NON_APPLICABLE')
       OR (NOT v_cas.finale AND v_snapshot IS DISTINCT FROM (SELECT to_jsonb(m) FROM public.missions m WHERE id=v_mission))
-      OR (v_cas.finale AND (v_snapshot-'commission_facturee'-'facture_id'-'modifie_le'-'taux_rist_plafonne' IS DISTINCT FROM
+      OR (v_cas.finale AND v_zzzz_sans_plafond AND (v_snapshot-'commission_facturee'-'facture_id'-'modifie_le' IS DISTINCT FROM
+        (SELECT to_jsonb(m)-'commission_facturee'-'facture_id'-'modifie_le' FROM public.missions m WHERE id=v_mission)
+        OR v_snapshot->'taux_rist_plafonne' IS DISTINCT FROM '20'::jsonb
+        OR v_snapshot->'rist_plafond_applique' IS DISTINCT FROM 'false'::jsonb))
+      OR (v_cas.finale AND NOT v_zzzz_sans_plafond AND (v_snapshot-'commission_facturee'-'facture_id'-'modifie_le'-'taux_rist_plafonne' IS DISTINCT FROM
         (SELECT to_jsonb(m)-'commission_facturee'-'facture_id'-'modifie_le'-'taux_rist_plafonne' FROM public.missions m WHERE id=v_mission)
-        OR v_snapshot->'taux_rist_plafonne' IS DISTINCT FROM 'null'::jsonb
+        OR v_snapshot->'taux_rist_plafonne' IS DISTINCT FROM 'null'::jsonb))
+      OR (v_cas.finale AND (v_zzzz_sans_plafond IS NULL
         OR NOT EXISTS(SELECT 1 FROM public.missions WHERE id=v_mission AND commission_facturee
           AND facture_id=v_commission AND taux_rist_plafonne=20 AND rist_plafond_applique=false)))
     THEN RAISE EXCEPTION 'F1 : commission initiale/idempotence incorrecte ; cas=% ; resultat=% ; rejeu=% ; montants=% ; champs_mission=%',
