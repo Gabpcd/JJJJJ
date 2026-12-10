@@ -4,7 +4,10 @@ import Supabase
 
 /// `AuditPort` comme le web (décision 5) :
 /// - connexion / déconnexion : `fn_audit_connexion(p_action)` (`AuthContext.tsx` l.186-191 et
-///   l.205-207 ; IP et User-Agent lus côté serveur dans `request.headers`) ;
+///   l.205-207 ; IP et User-Agent lus côté serveur dans `request.headers`). La fonction n'a pas de paramètre
+///   « navigateur » : elle écrit `navigateur_acteur` depuis l'en-tête `User-Agent`, et non depuis `X-Client-Info`.
+///   Cet appel, et lui seul, pose donc `User-Agent: jolene-ios/<version>` : sans lui la ligne porterait l'agent
+///   CFNetwork du système, et les connexions de l'app ne se liraient pas par leur agent (critère du lot 6) ;
 /// - activité : `fn_maj_activite_soignant()` (`AuthContext.tsx` l.194-198) ;
 /// - assignation : `fn_ecrire_audit_safe` (`DetailMissionSoignant.tsx` l.824-836) avec
 ///   `p_acteur_id` = utilisateur de la session (le serveur l'impose de toute façon),
@@ -23,6 +26,7 @@ public struct SupabaseAuditGateway: AuditPort {
     public static let ecritureRPC = "fn_ecrire_audit_safe"
     public static let typeActeur = UserRole.soignant.rawValue
     public static let navigateur = JoleneSupabase.clientInfo
+    static let enTeteAgent = "User-Agent"
     public static let fallbackMessage = "Le journal d'audit n'a pas pu être écrit."
     public static let ressourceInvalideMessage = "Audit refusé : identifiant de ressource invalide."
 
@@ -70,9 +74,15 @@ public struct SupabaseAuditGateway: AuditPort {
 
     // MARK: - Interne
 
+    /// Même traduction d'erreurs que `RPCResponse.appeler` (une requête, aucun renvoi) ; seule différence : l'en-tête
+    /// `User-Agent`, que la fonction journalise tel quel.
     private func session(action: String) async throws -> AuditResultat {
-        let reponse = try await RPCResponse.appeler(client, Self.connexionRPC, params: ["p_action": .string(action)],
-                                                    fallback: Self.fallbackMessage)
+        let client = self.client
+        let reponse = try await RPCResponse.executer(fallback: Self.fallbackMessage) {
+            try await client.rpc(Self.connexionRPC, params: ["p_action": AnyJSON.string(action)])
+                .setHeader(name: Self.enTeteAgent, value: Self.navigateur)
+                .execute().value
+        }
         return try Self.resultat(reponse)
     }
 

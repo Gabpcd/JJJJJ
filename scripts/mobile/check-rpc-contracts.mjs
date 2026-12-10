@@ -78,8 +78,8 @@ export const RPC_SUIVIES = [
   { name: 'fn_toggle_favori_etablissement', statut: 'consommee', lot: 1 }, // T4b : SupabaseFavorisGateway (retrait seulement)
   { name: 'fn_mes_favoris_etablissements', statut: 'consommee', lot: 1 }, // T4b : SupabaseFavorisGateway
   { name: 'fn_modifier_favori_inscription', statut: 'consommee', lot: 1 }, // T4b (décision 8 amendée le 18/11/2026) : retrait des favoris de l'inscription
-  { name: 'fn_audit_connexion', statut: 'a_venir', lot: 1 },
-  { name: 'fn_maj_activite_soignant', statut: 'a_venir', lot: 1 },
+  { name: 'fn_audit_connexion', statut: 'consommee', lot: 1 }, // T1 SupabaseAuditGateway ; câblée le 10/12/2026 (SessionStore, T9 jamais intégrée)
+  { name: 'fn_maj_activite_soignant', statut: 'consommee', lot: 1 }, // idem : après une connexion explicite d'un soignant servi
   { name: 'fn_ecrire_audit_safe', statut: 'consommee', lot: 1 }, // T1 SupabaseAuditGateway ; T6a MISSION_ASSIGNATION, T7 MISSION_ANNULATION
   { name: 'fn_supprimer_compte_rate_limited', statut: 'a_venir', lot: 1 },
   { name: 'fn_param_bool', statut: 'a_venir', lot: 1 },

@@ -58,7 +58,7 @@ Règles de l'espace établissement (`LOT5_PLAN.md` §2.2-§2.8) :
 | `fn_taux_horaire_minimum_salarie` | consommée (suivi de #1188) | 5 (T9) | hors manifeste — classement manuel RPC_UTILISATEUR_AUTH_INTERNE | authenticated, service_role | absente | aucune |
 | `fn_obtenir_conversation` | à venir | 5 (T11, port du lot 4) — partagée si le lot 4 la suit | MIXTE_TENANT_ADMIN | authenticated | déclarée | `28000`, `22023`, `42501` |
 | `fn_get_my_role` | consommée lot 0 — aussi établissement | 0 (lot 5 T2) | MIXTE_TENANT_ADMIN | authenticated, service_role | déclarée | — (fiche soignant) |
-| `fn_audit_connexion` | à venir — aussi établissement | 1 (lot 5 T2) | RPC_UTILISATEUR_AUTH_INTERNE | authenticated, service_role | déclarée | — (fiche soignant) |
+| `fn_audit_connexion` | consommée lot 1 — aussi établissement (câblage du 10/12/2026) | 1 (lot 5 T2) | RPC_UTILISATEUR_AUTH_INTERNE | authenticated, service_role | déclarée | — (fiche soignant) |
 | `fn_ecrire_audit_safe` | consommée lot 1 — aussi établissement (T4) | 1 (lot 5 T4) | MIXTE_TENANT_ADMIN | authenticated, service_role | déclarée | — (fiche soignant) |
 | `fn_param_bool` | à venir — aussi établissement | 1 (lot 5 T2) | RPC_UTILISATEUR_AUTH_INTERNE | authenticated, service_role | absente | — (fiche soignant) |
 | `fn_etat_pointage_mission` | à venir — aussi établissement | 2 (lot 5 T7, T8) | MIXTE_TENANT_ADMIN | authenticated, service_role | absente | — (fiche soignant) |
@@ -608,7 +608,8 @@ CREATE OR REPLACE FUNCTION "public"."fn_obtenir_conversation"("p_autre_id" "uuid
 
 - **Fiche principale** : `CONTRATS_RPC_SOIGNANT.md` (lot 1).
 - **Usage établissement** (T2) : `CONNEXION` / `DECONNEXION` conservés comme le web (type d'acteur `mon_role()` côté
-  serveur, §2.2) ; seul `fn_maj_activite_soignant` est sauté pour un établissement (correction 12, D19).
+  serveur, §2.2) ; seul `fn_maj_activite_soignant` est sauté pour un établissement (correction 12, D19). Câblé le
+  10/12/2026 dans `SessionStore`, pour les deux espaces (`SessionStoreAuditTests`).
 
 ## fn_ecrire_audit_safe
 

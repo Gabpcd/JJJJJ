@@ -160,6 +160,28 @@ Swift n'aboutit donc à aucune ligne en production ; la fonction avale ses erreu
 SQL hors périmètre, §8). Tant qu'elle ne l'est pas, le taux de reconnexion après 2.0.0 ne se lit pas
 dans `journaux_audit`.
 
+**Cause établie le 10/12/2026 : l'appel n'est jamais émis.** Le port `AuditPort` et sa passerelle
+(`SupabaseAuditGateway`, lot 1, T1) existent et sont testés depuis le lot 1, mais aucun code de
+production ne les appelle : le câblage appartenait à la tranche L1-T9, dont la branche n'a jamais
+rejoint `main` (écart consigné sous D3 de `DECISIONS_LOT3.md` au lot 3, jamais refermé). Preuve,
+lecture agrégée des journaux de la passerelle d'API de production sur une fenêtre de 24 heures
+(aucune donnée nominative relevée) : pour le client `jolene-ios/2.0.0`, une connexion par mot de
+passe aboutit, suivie des appels habituels (`fn_get_my_role`, `fn_upsert_token_push`,
+`fn_ecrire_audit_safe`) et d'aucune requête vers `fn_audit_connexion` ni `fn_maj_activite_soignant`.
+Le serveur n'est pas en cause : la fonction en production est `SECURITY DEFINER`, exécutable par
+`authenticated`, et `CONNEXION` / `DECONNEXION` figurent dans `journaux_audit_action_check`. Même
+cause, autre effet : `soignants.derniere_activite_le` n'est pas rafraîchi par l'app Swift.
+
+Second constat : la fonction écrit `navigateur_acteur` depuis l'en-tête `User-Agent`, et l'app
+n'envoie `jolene-ios/<version>` que dans `X-Client-Info` (et dans le paramètre `p_navigateur` de
+`fn_ecrire_audit_safe`). Câblé seul, l'appel aurait donc écrit des lignes sous l'agent CFNetwork du
+système.
+
+Correctif (app Swift seule, aucune migration) : `SessionStore` journalise `CONNEXION` après une
+connexion explicite, puis l'activité d'un soignant servi, et `DECONNEXION` avant la révocation ;
+l'appel porte `User-Agent: jolene-ios/<version>`. La mesure ne commence qu'avec la première version
+de l'App Store qui embarque ce correctif : les sessions ouvertes sous 2.0.0 restent sans ligne.
+
 ## 7. Vérifications du lot
 
 Locales, avant la PR : `npx tsc -b`, `npm run test:guards`, toutes les étapes `node --test` de
@@ -174,9 +196,11 @@ procédure du §5.
 
 ## 8. Suivis hors lot
 
-- **Connexions de l'app Swift absentes de `journaux_audit`** (§6) : établir pourquoi l'appel
-  `fn_audit_connexion` de 2.0.0 n'écrit aucune ligne, puis mesurer le taux de reconnexion et le
-  crash-free, qui manquent pour démontrer le « cycle de production stable » (§1).
+- **Connexions de l'app Swift absentes de `journaux_audit`** (§6) : cause établie et correctif livré
+  le 10/12/2026 (l'appel n'était jamais émis). Reste à faire, après la mise en vente de la version
+  qui l'embarque : relire en production les lignes `CONNEXION` portant l'agent `jolene-ios/…`, puis
+  mesurer le taux de reconnexion et le crash-free, qui manquent pour démontrer le « cycle de
+  production stable » (§1).
 - **Test structurel du workflow qui porte le secret STAGING** : `scripts/mobile/auth-staging/policy.test.mjs`
   ne tourne que dans `ios-swift-staging.yml` (lancement manuel), comme avant ce lot ; le test qui
   vérifiait le workflow lui-même visait `native-auth-staging.yml` et part avec lui (lancement manuel
