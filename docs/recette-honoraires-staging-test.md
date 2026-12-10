@@ -64,6 +64,80 @@ uniquement pour le constat des pièces existantes. Une absence de pièces reste
 un échec visible : ne pas réallouer, réinitialiser ou régénérer pour le masquer.
 Une mission ne peut recevoir une seconde capacité dans cette table.
 
+## Écart connu : garde de reprise non versionnée (constat du 10 décembre 2026)
+
+Le staging porte quatre objets de cette recette que
+`scripts/ci/honoraires-staging-test.sql` ne décrit pas :
+
+- la fonction `private.fn_honoraires_test_reprise_unique` ;
+- le trigger `honoraires_test_reprise_unique` sur
+  `private.honoraires_test_capacities` ;
+- les index `honoraires_test_mission_reserved` et
+  `honoraires_test_mission_single_successor`.
+
+Ils ont été relevés le 9 décembre par la requête de recalage du catalogue
+(`docs/recettes/2026-12-09-recalage-catalogue-connect.sql`, listes `r_stage`,
+`t_ajoutes` et `c_rel_ajoutees`). Cette requête ne lit que des noms et des
+empreintes : elle établit leur existence, pas leur contenu.
+
+**Leur définition exacte n'est écrite nulle part.** Recherches faites le
+10 décembre, toutes sans résultat :
+
+- le dépôt et tout son historique (`git log --all -S` sur les quatre noms : seuls
+  les deux fichiers du recalage les citent, par leur nom) ;
+- les PR et leurs commentaires (recherche GitHub sur les quatre noms, relecture
+  de #1085 et #1087, les deux PR de la recette factures TEST) ;
+- les journaux de CI : aucune garde n'imprime de SQL lu sur le staging.
+
+Elle n'est donc pas versionnée ici : l'écrire de mémoire reviendrait à
+l'inventer. Aucune écriture n'a été faite sur le staging ni sur la production.
+
+Ce que le recalage permet de déduire, à confirmer par la lecture ci-dessous :
+
+- La table du staging n'a pas l'index `honoraires_test_capacities_mission_id_key`.
+  La reconstruction du 9 décembre retombe exactement sur l'ancien verrou en
+  retirant cinq relations de la recette (la table, sa clé primaire,
+  `honoraires_test_one_active` et les deux index ci-dessus) ; un sixième index
+  l'aurait fait échouer. La contrainte `mission_id … UNIQUE` du script versionné
+  n'existe donc pas sur le staging, ou plus.
+- La phrase « Une mission ne peut recevoir une seconde capacité dans cette
+  table », plus haut, décrit le script versionné. Le nom des index laisse penser
+  que le staging admet à la place un seul successeur par mission. C'est une
+  lecture des noms, pas un fait établi.
+
+### Lecture à faire
+
+`docs/recettes/2026-12-10-lecture-garde-reprise-honoraires.sql` lit, en une
+transaction `READ ONLY` annulée, la définition, le propriétaire, les droits et
+l'empreinte md5 des trois fonctions de la recette, puis tous les triggers,
+index, contraintes et colonnes de la table, sa RLS, ses droits et son nombre de
+lignes. Elle ne lit aucune ligne et ne rend du Vault qu'un booléen (le projet
+est bien le staging). Elle a été exécutée sur un PostgreSQL local jetable
+(PGlite 0.6.3, PostgreSQL 19.0) monté avec la table versionnée : forme du
+résultat conforme, écriture refusée dans la transaction (`25006`), aucune
+transaction laissée ouverte. Elle n'a pas été exécutée sur le staging.
+
+À lancer dans l'éditeur SQL du projet `mejpriaetwgtcstbgfid` par une personne
+qui y a accès, sans rien modifier.
+
+### Suite, une fois la définition lue
+
+1. Relire les corps avant de les copier : le dépôt est public.
+2. Décider, dans une PR, entre deux issues. Soit **versionner** : porter dans
+   `scripts/ci/honoraires-staging-test.sql` la fonction, le trigger, les deux
+   index et l'état réel de la contrainte sur `mission_id`, à côté de
+   `honoraires_test_immutable`, puis étendre
+   `tests/security/honoraires-staging-test-isolated.test.sql` et corriger la
+   phrase sur la seconde capacité. Soit **retirer** ces objets du staging par un
+   chemin revu, si la reprise n'a plus d'usage.
+3. Dans les deux cas, mettre à jour
+   `tests/node/honoraires-garde-reprise-lecture.node.mjs` : ce test échoue dès que
+   le script versionné nomme la garde de reprise alors que cette section annonce
+   encore l'écart, ou l'inverse.
+4. Un script versionné qui change la table ne s'applique pas tout seul : son
+   `DO $install$` refuse si la table existe déjà. Toute mise en conformité du
+   staging reste une opération opérateur revue, comme l'installation.
+
 ## Ordre opérateur à préparer après revue et tests
 
 1. Confirmer le main/source déployé du worker, du générateur et de leurs helpers,

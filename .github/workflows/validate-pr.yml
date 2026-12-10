@@ -95,7 +95,7 @@ jobs:
         run: node --test tests/node/recette-escrow-safety.node.mjs
 
       - name: Documents facturation réels avec IO fictives
-        run: node --test tests/node/facturation-documents.node.mjs tests/node/facturation-numerotation.node.mjs tests/node/numerotation-catalogue.node.mjs tests/node/numerotation-verrous.node.mjs tests/node/detail-facture-document.node.mjs tests/node/demandes-facturation-honoraires.node.mjs tests/node/honoraires-emission-canonique.node.mjs tests/node/honoraires-staging-test.node.mjs tests/node/invoice-email-staging-test.node.mjs tests/node/invoice-emails-staging-runner.node.mjs
+        run: node --test tests/node/facturation-documents.node.mjs tests/node/facturation-numerotation.node.mjs tests/node/numerotation-catalogue.node.mjs tests/node/numerotation-verrous.node.mjs tests/node/detail-facture-document.node.mjs tests/node/demandes-facturation-honoraires.node.mjs tests/node/honoraires-emission-canonique.node.mjs tests/node/honoraires-staging-test.node.mjs tests/node/honoraires-garde-reprise-lecture.node.mjs tests/node/invoice-email-staging-test.node.mjs tests/node/invoice-emails-staging-runner.node.mjs
 
       - name: Commission salariée TEST — handlers réels avec IO fictives
         run: node --test tests/node/stripe-invoice-staging-test.node.mjs
@@ -471,6 +471,16 @@ jobs:
             echo "has_connect_fixture=true" >> "$GITHUB_OUTPUT"
           fi
 
+          # La garde du registre paiements lit le staging dès qu'elle change :
+          # sa réécriture se prouve sur le vrai registre, pas seulement en simulation.
+          if git diff --quiet "$BASE_SHA"...HEAD -- \
+            'scripts/ci/paiements-staging-installed.mjs' \
+            'tests/node/paiements-staging-installed.node.mjs'; then
+            echo "has_paiements_guard=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_paiements_guard=true" >> "$GITHUB_OUTPUT"
+          fi
+
           if git diff --quiet "$BASE_SHA"...HEAD -- \
             'tests/fixtures/contrat-service-v11/**' \
             'tests/security/contrat-service-v11.test.sql' \
@@ -490,7 +500,7 @@ jobs:
           fi
 
       - name: Setup Node pour les preuves annulées
-        if: steps.migration_scope.outputs.has_migrations == 'true' || steps.migration_scope.outputs.has_contract_fixture == 'true' || steps.migration_scope.outputs.has_connect_candidate == 'true' || steps.migration_scope.outputs.has_connect_fixture == 'true'
+        if: steps.migration_scope.outputs.has_migrations == 'true' || steps.migration_scope.outputs.has_contract_fixture == 'true' || steps.migration_scope.outputs.has_connect_candidate == 'true' || steps.migration_scope.outputs.has_connect_fixture == 'true' || steps.migration_scope.outputs.has_paiements_guard == 'true'
         uses: actions/setup-node@v5
         with:
           node-version: '24'
@@ -518,16 +528,18 @@ jobs:
           STAGING_SUPABASE_PROJECT_REF: ${{ secrets.STAGING_SUPABASE_PROJECT_REF }}
         run: node scripts/ci/connect-staging-installed-proof.mjs inspect
 
-      - name: Paiements — reconnaître les sept migrations déjà installées et leurs sources exactes
-        id: paiements_installation
-        if: steps.migration_scope.outputs.has_migrations == 'true'
+      # Les sept migrations PR1063 ont été installées à la main sur le staging et sont
+      # dans main : avant tout bootstrap, leur ligne de registre doit exister avec des
+      # statements identiques aux sources. Lecture seule ; le journal et le résumé
+      # reçoivent PAIEMENTS_INSTALLED_OK ou un code fixe suivi de l'état de chaque version.
+      - name: Paiements — les sept migrations installées à la main restent au registre avec leurs statements
+        if: steps.migration_scope.outputs.has_migrations == 'true' || steps.migration_scope.outputs.has_paiements_guard == 'true'
         env:
           CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
           PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
           STAGING_SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
           STAGING_SUPABASE_PROJECT_REF: ${{ secrets.STAGING_SUPABASE_PROJECT_REF }}
-        run: node scripts/ci/paiements-staging-installed.mjs inspect
+        run: node scripts/ci/paiements-staging-installed.mjs
 
       - name: Contrat v1.1 draft — preuve SQL seulement, puis contrôle indépendant
         if: steps.migration_scope.outputs.has_contract_fixture == 'true'
@@ -565,7 +577,7 @@ jobs:
           version: 2.98.0
 
       - name: Synchroniser le schéma main vers le staging
-        if: steps.migration_scope.outputs.has_migrations == 'true' && steps.connect_installation.outputs.mode != 'installed' && steps.paiements_installation.outputs.mode != 'installed'
+        if: steps.migration_scope.outputs.has_migrations == 'true' && steps.connect_installation.outputs.mode != 'installed'
         env:
           STAGING_SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
           STAGING_SUPABASE_PROJECT_REF: ${{ secrets.STAGING_SUPABASE_PROJECT_REF }}
@@ -753,9 +765,6 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HAS_MIGRATIONS: ${{ steps.migration_scope.outputs.has_migrations }}
           CONNECT_INSTALLATION_MODE: ${{ steps.connect_installation.outputs.mode }}
-          PAIEMENTS_INSTALLATION_MODE: ${{ steps.paiements_installation.outputs.mode }}
-          PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
-          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           if [ -z "$STAGING_SUPABASE_ACCESS_TOKEN" ] || [ -z "$STAGING_SUPABASE_PROJECT_REF" ] || [ -z "$BASE_SHA" ]; then
@@ -778,15 +787,7 @@ jobs:
             test "${MIGRATIONS[0]}" = 'supabase/migrations/20261001201055_reserver_remboursement_connect_avant_transfert.sql'
             MIGRATIONS=()
           fi
-          # Les sept sources ont déjà été exécutées, puis comparées aux 90
-          # statements du registre et au catalogue revu après installation V2.
-          # Les bancs PG17 rejouent leurs sources ; les 71 suites ci-dessous
-          # restent exécutées sur staging, sous SAVEPOINT/ROLLBACK.
-          if [ "${PAIEMENTS_INSTALLATION_MODE:-}" = 'installed' ]; then
-            test "$CONNECT_INSTALLATION_MODE" != 'installed'
-            node scripts/ci/paiements-staging-installed.mjs verify
-            MIGRATIONS=()
-          fi
+          # Les 71 suites ci-dessous sont exécutées sur staging, sous SAVEPOINT/ROLLBACK.
           SQL_TESTS=(
             tests/admin/security/admin-launch-access-guard.test.sql
             tests/admin/security/admin-document-moderation-hardening.test.sql
@@ -917,16 +918,6 @@ jobs:
             fi
           fi
           echo "✅ ${#MIGRATIONS[@]} migration(s) ajoutée(s) et ${#SQL_TESTS[@]} suites SQL validées sous ROLLBACK."
-
-      - name: Paiements — relecture indépendante de l’installation après succès ou échec SQL
-        if: always() && steps.paiements_installation.outputs.mode == 'installed'
-        env:
-          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
-          STAGING_SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
-          STAGING_SUPABASE_PROJECT_REF: ${{ secrets.STAGING_SUPABASE_PROJECT_REF }}
-        run: node scripts/ci/paiements-staging-installed.mjs verify
 
       - name: Connect — delta exact staging annulé puis relecture indépendante
         if: steps.migration_scope.outputs.has_connect_candidate == 'true' && steps.connect_installation.outputs.mode == 'empty'

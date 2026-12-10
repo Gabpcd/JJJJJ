@@ -1,18 +1,24 @@
-// Read-only recognition of the seven manually deployed PR1063 migrations.
-// No bootstrap, SQL replay, repair, provider call or automatic repin.
+// Témoin en lecture seule des sept migrations PR1063 installées à la main sur le staging.
+// Elles sont dans main depuis be0673dbe : aucune PR ne peut plus les « ajouter ». L'ancien
+// contrôle (registre égal à la base plus ces sept versions, catalogue entier épinglé) ne
+// pouvait donc plus ni s'exécuter ni réussir ; il imprimait « unrecognized » sur chaque PR.
+// Ce qui compte encore est vérifié ici, avant tout bootstrap : chaque version reste au
+// registre du staging, sous son nom, avec des statements identiques à la source versionnée.
+// Sans ligne de registre, `supabase db push` rejouerait une migration de paiement déjà
+// appliquée ; sans statements, un rejeu du registre la passerait sous silence.
+// Aucun bootstrap, rejeu, repair ni réépinglage automatique. Le journal reçoit un code fixe
+// et un état par version ; jamais le SQL lu, un jeton ou une réponse brute.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual as same } from 'node:util';
-import { catalogueSqlFixture } from './connect-test-fixture-sql.mjs';
 import { readOnlySql, PROJECT } from './connect-test-fixture.mjs';
 
 export const REVIEWED_INSTALLATION = Object.freeze({
   sourceSha: 'be0673dbe5533d2b4dc63b687fdb6f8a1f7f34ec',
-  // Same reviewed catalogue as the seed witness (recalage 2026-12-09, docs/recettes/2026-10-16-catalogue-fixture-connect.md).
-  catalogue: { routines: 'dbd53600ca5b597db92bda7237845218', triggers: '709edc8129a153cb20cd34b35815907f', columns: '79d1a31741f690a651a66f1abce9f767' },
+  // [fichier, sha256 de la source, nombre de statements au registre].
   migrations: [
     ['20261016125441_aligner_relances_commission_echeance.sql', '3d3de03113eab292b81f6ae04c7e82cf932f3e6ca6b8c29c816e72ec42512c2c', 8],
     ['20261016125451_diagnostic_disponibilite_connect.sql', 'ed5f1ae477f221ebd32a5088b769fb533fd4527695e4d3dcc8e0fa009fe255d6', 7],
@@ -23,120 +29,133 @@ export const REVIEWED_INSTALLATION = Object.freeze({
     ['20261016151740_separer_claim_initial_et_complement_salarie.sql', 'b82d79b009e09a3079d1126e9003e88b4548f33b4734699d435dcadf6cbc2efe', 4],
   ],
 });
-const requireThat = (ok, code) => { if (!ok) throw new Error(`PAIEMENTS_INSTALLED_${code}`); };
+export const PAIEMENTS_OK = 'PAIEMENTS_INSTALLED_OK';
+const PREFIX = 'PAIEMENTS_INSTALLED_';
 const digest = value => createHash('sha256').update(value).digest('hex');
-const files = REVIEWED_INSTALLATION.migrations.map(([name]) => `supabase/migrations/${name}`);
-const versions = REVIEWED_INSTALLATION.migrations.map(([name]) => name.slice(0, 14));
-const git = (...args) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+const versionOf = name => name.slice(0, 14);
+const versions = REVIEWED_INSTALLATION.migrations.map(([name]) => versionOf(name));
+const refus = (code, diagnostic) => ({ code: `${PREFIX}${code}`, ...(diagnostic === undefined ? {} : { diagnostic }) });
 
-export function checkScope(changes, sources) {
-  if (!changes.some(([, path]) => files.includes(path))) return false;
-  requireThat(same(changes, files.map(path => ['A', path])), 'EXACT_SEVEN_REQUIRED');
-  REVIEWED_INSTALLATION.migrations.forEach(([name, hash]) => {
-    requireThat(typeof sources[name] === 'string' && digest(sources[name]) === hash, 'SOURCE_CHANGED');
-  });
-  return true;
-}
-
-// Match stored statements byte for byte in order. Only SQL delimiters and
-// whitespace BETWEEN statements are consumed; function bodies are untouched.
-export function statementsMatch(source, statements) {
-  if (typeof source !== 'string' || !Array.isArray(statements) || !statements.length) return false;
+// Rang (à partir de 1) du premier statement du registre qui s'écarte de la source, 0 si tous
+// correspondent octet pour octet et dans l'ordre. Seuls les séparateurs `;` et les blancs
+// ENTRE statements sont consommés ; les corps de fonction ne sont pas touchés. Un reste de
+// source après le dernier statement compte comme un écart au rang suivant.
+export function premierEcart(source, statements) {
   let rest = source;
-  for (const statement of statements) {
-    if (typeof statement !== 'string' || !statement.length) return false;
+  for (let i = 0; i < statements.length; i++) {
+    const statement = statements[i];
+    if (typeof statement !== 'string' || !statement.length) return i + 1;
     rest = rest.trimStart();
-    if (!rest.startsWith(statement)) return false;
+    if (!rest.startsWith(statement)) return i + 1;
     rest = rest.slice(statement.length);
     if (rest.startsWith(';')) rest = rest.slice(1);
-    else if (rest.trim()) return false;
+    else if (rest.trim()) return i + 1;
   }
-  return rest.trim() === '';
+  return rest.trim() === '' ? 0 : statements.length + 1;
+}
+
+export function statementsMatch(source, statements) {
+  return typeof source === 'string' && Array.isArray(statements) && statements.length > 0
+    && premierEcart(source, statements) === 0;
 }
 
 export function inspectionSql() {
   return readOnlySql(`SELECT jsonb_build_object(
     'readOnly',current_setting('transaction_read_only')='on',
-    'versions',(SELECT jsonb_agg(version ORDER BY version) FROM supabase_migrations.schema_migrations),
     'migrations',(SELECT coalesce(jsonb_agg(jsonb_build_object('version',version,'name',name,'statements',statements) ORDER BY version),'[]'::jsonb)
-      FROM supabase_migrations.schema_migrations WHERE version IN (${versions.map(v => `'${v}'`).join(',')})),
-    'catalogue',c.catalogue,
-    'gateClosed',(SELECT count(*)=1 AND bool_and(protocol='CONNECT_PRETRANSFER_V1' AND enabled IS FALSE) FROM private.stripe_connect_release_gate),
-    'capacitiesClosed',NOT EXISTS(SELECT 1 FROM private.stripe_connect_test_capacities WHERE enabled OR revoked_at IS NULL)
-  ) AS installation FROM (${catalogueSqlFixture().replace(/;\s*$/, '')}) c;`);
+      FROM supabase_migrations.schema_migrations WHERE version IN (${versions.map(v => `'${v}'`).join(',')}))
+  ) AS installation;`);
 }
 
-export function checkInstallation(rows, baseVersions, sources, requireInstalled = false) {
-  requireThat(Array.isArray(rows) && rows.length === 1 && same(Object.keys(rows[0] ?? {}), ['installation']), 'RESPONSE_SHAPE');
+// Versions dont la source versionnée manque ou ne porte plus l'empreinte revue.
+export function sourcesModifiees(sources) {
+  return REVIEWED_INSTALLATION.migrations
+    .filter(([name, hash]) => typeof sources?.[name] !== 'string' || digest(sources[name]) !== hash)
+    .map(([name]) => versionOf(name));
+}
+
+// État de chaque version dans la réponse du registre. Vocabulaire fixe : OK, ABSENTE, NOM,
+// STATEMENTS_ABSENTS, STATEMENTS_NOMBRE:<lus>/<attendus>, STATEMENTS_CONTENU:<rang>.
+// Seuls des entiers calculés ici accompagnent ces mots : aucun texte lu n'est recopié.
+export function examinerRegistre(rows, sources) {
+  if (!Array.isArray(rows) || rows.length !== 1 || !same(Object.keys(rows[0] ?? {}), ['installation'])) return refus('RESPONSE_SHAPE');
   const s = rows[0].installation;
-  requireThat(s?.readOnly === true && Array.isArray(s.versions) && s.versions.length > 0
-    && s.versions.every(v => typeof v === 'string' && /^\d{14}$/.test(v))
-    && same(s.versions, [...new Set(s.versions)].sort()) && Array.isArray(s.migrations), 'REGISTRY_SHAPE');
-  const present = versions.filter(v => s.versions.includes(v));
-  if (present.length === 0) {
-    requireThat(!requireInstalled && s.migrations.length === 0, 'INSTALLATION_DISAPPEARED');
-    return 'empty'; // The existing main-only bootstrap still checks all versions.
+  const lignes = Array.isArray(s?.migrations) ? s.migrations : null;
+  if (s?.readOnly !== true || !lignes || lignes.some(row => !versions.includes(row?.version))
+    || new Set(lignes.map(row => row.version)).size !== lignes.length) {
+    return refus('REGISTRY_SHAPE', { lectureSeule: s?.readOnly === true, lignes: lignes ? lignes.length : null });
   }
-  requireThat(present.length === 7 && s.migrations.length === 7, 'PARTIAL_INSTALLATION');
-  requireThat(baseVersions.length > 0 && baseVersions.every(v => /^\d{14}$/.test(v))
-    && new Set(baseVersions).size === baseVersions.length && !baseVersions.some(v => versions.includes(v))
-    && same(s.versions, [...baseVersions, ...versions].sort()), 'REGISTRY_DRIFT');
-  REVIEWED_INSTALLATION.migrations.forEach(([name, hash, count], i) => {
-    const row = s.migrations[i], source = sources[name];
-    requireThat(typeof source === 'string' && digest(source) === hash, 'SOURCE_CHANGED');
-    requireThat(row?.version === name.slice(0, 14) && row.name === name.slice(15, -4)
-      && row.statements?.length === count && statementsMatch(source, row.statements), 'STATEMENTS_CHANGED');
-  });
-  requireThat(Object.entries(REVIEWED_INSTALLATION.catalogue).every(([k, v]) => s.catalogue?.[k] === v)
-    && s.catalogue.commissionHelper === 'c736c66d76001b64ba425484f77c6ea2'
-    && ['queuedRequests', 'activeCrons', 'runningCrons'].every(k => s.catalogue[k] === 0)
-    && s.catalogue.generationUrlAbsent === true && s.catalogue.supportStagingExact === true
-    && s.gateClosed === true && s.capacitiesClosed === true, 'CATALOGUE_OR_CHANNEL_DRIFT');
-  return 'installed';
+  const etats = {};
+  for (const [name, , count] of REVIEWED_INSTALLATION.migrations) {
+    const row = lignes.find(candidate => candidate.version === versionOf(name));
+    let etat = 'OK';
+    if (!row) etat = 'ABSENTE';
+    else if (row.name !== name.slice(15, -4)) etat = 'NOM';
+    else if (!Array.isArray(row.statements) || row.statements.length === 0) etat = 'STATEMENTS_ABSENTS';
+    else if (row.statements.length !== count) etat = `STATEMENTS_NOMBRE:${row.statements.length}/${count}`;
+    else {
+      const rang = premierEcart(sources[name], row.statements);
+      if (rang) etat = `STATEMENTS_CONTENU:${rang}`;
+    }
+    etats[versionOf(name)] = etat;
+  }
+  const valeurs = Object.values(etats);
+  if (valeurs.every(etat => etat === 'OK')) return { code: PAIEMENTS_OK };
+  return refus(valeurs.includes('ABSENTE') ? 'MIGRATIONS_ABSENTES' : 'STATEMENTS_CHANGED', etats);
 }
 
-export function checkContext(env, head) {
-  requireThat(env.GITHUB_ACTIONS === 'true' && env.GITHUB_EVENT_NAME === 'pull_request'
+export function contexteAdmis(env, head) {
+  return env.GITHUB_ACTIONS === 'true' && env.GITHUB_EVENT_NAME === 'pull_request'
     && env.GITHUB_REPOSITORY === 'Gabpcd/JJJJJ' && env.PR_HEAD_REPOSITORY === 'Gabpcd/JJJJJ'
-    && env.STAGING_SUPABASE_PROJECT_REF === PROJECT && /^[a-f0-9]{40}$/.test(env.BASE_SHA ?? '')
-    && /^[a-f0-9]{40}$/.test(head) && env.CANDIDATE_SHA === head
-    && typeof env.STAGING_SUPABASE_ACCESS_TOKEN === 'string' && env.STAGING_SUPABASE_ACCESS_TOKEN.length > 10, 'CONTEXT');
+    && env.STAGING_SUPABASE_PROJECT_REF === PROJECT
+    && /^[a-f0-9]{40}$/.test(head ?? '') && env.CANDIDATE_SHA === head
+    && typeof env.STAGING_SUPABASE_ACCESS_TOKEN === 'string' && env.STAGING_SUPABASE_ACCESS_TOKEN.length > 10;
 }
 
-export async function inspect({ env, changes, sources, baseVersions, head, fetcher = fetch, requireInstalled = false }) {
-  checkContext(env, head);
-  const recognized = checkScope(changes, sources);
-  if (!recognized) {
-    requireThat(!requireInstalled, 'SCOPE_DISAPPEARED');
-    return 'unrecognized';
+// Toujours un résultat { code, diagnostic? } : un refus attendu ne lève pas.
+export async function verifier({ env, sources, head, fetcher = fetch }) {
+  if (!contexteAdmis(env, head)) return refus('CONTEXT');
+  const modifiees = sourcesModifiees(sources);
+  if (modifiees.length) return refus('SOURCE_CHANGED', { sources: modifiees });
+  let response;
+  try {
+    response = await fetcher(`https://api.supabase.com/v1/projects/${PROJECT}/database/query`, {
+      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(40000),
+      headers: { Authorization: `Bearer ${env.STAGING_SUPABASE_ACCESS_TOKEN}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: inspectionSql() }),
+    });
+  } catch { return refus('READ_FAILED', { lecture: 'RESEAU' }); }
+  // Le statut HTTP seul est publié : il distingue un staging en pause d'un jeton refusé.
+  if (!response?.ok || response.redirected) {
+    return refus('READ_FAILED', { http: Number.isInteger(response?.status) ? response.status : null });
   }
-  const response = await fetcher(`https://api.supabase.com/v1/projects/${PROJECT}/database/query`, {
-    method: 'POST', redirect: 'error', signal: AbortSignal.timeout(40000),
-    headers: { Authorization: `Bearer ${env.STAGING_SUPABASE_ACCESS_TOKEN}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ query: inspectionSql() }),
-  });
-  requireThat(response.ok && !response.redirected, 'READ_FAILED');
-  return checkInstallation(await response.json(), baseVersions, sources, requireInstalled);
+  let rows;
+  try { rows = await response.json(); } catch { return refus('RESPONSE_SHAPE'); }
+  return examinerRegistre(rows, sources);
+}
+
+export function ligneJournal({ code, diagnostic }) {
+  return diagnostic === undefined ? code : `${code} ${JSON.stringify(diagnostic)}`;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  let resultat;
   try {
-    const command = process.argv[2];
-    requireThat(['inspect', 'verify'].includes(command), 'COMMAND');
-    const env = process.env, head = git('rev-parse', 'HEAD');
-    checkContext(env, head);
-    const diff = git('diff', '--name-status', '--no-renames', `${env.BASE_SHA}...HEAD`, '--', 'supabase/migrations/*.sql');
-    const changes = diff ? diff.split('\n').map(line => line.split('\t')) : [];
-    const sources = Object.fromEntries(REVIEWED_INSTALLATION.migrations.map(([name]) => [name, readFileSync(`supabase/migrations/${name}`, 'utf8')]));
-    const baseNames = git('ls-tree', '-r', '--name-only', env.BASE_SHA, '--', 'supabase/migrations').split('\n').filter(n => n.endsWith('.sql'));
-    requireThat(baseNames.every(n => /^supabase\/migrations\/\d{14}_[A-Za-z0-9_-]+\.sql$/.test(n)), 'BASE_NAMES');
-    const baseVersions = baseNames.map(n => n.split('/').at(-1).slice(0, 14));
-    const mode = await inspect({ env, changes, sources, baseVersions, head, requireInstalled: command === 'verify' });
-    if (command === 'inspect' && env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `mode=${mode}\n`);
-    console.log(`Paiements staging : ${mode}; lecture seule, aucune migration rejouée par ce contrôle.`);
-  } catch (error) {
-    // Never print remote SQL text, request credentials or raw provider responses.
-    console.error(`::error::${/^PAIEMENTS_INSTALLED_[A-Z_]+$/.test(error?.message ?? '') ? error.message : 'PAIEMENTS_INSTALLED_READ_OR_SOURCE_FAILED'}`);
-    process.exitCode = 1;
+    if (process.argv.length > 2) resultat = refus('COMMAND');
+    else {
+      const head = execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+      const sources = Object.fromEntries(REVIEWED_INSTALLATION.migrations.map(([name]) => {
+        try { return [name, readFileSync(`supabase/migrations/${name}`, 'utf8')]; } catch { return [name, null]; }
+      }));
+      resultat = await verifier({ env: process.env, sources, head });
+    }
+  } catch { resultat = refus('UNKNOWN'); }
+  const ligne = ligneJournal(resultat), admis = resultat.code === PAIEMENTS_OK;
+  console.log(admis
+    ? `${ligne} : les sept migrations installées à la main sont au registre du staging avec leurs statements. Lecture seule, rien n'est rejoué.`
+    : `::error::${ligne}`);
+  if (process.env.GITHUB_STEP_SUMMARY) {
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Registre des sept migrations paiements du staging : \`${ligne}\`\n`);
   }
+  process.exitCode = admis ? 0 : 1;
 }

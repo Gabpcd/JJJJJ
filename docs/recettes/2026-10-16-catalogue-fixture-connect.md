@@ -400,11 +400,19 @@ pas ses applications.
 - triggers `709edc8129a153cb20cd34b35815907f` ;
 - colonnes `79d1a31741f690a651a66f1abce9f767`.
 
-L'assistant PR1063 `paiements-staging-installed.mjs` partage ce verrou : son
-test l'exige égal à celui du témoin seed. Il est donc aligné. Il ne s'applique
-qu'à une PR qui modifie exactement les sept migrations PR1063. Son contrôle
-du registre (base et sept versions seulement) ne peut plus réussir sur le
-staging actuel : le retirer ou le réécrire reste à faire.
+L'assistant PR1063 `paiements-staging-installed.mjs` partageait ce verrou : son
+test l'exigeait égal à celui du témoin seed. Il ne s'appliquait qu'à une PR
+qui ajoute exactement les sept migrations PR1063, et son contrôle du registre
+(base et sept versions seulement) ne pouvait plus réussir.
+
+**Mise à jour du 10 décembre 2026.** Le fait est établi : ces sept migrations
+sont dans main, aucune PR ne peut plus les ajouter, et l'étape imprimait
+« unrecognized » sans lire le staging (par exemple run `46143944224` du
+28 novembre). L'assistant est réécrit. Il ne porte plus ce verrou de catalogue,
+qui reste celui du seul témoin seed. Il vérifie, avant tout bootstrap, que les
+sept versions sont au registre du staging avec des statements identiques aux
+sources, et publie `PAIEMENTS_INSTALLED_OK` ou un code fixe suivi de l'état de
+chaque version.
 
 Les limites :
 
@@ -423,7 +431,10 @@ Les limites :
   versionné : une fonction, un trigger et deux index. Il faut soit le versionner
   dans `scripts/ci/honoraires-staging-test.sql`, soit le retirer du staging par
   un chemin revu. Rien n'est fait ici, puisque rien ne doit être écrit sur le
-  staging.
+  staging. Suite du 10 décembre : sa définition n'est lisible ni dans le dépôt,
+  ni dans son historique, ni dans une PR, ni dans un journal ; la requête de
+  lecture et la procédure sont dans `docs/recette-honoraires-staging-test.md`,
+  section « Écart connu : garde de reprise non versionnée ».
 - Ces verrous décrivent le staging lu le 9 décembre. La prochaine migration
   appliquée au staging, à commencer par `20261128150000`, sera de nouveau
   refusée jusqu'à une nouvelle revue.
@@ -432,3 +443,28 @@ Les limites :
   relecture » verte (run `48226785893`, 9 décembre, 04:13 UTC). Ni cette
   lecture ni ce run ne prouvent une recette frontend ou un paiement Stripe
   TEST.
+
+### Refus lisible du préflight (10 décembre 2026)
+
+`STAGING_PREFLIGHT_REFUSED` couvrait à lui seul les trois empreintes, les
+canaux fermés et la cohorte vide : le refus du 9 décembre ne disait pas ce qui
+avait bougé. Il porte désormais un diagnostic, dans le rapport JSON, en
+annotation d'erreur et au résumé du job :
+
+```
+STAGING_PREFLIGHT_REFUSED {"phase":"preflight","refus":{"triggers":"<md5 lu>","columns":"<md5 lu>"}}
+```
+
+Les clés sont des noms fixes du script (`routines`, `triggers`, `columns`,
+`authInsertTriggers`, `queuedRequests`, `activeCrons`, `runningCrons`,
+`generationUrlAbsent`, `supportStagingExact`, `externalNotifications`,
+`emailQueue`, `externalQueues`, `cohort`). Une valeur lue n'est publiée que sous
+une forme fixe : empreinte md5 du catalogue, compteur ou booléen ; toute autre
+forme est remplacée par `<non publiable>`. Les empreintes des notifications et
+des files, qui résument des lignes, ne sont jamais publiées : seule leur forme
+est jugée (`FORME`).
+
+Le verrou ne change pas. Lire l'empreinte dans le journal ne dispense pas de la
+revue : une empreinte ne dit pas quels objets ont été ajoutés ni d'où ils
+viennent. L'inventaire des autres épinglages et de ce qu'une restauration
+casse est dans `docs/recettes/2026-12-10-epinglages-gardes-staging.md`.

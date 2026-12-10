@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { context, observationSql, validateObservation, renderRollback, executeWitness, loadSeed, SEED_SHA256, REVIEWED_CATALOGUE } from '../../scripts/ci/connect-test-fixture-rollback.mjs';
+import { context, observationSql, validateObservation, preflightDiagnostic, logLine, renderRollback, executeWitness, loadSeed, SEED_SHA256, REVIEWED_CATALOGUE } from '../../scripts/ci/connect-test-fixture-rollback.mjs';
 const source='a'.repeat(40),seed=loadSeed();
 const env={GITHUB_ACTIONS:'true',GITHUB_EVENT_NAME:'pull_request',GITHUB_REPOSITORY:'Gabpcd/JJJJJ',PR_HEAD_REPOSITORY:'Gabpcd/JJJJJ',
   GITHUB_RUN_ID:'123456789',GITHUB_RUN_ATTEMPT:'1',SOURCE_SHA:source,STAGING_SUPABASE_PROJECT_REF:'mejpriaetwgtcstbgfid',STAGING_SUPABASE_ACCESS_TOKEN:'private-management-token'};
@@ -32,6 +32,36 @@ test('pins and Auth triggers reject drift without authorizing fixture creation',
   const m=context(env,source);validateObservation([{observation:empty()}],m);
   for(const change of [{authInsertTriggers:1},{catalogue:{...empty().catalogue,triggers:'f'.repeat(32)}},{catalogue:{...empty().catalogue,activeCrons:1}},{catalogue:{...empty().catalogue,queuedRequests:1}},{cohort:{...empty().cohort,identities:1}}])
     assert.throws(()=>validateObservation([{observation:{...empty(),...change}}],m),/STAGING_PREFLIGHT_REFUSED/);
+});
+test('preflight refusal names the refused control (moved pin, open channel, cohort), with fixed-form values only',async()=>{
+  const m=context(env,source),hidden='<non publiable>',leak='CANARI customer@example.invalid';
+  assert.deepEqual(preflightDiagnostic(empty()),{});
+  // A staging restoration replays Supabase Auth/Storage migrations: pins move without any repository migration.
+  const restored={...empty(),catalogue:{...empty().catalogue,triggers:'f'.repeat(32),columns:'e'.repeat(32)}};
+  assert.throws(()=>validateObservation([{observation:restored}],m),error=>{
+    assert.equal(error.code,'STAGING_PREFLIGHT_REFUSED');assert.deepEqual(error.diagnostic,{triggers:'f'.repeat(32),columns:'e'.repeat(32)});return true;});
+  for(const [change,expected] of [
+    [{authInsertTriggers:1},{authInsertTriggers:1}],
+    [{catalogue:{...empty().catalogue,activeCrons:2,generationUrlAbsent:false}},{activeCrons:2,generationUrlAbsent:false}],
+    [{cohort:{...empty().cohort,identities:1}},{cohort:{identities:1}}],
+    [{cohort:{...empty().cohort,extra:0}},{cohort:'FORME'}],[{cohort:leak},{cohort:Object.fromEntries(Object.keys(empty().cohort).map(key=>[key,hidden]))}],
+    [{catalogue:null},{routines:hidden,triggers:hidden,columns:hidden,queuedRequests:hidden,activeCrons:hidden,runningCrons:hidden,generationUrlAbsent:hidden,supportStagingExact:hidden}],
+    [{catalogue:{...empty().catalogue,routines:leak,queuedRequests:leak,supportStagingExact:leak},authInsertTriggers:leak,externalQueues:leak,emailQueue:['a'.repeat(32)],cohort:{...empty().cohort,mandats:leak}},
+      {routines:hidden,authInsertTriggers:hidden,queuedRequests:hidden,supportStagingExact:hidden,emailQueue:'FORME',externalQueues:'FORME',cohort:{mandats:hidden}}],
+  ]) {
+    const refused=preflightDiagnostic({...empty(),...change});assert.deepEqual(refused,expected);assert.doesNotMatch(JSON.stringify(refused),/CANARI|customer@/);
+  }
+  assert.deepEqual(preflightDiagnostic(null),preflightDiagnostic({}));assert.equal(Object.keys(preflightDiagnostic(null)).length,13);
+  // End to end: one read, no transaction, and the same line for the log and the job summary.
+  let calls=0;const report=await executeWitness({env,localSha:source,seed,fetcher:async()=>{calls++;return {ok:true,redirected:false,json:async()=>[{observation:restored}]};}});
+  assert.equal(calls,1);assert.equal(report.attempted,false);assert.equal(report.code,'STAGING_PREFLIGHT_REFUSED');
+  assert.equal(logLine(report),`STAGING_PREFLIGHT_REFUSED {"phase":"preflight","refus":{"triggers":"${'f'.repeat(32)}","columns":"${'e'.repeat(32)}"}}`);
+  // After the rolled back transaction, the independent read names its own refusal; a green run carries none.
+  const drift=transport({drift:true}),after=await executeWitness({env,localSha:source,seed,fetcher:drift.fetcher});
+  assert.equal(logLine(after),'STAGING_PREFLIGHT_REFUSED {"phase":"independent_read","refus":{"cohort":{"mandats":1}}}');
+  const green=await executeWitness({env,localSha:source,seed,fetcher:transport().fetcher});assert.equal(green.success,true);assert.equal(green.diagnostic,null);
+  const refusedHttp=await executeWitness({env,localSha:source,seed,fetcher:async()=>({ok:false,status:400,redirected:false,json:async()=>({code:'42501',message:leak})})});
+  assert.equal(logLine(refusedHttp),'SQL_HTTP_REFUSED {"phase":"preflight","refus":[{"phase":"preflight","httpStatus":400,"sqlState":"42501","category":"PRIVILEGE_DENIED"}]}');
 });
 test('rendered SQL contains exact seed bytes, synthetic Auth only, independent rollback barriers',()=>{
   const m=context(env,source),sql=renderRollback(seed,m,empty());
