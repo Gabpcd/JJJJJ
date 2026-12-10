@@ -1,7 +1,7 @@
 /** CI-only SQL witness: exact seed bytes, SQL Auth actors, SAVEPOINT rollback.
  * No Auth HTTP, Edge/Stripe call, migration, feature activation or persistent seed. */
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,12 +15,21 @@ export const SEED_SHA256='57dd7f97e8cc7c0996a108abe51c62cbdf5a0218e775ddb14558c9
 // the 2026-10-16 lock is traced to versioned migrations, the honoraires STAGE supplement or
 // Supabase Auth/Storage, and docs/recettes/2026-12-09-recalage-catalogue-connect.sql rebuilds
 // the old lock exactly. The current content of those objects is not re-verified (doc limits).
+// Review 2026-12-10, same doc, « Recalage du 10 décembre 2026 »: routines repinned after the main
+// migration 20261128150000 (four public routines, no trigger, no column) reached the staging through
+// a PR bootstrap. Provenance is traced by the CI logs between two witness reads, not by a
+// reconstruction (doc limits). Triggers and columns keep the 2026-12-09 values.
+// Second review 2026-12-10, same doc, « Second recalage du 10 décembre 2026 »: routines and triggers
+// repinned after the main migrations 20261210110000 (two public routines and one trigger added),
+// 20261210200000 (one public routine redefined) and 20261210200100 (data only) reached the staging
+// through two PR bootstraps. 20261210210000 is not in this pin: no bootstrap had applied it yet.
+// Provenance is traced by the CI logs between two witness reads (doc limits). Columns unchanged.
 // No automatic repin: the next staging migration is refused until a new review.
-export const REVIEWED_CATALOGUE=Object.freeze({routines:'dbd53600ca5b597db92bda7237845218',triggers:'709edc8129a153cb20cd34b35815907f',columns:'79d1a31741f690a651a66f1abce9f767'});
+export const REVIEWED_CATALOGUE=Object.freeze({routines:'df8960642e8e076993ef69cdf3bc127c',triggers:'db77cfc764c59df58acedfca716b6dca',columns:'79d1a31741f690a651a66f1abce9f767'});
 const ROOT=fileURLToPath(new URL('../../',import.meta.url));
 const ENDPOINT=`https://api.supabase.com/v1/projects/${PROJECT}/database/query`;
 const sha=value=>createHash('sha256').update(value).digest('hex');
-class Refusal extends Error {constructor(code){super(code);this.code=code;}}
+class Refusal extends Error {constructor(code,diagnostic){super(code);this.code=code;if(diagnostic!==undefined)this.diagnostic=diagnostic;}}
 const check=(condition,code)=>{if(!condition)throw new Refusal(code);};
 const selectBody=sql=>sql.replace(/;\s*$/,'');
 const SQL_STATES=new Set(['42501','25006','42601','42703','42883','42725','42P01','57014','53300','08000','08001','08006','57P01','XX000','P0001','23505','23502','23503','22023']);
@@ -68,12 +77,30 @@ export function observationSql(m) {
       'identities',(SELECT count(*) FROM auth.identities WHERE user_id IN(${actors})))
   ) AS observation FROM (${selectBody(catalogueSqlFixture())}) c CROSS JOIN (${selectBody(snapshotSql(m.sql))}) s;`;
 }
+const MD5=/^[a-f0-9]{32}$/,HIDDEN='<non publiable>',EMPTY_COHORT=Object.freeze({mandats:0,creneaux:0,notifications:0,audit:0,preferences:0,sessions:0,identities:0});
+const md5Value=value=>typeof value==='string'&&MD5.test(value)?value:HIDDEN;
+const countValue=value=>Number.isInteger(value)&&value>=0&&value<=1000000?value:HIDDEN;
+/** Which preflight control refuses, for the CI log. A staging restoration moves the catalogue pins without any
+ * migration (Supabase replays its own Auth/Storage migrations), and STAGING_PREFLIGHT_REFUSED alone did not say
+ * whether a pin or a closed channel refused. Keys are fixed names of this file. An observed value is published
+ * only as a catalogue digest (md5, same nature as REVIEWED_CATALOGUE), a counter or a boolean: never a row, a
+ * text or a channel digest. Empty object when every control passes. Never an authorization: no automatic repin. */
+export function preflightDiagnostic(value) {
+  const c=value?.catalogue??{},refused={};
+  for(const [key,pin] of Object.entries(REVIEWED_CATALOGUE))if(c[key]!==pin)refused[key]=md5Value(c[key]);
+  if(value?.authInsertTriggers!==0)refused.authInsertTriggers=countValue(value?.authInsertTriggers);
+  for(const key of ['queuedRequests','activeCrons','runningCrons'])if(c[key]!==0)refused[key]=countValue(c[key]);
+  for(const key of ['generationUrlAbsent','supportStagingExact'])if(c[key]!==true)refused[key]=typeof c[key]==='boolean'?c[key]:HIDDEN;
+  for(const key of ['externalNotifications','emailQueue','externalQueues'])if(md5Value(value?.[key])===HIDDEN)refused[key]='FORME';
+  if(!isDeepStrictEqual(value?.cohort,EMPTY_COHORT)) {
+    const counters=Object.keys(EMPTY_COHORT).filter(key=>value?.cohort?.[key]!==0).map(key=>[key,countValue(value?.cohort?.[key])]);
+    refused.cohort=counters.length?Object.fromEntries(counters):'FORME';
+  }
+  return refused;
+}
 export function validateObservation(rows,m) {
-  check(Array.isArray(rows)&&rows.length===1&&Object.keys(rows[0]).join()==='observation','OBSERVATION_SHAPE');const value=rows[0].observation,c=value?.catalogue;
-  check(c&&Object.entries(REVIEWED_CATALOGUE).every(([k,v])=>c[k]===v)&&value.authInsertTriggers===0
-    &&['queuedRequests','activeCrons','runningCrons'].every(k=>c[k]===0)&&c.generationUrlAbsent===true&&c.supportStagingExact===true
-    &&/^[a-f0-9]{32}$/.test(value.externalNotifications??'')&&/^[a-f0-9]{32}$/.test(value.emailQueue??'')&&/^[a-f0-9]{32}$/.test(value.externalQueues??'')
-    &&isDeepStrictEqual(value.cohort,{mandats:0,creneaux:0,notifications:0,audit:0,preferences:0,sessions:0,identities:0}),'STAGING_PREFLIGHT_REFUSED');
+  check(Array.isArray(rows)&&rows.length===1&&Object.keys(rows[0]).join()==='observation','OBSERVATION_SHAPE');const value=rows[0].observation,refused=preflightDiagnostic(value);
+  if(Object.keys(refused).length>0)throw new Refusal('STAGING_PREFLIGHT_REFUSED',refused);
   validateSnapshot(value.snapshot,m,'empty');check(value.snapshot.auth.length===0,'AUTH_COLLISION');return value;
 }
 export function renderRollback(seed,m,before) {
@@ -149,7 +176,7 @@ ROLLBACK;
 }
 export async function executeWitness({env,localSha,seed=loadSeed(),fetcher=fetch,record=()=>{}}) {
   const m=context(env,localSha),report={schemaVersion:1,projectRef:PROJECT,sourceSha:localSha,seedSha256:SEED_SHA256,
-    success:false,attempted:false,rollbackSentinel:false,independentRead:false,authHttp:false,edgeCalled:false,stripeCalled:false,phase:'preflight',code:null,httpFailures:[]};
+    success:false,attempted:false,rollbackSentinel:false,independentRead:false,authHttp:false,edgeCalled:false,stripeCalled:false,phase:'preflight',code:null,diagnostic:null,httpFailures:[]};
   check(sha(seed)===SEED_SHA256,'SEED_SOURCE_DRIFT');
   const request=async(query,readOnly)=>{
     try {const response=await fetcher(ENDPOINT,{method:'POST',redirect:'error',signal:AbortSignal.timeout(readOnly?40000:110000),headers:{Authorization:`Bearer ${env.STAGING_SUPABASE_ACCESS_TOKEN}`,'Content-Type':'application/json'},body:JSON.stringify({query:readOnly?readOnlySql(query):query,read_only:false})});
@@ -169,8 +196,12 @@ export async function executeWitness({env,localSha,seed=loadSeed(),fetcher=fetch
       check(isDeepStrictEqual(after,before),'ROLLBACK_NOT_RECONCILED');report.independentRead=true;
     }
     report.success=true;report.phase='complete';
-  }catch(error){report.code=error instanceof Refusal?error.code:'UNEXPECTED_FAILURE';}
+  }catch(error){report.code=error instanceof Refusal?error.code:'UNEXPECTED_FAILURE';if(error instanceof Refusal&&error.diagnostic!==undefined)report.diagnostic=error.diagnostic;}
   record(report);return report;
+}
+export function logLine(report) {
+  const detail=report.diagnostic??(report.httpFailures.length?report.httpFailures:null);
+  return `${report.code} ${JSON.stringify({phase:report.phase,...(detail===null?{}:{refus:detail})})}`;
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
   try {
@@ -178,6 +209,12 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
     const localSha=execFileSync('git',['-C',ROOT,'rev-parse','HEAD'],{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:15000,
       env:{PATH:process.env.PATH,LC_ALL:'C',GIT_CONFIG_NOSYSTEM:'1',GIT_CONFIG_GLOBAL:'/dev/null',GIT_TERMINAL_PROMPT:'0'}}).trim();
     const record=report=>{check(typeof process.env.RUNNER_TEMP==='string'&&process.env.RUNNER_TEMP.length>0,'PRIVATE_REPORT_PATH_REQUIRED');writeFileSync(resolve(process.env.RUNNER_TEMP,'connect-test-fixture-rollback.json'),JSON.stringify(report)+'\n',{mode:0o600});};
-    const report=await executeWitness({env:process.env,localSha,record});console.log(JSON.stringify(report));if(!report.success)process.exitCode=1;
+    const report=await executeWitness({env:process.env,localSha,record});console.log(JSON.stringify(report));
+    if(!report.success) {
+      // Same line in the log and in the job summary: fixed code, phase, then which control refused.
+      const line=logLine(report);console.error(`::error::${line}`);
+      if(process.env.GITHUB_STEP_SUMMARY)appendFileSync(process.env.GITHUB_STEP_SUMMARY,`Témoin du seed Connect : \`${line}\`\n`);
+      process.exitCode=1;
+    }
   }catch(error){console.error(JSON.stringify({success:false,code:error instanceof Refusal?error.code:'LOCAL_FAILURE'}));process.exitCode=1;}
 }

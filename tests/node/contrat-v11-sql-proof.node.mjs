@@ -119,7 +119,7 @@ test('contrôle indépendant divergent après sentinelle : aucun succès ni nett
 const candidateMigration = 'supabase/migrations/20261001201055_reserver_remboursement_connect_avant_transfert.sql';
 function scopeAttendu(overrides = {}) {
   return { has_migrations: 'false', has_f1_regression: 'false', has_connect_candidate: 'false',
-    has_connect_fixture: 'false', has_contract_fixture: 'false', ...overrides };
+    has_connect_fixture: 'false', has_paiements_guard: 'false', has_contract_fixture: 'false', ...overrides };
 }
 function scopeReel(t, changes, { existing = [], removed = [] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'jolene-contrat-v11-scope-'));
@@ -136,7 +136,7 @@ function scopeReel(t, changes, { existing = [], removed = [] } = {}) {
   const result = spawnSync('bash', ['-c', scope], { cwd: dir, env: { ...process.env, BASE_SHA: base, GITHUB_OUTPUT: output }, encoding: 'utf8' });
   return { result, outputs: Object.fromEntries(readFileSync(output, 'utf8').trim().split('\n').filter(Boolean).map(l => l.split('='))) };
 }
-function executeCondition(step, outputs, successful = true, installationMode = '', paiementsMode = '') {
+function executeCondition(step, outputs, successful = true, installationMode = '') {
   if (!step.if) return successful;
   // Une branche OR après un statut explicite doit être interprétée séparément.
   // Ce format est absent du workflow : le refuser plutôt que simuler sa priorité.
@@ -149,12 +149,7 @@ function executeCondition(step, outputs, successful = true, installationMode = '
       assert.ok(['','empty','installed'].includes(installationMode), 'mode installation non couvert');
       return installation[1] === '==' ? installationMode === installation[2] : installationMode !== installation[2];
     }
-    const paiements = /^steps\.paiements_installation\.outputs\.mode (==|!=) 'installed'$/.exec(term);
-    if (paiements) {
-      assert.ok(['', 'empty', 'unrecognized', 'installed'].includes(paiementsMode), 'mode paiements non couvert');
-      return paiements[1] === '==' ? paiementsMode === 'installed' : paiementsMode !== 'installed';
-    }
-    const match = /^steps\.migration_scope\.outputs\.(has_migrations|has_f1_regression|has_contract_fixture|has_connect_candidate|has_connect_fixture) == '(true|false)'$/.exec(term);
+    const match = /^steps\.migration_scope\.outputs\.(has_migrations|has_f1_regression|has_contract_fixture|has_connect_candidate|has_connect_fixture|has_paiements_guard) == '(true|false)'$/.exec(term);
     assert.ok(match, 'condition nouvelle non couverte');
     assert.ok(Object.hasOwn(outputs, match[1]), 'output manquant dans le scénario');
     return outputs[match[1]] === match[2];
@@ -344,17 +339,29 @@ test('scope Connect installé conserve PG17 et suites, sans bootstrap ni preuve 
   assert.throws(()=>executeCondition({if:"steps.connect_installation.outputs.unknown == 'installed'"},s.outputs),/condition nouvelle non couverte/);
 });
 
-test('scope paiements installé conserve les suites et le contrôle indépendant, sans bootstrap', t => {
-  const s = scopeReel(t, ['supabase/migrations/20261016125441_aligner_relances_commission_echeance.sql']);
-  assert.equal(s.result.status, 0);
-  for (const mode of ['empty', 'unrecognized', 'installed']) for (const success of [true, false]) {
-    const actifs = sqlJob.steps.filter(step => step.id !== 'migration_scope' && executeCondition(step, s.outputs, success, '', mode));
-    assert.equal(actifs.some(step => step.name === 'Synchroniser le schéma main vers le staging'), success && mode !== 'installed');
+test('garde du registre paiements : avant le bootstrap de toute migration, et seule quand elle change', t => {
+  const garde = step => step.run === 'node scripts/ci/paiements-staging-installed.mjs';
+  const bootstrap = step => step.name === 'Synchroniser le schéma main vers le staging';
+  const migration = scopeReel(t, ['supabase/migrations/20260930000000_fixture.sql']);
+  assert.equal(migration.result.status, 0);
+  for (const success of [true, false]) {
+    const actifs = sqlJob.steps.filter(step => step.id !== 'migration_scope' && executeCondition(step, migration.outputs, success));
+    assert.equal(actifs.some(garde), success);
+    assert.equal(actifs.some(bootstrap), success);
     assert.equal(actifs.some(step => step.env?.HAS_MIGRATIONS), success);
-    assert.equal(actifs.some(step => step.run === 'node scripts/ci/paiements-staging-installed.mjs inspect'), success);
-    assert.equal(actifs.some(step => step.name === 'Paiements — relecture indépendante de l’installation après succès ou échec SQL'), mode === 'installed');
     assert.ok(!actifs.some(step => /connect-staging-(?:admission-pg17|catalogue-proof)|contrat-v11-sql-proof/.test(step.run || '')));
   }
-  assert.throws(() => executeCondition({ if: "steps.paiements_installation.outputs.mode == 'installed'" }, s.outputs, true, '', 'invalid'), /mode paiements non couvert/);
-  assert.throws(() => executeCondition({ if: "steps.paiements_installation.outputs.unknown == 'installed'" }, s.outputs), /condition nouvelle non couverte/);
+  assert.ok(sqlJob.steps.findIndex(garde) < sqlJob.steps.findIndex(bootstrap));
+  // La garde ou son test changent : lecture du vrai registre, sans bootstrap, CLI ni suite SQL.
+  for (const path of ['scripts/ci/paiements-staging-installed.mjs', 'tests/node/paiements-staging-installed.node.mjs']) {
+    const s = scopeReel(t, [path], { existing: [path] });
+    assert.equal(s.result.status, 0);
+    assert.deepEqual(s.outputs, scopeAttendu({ has_paiements_guard: 'true' }), path);
+    const actifs = sqlJob.steps.filter(step => step.id !== 'migration_scope' && executeCondition(step, s.outputs));
+    assert.deepEqual(actifs.map(step => step.run ?? step.uses), ['actions/checkout@v5', 'actions/setup-node@v5', 'node scripts/ci/paiements-staging-installed.mjs'], path);
+    assert.ok(!sqlJob.steps.filter(step => executeCondition(step, s.outputs, false)).some(garde));
+  }
+  // Aucun mode « installed » ne subsiste : ni sortie d'étape ni condition qui sauterait le bootstrap.
+  assert.ok(!sqlJob.steps.some(step => step.id === 'paiements_installation' || /paiements_installation/.test(step.if || '')));
+  assert.throws(() => executeCondition({ if: "steps.paiements_installation.outputs.mode == 'installed'" }, migration.outputs), /condition nouvelle non couverte/);
 });
