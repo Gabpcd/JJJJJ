@@ -391,9 +391,10 @@ d'inactivité par une décision documentée.
    (horodatage suivi du nom choisi par le soignant). Non effaçable (journal immuable) ; correctif à
    la source : nom d'objet opaque à l'upload (web et iOS).
 2. **Traces de vérification et profils anonymisés** : purge à 5 ans non automatisée. Le journal
-   d'audit n'a pas de purge non plus, et ne peut pas en avoir tant que ses trois déclencheurs
-   refusent toute suppression (point 17) : la durée de 5 ans que la politique de confidentialité
-   lui donne (art. 4 et art. 5) reste à outiller.
+   d'audit a une fonction de purge à cinq ans (`fn_purger_audit_ancien`) que rien n'appelle et que
+   ses déclencheurs feraient échouer (`dec_audit_immuable` et `dec_proteger_audit_delete` refusent
+   toute suppression, point 17) : la durée de 5 ans que la politique de confidentialité lui donne
+   (art. 4 et art. 5) reste à outiller.
 3. **Quatorze autres actions d'audit** écrites par des fonctions LIVE sont absentes du CHECK
    (`BULLETIN_PAIE_EMIS`, `CADRE_ETUDIANT_AS_CONFIRME`, `COMPTE_LEVEE_SUSPENSION`, `COMPTE_SUSPENDU`,
    `CONDITIONS_SCOLARITE_CONFIRMEES`, `LITIGE_ADMIN_TRANCHE`, `MEDIATION_OUVERTE`,
