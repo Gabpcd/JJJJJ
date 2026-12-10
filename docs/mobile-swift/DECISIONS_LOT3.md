@@ -1740,8 +1740,8 @@ sont reportés dans les puces ci-dessus. Les autres :
   d'apps ni les captures d'écran), clavier ASCII en majuscules sans autocorrection ni suggestion (`JoleneInputKind.iban`). `CrashScrubber` (T15) masque déjà les IBAN (compacts, groupés, espaces
   insécables, tirets) et les clés `iban` / `p_iban` : aucun motif à ajouter.
 - **Définition live.** Contrat relu sur le dump `supabase/schema/public.sql` (re-baseline #1121) : `fn_consulter_mon_iban`
-  l.26118-26166, `fn_enregistrer_mon_iban` l.32879-32938, `fn_lier_iban_verifie_document` l.40052-40171, GRANT
-  `authenticated` l.82976 et l.83406. **Définition live relue le 18/11/2026** par la revue fraîche B8 n°1 de #1142
+  l.26228-26276, `fn_enregistrer_mon_iban` l.32989-33048, `fn_lier_iban_verifie_document` l.40162-40281, GRANT
+  `authenticated` l.83126 et l.83556. **Définition live relue le 18/11/2026** par la revue fraîche B8 n°1 de #1142
   (production, lecture seule : `pg_get_functiondef`, `prosrc`, `proacl` ; aucune écriture, aucun appel depuis la
   tranche) : corps identiques au dump pour `fn_consulter_mon_iban`, `fn_enregistrer_mon_iban`,
   `fn_lier_iban_verifie_document` et `fn_iban_est_valide` (`md5(prosrc)` `a3434f6e…`, `11c12178…`, `f6d6f787…`,

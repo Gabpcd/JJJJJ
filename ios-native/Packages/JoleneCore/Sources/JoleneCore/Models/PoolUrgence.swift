@@ -144,11 +144,11 @@ public enum PoolUrgenceRegles {
     /// Rayon envoyé par défaut quand le serveur n'en a aucun (`useState(rayonKm ?? 15)`, l.25) ; la RPC de lecture rend
     /// déjà `COALESCE(urgence_rayon_km, 30)`.
     public static let rayonParDefaut = 15
-    /// Statut posé par `fn_accepter_mission_urgence` (l.5368) : seule preuve d'une acceptation rapide relue.
+    /// Statut posé par `fn_accepter_mission_urgence` (l.5426) : seule preuve d'une acceptation rapide relue.
     public static let statutEnAttenteValidation = "EN_ATTENTE_VALIDATION_ETAB"
-    /// Refus de `fn_toggle_pool_urgence` (`public.sql` l.62302), restitué verbatim.
+    /// Refus de `fn_toggle_pool_urgence` (`public.sql` l.62423), restitué verbatim.
     public static let refusRayon = "Le rayon doit être compris entre 1 et 200 km."
-    /// Refus « documents » de `fn_toggle_pool_urgence` (l.62311), restitué verbatim, avec un lien vers les documents.
+    /// Refus « documents » de `fn_toggle_pool_urgence` (l.62432), restitué verbatim, avec un lien vers les documents.
     public static let refusDocuments = "Validez les documents d’au moins un type de mission (salariée ou libérale) pour rejoindre le pool urgence."
     /// Bornes serveur du rayon (`p_rayon_km < 1 OR p_rayon_km > 200`).
     public static let rayonServeur = 1...200
@@ -244,10 +244,10 @@ public enum PoolUrgenceTextes {
     public static let planningARecharger = "Le planning exact doit être rechargé avant d’accepter."
     // source: src/pages/PoolUrgenceSoignant.tsx:263 (`actionLabel` du récapitulatif)
     public static let confirmerAcceptation = "Confirmer mon acceptation urgente"
-    // source: supabase/schema/public.sql l.5385 (`message` du succès de `fn_accepter_mission_urgence`), affiché après la
+    // source: supabase/schema/public.sql l.5444 (`message` du succès de `fn_accepter_mission_urgence`), affiché après la
     // relecture du statut, comme le toast web (l.121)
     public static let acceptationEnregistree = "Acceptation enregistrée. En attente de validation par l'établissement."
-    // source: supabase/schema/public.sql l.55239 (`error` du `choix_requis` de `fn_resoudre_contrat_mission`, relayé par
+    // source: supabase/schema/public.sql l.55349 (`error` du `choix_requis` de `fn_resoudre_contrat_mission`, relayé par
     // `fn_accepter_mission_urgence` et affiché par le toast web l.125) ; l'acceptation rapide ne le rejoue jamais : le
     // choix se fait sur le détail de la mission (lot 1)
     public static let choixContratRequis = "Choisissez votre mode de contrat."
