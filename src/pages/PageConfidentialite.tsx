@@ -17,7 +17,7 @@ export default function PageConfidentialite() {
   return (
     <LayoutLegal
       titre="Politique de Confidentialité"
-      dateMaj="10 août 2026"
+      dateMaj="10 décembre 2026"
       toc={TOC}
       seoDescription="Politique de confidentialité de Jolene : données collectées, sous-traitants, durées de conservation et exercice de vos droits RGPD."
     >
@@ -146,11 +146,11 @@ export default function PageConfidentialite() {
                 <td className="px-4 py-3">Durée du compte</td>
                 <td className="px-4 py-3">3 ans après suppression</td>
               </tr>
-              <tr className="border-b border-border bg-muted/30">
-                <td className="px-4 py-3">Documents professionnels</td>
-                <td className="px-4 py-3">Durée de validité</td>
-                <td className="px-4 py-3">5 ans</td>
-              </tr>
+              {/* Pièces du Soignant : texte de docs/CONFORMITE.md §6.7, borné à ce que fait le serveur à la suppression du
+                  compte (migrations 20261128140000 et 20261128140100). Deux lignes écrites sur une seule chacune : les
+                  numéros de ligne de cette page cités par docs/mobile-swift/DECISIONS_LOT3.md restent inchangés. */}
+              <tr className="border-b border-border bg-muted/30"><td className="px-4 py-3">Documents professionnels du Soignant (copies et informations lues sur le document, hors trace et journaux d'audit ci-dessous)</td><td className="px-4 py-3">Pendant la durée du compte</td><td className="px-4 py-3">Effacés à la suppression du compte</td></tr>
+              <tr className="border-b border-border bg-muted/30"><td className="px-4 py-3">Trace de la vérification de ces documents (type de document, dates, résultat, qualification vérifiée et décision motivée correspondante, sans copie)</td><td className="px-4 py-3">Pendant la durée du compte</td><td className="px-4 py-3">5 ans</td></tr>
               <tr className="border-b border-border bg-card">
                 <td className="px-4 py-3">Données de géolocalisation (pointage)</td>
                 <td className="px-4 py-3">Jusqu'à 90 jours après le pointage</td>
