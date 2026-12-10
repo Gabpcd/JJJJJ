@@ -85,3 +85,59 @@ export const LIBELLE_BRUT_ESTIME: Record<PreferenceContrat, string> = {
 export const libelleCalculEnCours = (preference: PreferenceContrat) => (preference === 'LIBERAL'
   ? 'Calcul des honoraires et majorations…'
   : 'Calcul du brut et des majorations…');
+
+/** Appels simultanés au plus vers fn_calculer_remuneration_mission (missions jusqu'à 732 créneaux). */
+export const CONCURRENCE_CALCUL_BRUT = 6;
+
+export interface DemandeBrutCreneau {
+  debut: string;
+  fin: string;
+  tauxHoraire: number;
+  etablissementId: string | null;
+}
+
+export const cleBrutCreneau = ({ debut, fin, tauxHoraire, etablissementId }: DemandeBrutCreneau) =>
+  JSON.stringify([debut, fin, tauxHoraire, etablissementId]);
+
+/** Cache en mémoire du brut par créneau, partagé par l'encart et le récapitulatif. Seuls les succès y entrent. */
+export const cacheBrutsCreneaux = new Map<string, number>();
+
+export class CalculBrutAbandonne extends Error {
+  constructor() { super('Demande de calcul dépassée'); }
+}
+
+/**
+ * Brut (centimes) de chaque créneau, dans l'ordre reçu. Les créneaux déjà en
+ * cache ne sont pas redemandés ; au plus `concurrence` appels en vol, lancés
+ * dans l'ordre des créneaux ; dès que `estAbandonnee()` est vrai, plus aucun
+ * appel n'est lancé et la promesse est rejetée par `CalculBrutAbandonne`. Une
+ * réponse invalide arrête les lancements et rejette l'ensemble.
+ */
+export async function calculerBrutsCreneaux(
+  demandes: readonly DemandeBrutCreneau[],
+  appeler: (demande: DemandeBrutCreneau) => Promise<number | null>,
+  {
+    concurrence = CONCURRENCE_CALCUL_BRUT,
+    estAbandonnee = () => false,
+    cache = cacheBrutsCreneaux,
+  }: { concurrence?: number; estAbandonnee?: () => boolean; cache?: Map<string, number> } = {},
+): Promise<number[]> {
+  const resultats: Array<number | undefined> = demandes.map((d) => cache.get(cleBrutCreneau(d)));
+  const aCalculer = demandes.map((_, i) => i).filter((i) => resultats[i] === undefined);
+  let suivant = 0;
+  let echec = false;
+  const travailleur = async () => {
+    while (suivant < aCalculer.length && !echec) {
+      if (estAbandonnee()) throw new CalculBrutAbandonne();
+      const i = aCalculer[suivant++];
+      const cents = await appeler(demandes[i]).catch(() => null);
+      if (cents == null) { echec = true; throw new Error('Calcul indisponible'); }
+      cache.set(cleBrutCreneau(demandes[i]), cents);
+      resultats[i] = cents;
+    }
+  };
+  const nb = Math.min(Math.max(1, concurrence), aCalculer.length);
+  await Promise.all(Array.from({ length: nb }, travailleur));
+  if (estAbandonnee()) throw new CalculBrutAbandonne();
+  return resultats as number[];
+}

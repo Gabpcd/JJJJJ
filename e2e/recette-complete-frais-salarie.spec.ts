@@ -55,6 +55,7 @@ for (const c of cas) {
       for (const recharge of [false, true]) {
         if (recharge) { await stabiliserLectures(page); await page.reload(); }
         await expect(page.getByLabel('Intitulé *', { exact: true })).toHaveValue(`IDE salarié — ${c.nom}`);
+        await expect(page.getByText('Base brute estimée, hors majorations', { exact: true }).locator('..')).toContainText('~200.00 €');
         const encart = page.getByText('Frais Jolene distincts', { exact: true }).locator('..').locator('..');
         await expect(encart).toContainText(`Total brut estimé, majorations incluses~${l.brut} €`);
         await expect(encart).toContainText(`IFM (10%)~${l.ifm} €`);
@@ -85,8 +86,8 @@ for (const c of cas) {
         await activer(page, dialogue.getByRole('button', { name: /Modifier/ }), info);
         await expect(dialogue).toBeHidden();
       }
-      // Formulaire : un calcul par chargement ; récapitulatif : un par ouverture.
-      expect(appels).toHaveLength(4);
+      // Un calcul par chargement du formulaire ; le récapitulatif reprend le cache par créneau.
+      expect(appels).toHaveLength(2);
       expect(etat.operations).toEqual([]); expect(etat.ecritures).toEqual([]);
       expect(etat.inconnues).toEqual([]); expect(etat.erreurs).toEqual([]);
     } finally {
@@ -97,3 +98,41 @@ for (const c of cas) {
     }
   });
 }
+
+test('Création SALARIÉE, calcul serveur en échec : message et taux affichés, publication possible', async ({ page }, info) => {
+  const { etat, parcours } = await simulerEtablissement(page);
+  let appels = 0;
+  Object.assign(parcours.donnees, { brouillonMission: true, missionFormulaire: {
+    intitule: 'IDE salarié — calcul en échec', profession: 'IDE', service: 'Soins',
+    description: 'Brouillon fictif repris par le vrai formulaire.', tauxHoraire: '20',
+    estUrgente: false, modeAttribution: 'CANDIDATURE', contratPreference: 'SALARIE', creneaux: [jour],
+  } });
+  etat.overrides.set('fn_mon_etablissement_complet', { ...etablissement, est_secteur_public: false, taux_commission_effectif: 15 });
+  etat.overrides.set('fn_mode_exercice', mode);
+  await page.clock.setFixedTime(new Date(maintenant));
+  await page.route('**/rest/v1/rpc/fn_calculer_remuneration_mission', route => {
+    appels += 1;
+    return route.fulfill({ status: 503, json: { message: 'Indisponible (simulation)' } });
+  });
+  await entrer(page, 'connexion');
+  await allerA(page, '/etablissement/missions/creer');
+  for (const recharge of [false, true]) {
+    if (recharge) { await stabiliserLectures(page); await page.reload(); }
+    const encart = page.getByText('Frais Jolene distincts', { exact: true }).locator('..').locator('..');
+    await expect(encart.getByRole('alert')).toHaveText('Le coût avec majorations ne peut pas être calculé.');
+    await expect(encart).toContainText('Taux appliqué : 15% HT (18% TTC)');
+    await activer(page, page.getByRole('button', { name: 'Publier la mission', exact: true }), info);
+    const dialogue = page.getByRole('dialog');
+    await expect(dialogue.getByRole('alert')).toHaveText('Le coût avec majorations ne peut pas être calculé. Revenez au formulaire puis réessayez.');
+    await expect(dialogue.getByText('Frais Jolene : 15 % HT', { exact: true })).toBeVisible();
+    await expect(dialogue.getByText('Total estimé avant charges employeur', { exact: true })).toHaveCount(0);
+    await expect(dialogue.getByRole('button', { name: /Publier/ })).toBeEnabled();
+    await preuve(page, `frais-salarie-echec-recap-${recharge ? 'recharge' : 'initial'}`, info);
+    await activer(page, dialogue.getByRole('button', { name: /Modifier/ }), info);
+    await expect(dialogue).toBeHidden();
+  }
+  // Rien n'est mis en cache en échec : formulaire et récapitulatif redemandent à chaque fois.
+  expect(appels).toBe(4);
+  expect(etat.operations).toEqual([]); expect(etat.ecritures).toEqual([]);
+  expect(etat.inconnues).toEqual([]); expect(etat.erreurs).toEqual([]);
+});

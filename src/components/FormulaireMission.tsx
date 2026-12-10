@@ -1017,7 +1017,7 @@ export function FormulaireMission({ missionSource, modeEdition }: FormulaireMiss
                   <span className="text-muted-foreground">{contratPreference === 'LIBERAL'
                     ? 'Base des honoraires HT, hors majorations'
                     : contratPreference === 'SALARIE'
-                      ? 'Base brute estimée'
+                      ? 'Base brute estimée, hors majorations'
                       : 'Base proposée (brut ou honoraires HT)'}</span>
                   <span className="font-bold text-primary">~{(taux * totalH).toFixed(2)} €</span>
                 </div>

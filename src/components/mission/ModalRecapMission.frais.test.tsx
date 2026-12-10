@@ -2,6 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ModalRecapMission, type RecapMissionData } from './ModalRecapMission';
 import { EncartFraisMission } from '@/components/EncartCommissionDegressif';
+import { cacheBrutsCreneaux } from '@/lib/estimationFraisMission';
 
 const mocks = vi.hoisted(() => ({ rpc: vi.fn() }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { rpc: mocks.rpc } }));
@@ -26,7 +27,7 @@ const Encart = ({ contratPreference }: { contratPreference: RecapMissionData['co
 );
 
 describe('estimation des frais avant publication', () => {
-  beforeEach(() => mocks.rpc.mockReset());
+  beforeEach(() => { mocks.rpc.mockReset(); cacheBrutsCreneaux.clear(); });
 
   it('récapitulatif salarié sans majoration : 200,00 + IFM 20,00 + ICP 22,00, frais 36,30 (et non 30,00)', async () => {
     mocks.rpc.mockResolvedValue({ data: { total_brut: 200, net_a_payer: 242 }, error: null });
@@ -72,16 +73,45 @@ describe('estimation des frais avant publication', () => {
     expect(within(dialogue).queryByText(/brut total \(base \+ IFM \+ ICP\)/)).toBeNull();
   });
 
-  it('récapitulatif salarié : attente puis erreur bloquent la publication', async () => {
+  for (const preference of ['SALARIE', 'TOUS'] as const) {
+    it(`récapitulatif ${preference} : attente bloquante, mais un échec laisse publier avec le taux et sans montant`, async () => {
+      let resoudre!: (v: unknown) => void;
+      mocks.rpc.mockReturnValue(new Promise(r => { resoudre = r; }));
+      render(<ModalRecapMission ouvert data={donnees(preference)} onModifier={vi.fn()} onConfirmer={vi.fn()} />);
+      const dialogue = await screen.findByRole('dialog');
+      expect(within(dialogue).getByRole('status')).toHaveTextContent('Calcul du brut et des majorations…');
+      expect(within(dialogue).getByRole('button', { name: /Publier/ })).toBeDisabled();
+      resoudre({ data: { total_brut: null }, error: null });
+      expect(await within(dialogue).findByRole('alert')).toHaveTextContent('Le coût avec majorations ne peut pas être calculé. Revenez au formulaire puis réessayez.');
+      expect(within(dialogue).getByText('Frais Jolene : 15 % HT', { exact: true })).toBeInTheDocument();
+      expect(within(dialogue).getByRole('button', { name: /Publier/ })).toBeEnabled();
+      expect(within(dialogue).queryByText(/Total estimé/)).toBeNull();
+      expect(dialogue).not.toHaveTextContent(/\d+\.\d{2} €(?!\/h)/);
+    });
+  }
+
+  it('récapitulatif libéral : attente et échec bloquent la publication, comme sur main', async () => {
     let resoudre!: (v: unknown) => void;
     mocks.rpc.mockReturnValue(new Promise(r => { resoudre = r; }));
-    render(<ModalRecapMission ouvert data={donnees('SALARIE')} onModifier={vi.fn()} onConfirmer={vi.fn()} />);
+    render(<ModalRecapMission ouvert data={donnees('LIBERAL')} onModifier={vi.fn()} onConfirmer={vi.fn()} />);
     const dialogue = await screen.findByRole('dialog');
-    expect(within(dialogue).getByRole('status')).toHaveTextContent('Calcul du brut et des majorations…');
+    expect(within(dialogue).getByRole('status')).toHaveTextContent('Calcul des honoraires et majorations…');
     expect(within(dialogue).getByRole('button', { name: /Publier/ })).toBeDisabled();
     resoudre({ data: { total_brut: null }, error: null });
     expect(await within(dialogue).findByRole('alert')).toHaveTextContent('Le coût avec majorations ne peut pas être calculé. Revenez au formulaire puis réessayez.');
     expect(within(dialogue).getByRole('button', { name: /Publier/ })).toBeDisabled();
+    expect(within(dialogue).queryByText('Frais Jolene : 15 % HT')).toBeNull();
+  });
+
+  it('le récapitulatif ouvert après l encart ne redemande pas les créneaux déjà calculés', async () => {
+    mocks.rpc.mockResolvedValue({ data: { total_brut: 200 }, error: null });
+    render(<Encart contratPreference="SALARIE" />);
+    await screen.findByText('Total brut estimé, majorations incluses');
+    expect(mocks.rpc).toHaveBeenCalledTimes(1);
+    render(<ModalRecapMission ouvert data={donnees('SALARIE')} onModifier={vi.fn()} onConfirmer={vi.fn()} />);
+    const dialogue = await screen.findByRole('dialog');
+    expect(within(dialogue).getByText(/Frais Jolene \(15% HT\)/).parentElement).toHaveTextContent('+36.30 €');
+    expect(mocks.rpc).toHaveBeenCalledTimes(1);
   });
 
   it('encart du formulaire salarié : mêmes montants que le récapitulatif', async () => {
@@ -109,5 +139,13 @@ describe('estimation des frais avant publication', () => {
     mocks.rpc.mockResolvedValue({ data: null, error: { message: 'refus' } });
     render(<Encart contratPreference="TOUS" />);
     expect(await screen.findByRole('alert')).toHaveTextContent('Le coût avec majorations ne peut pas être calculé.');
+  });
+
+  it('encart du formulaire TOUS : estimation salariée, frais TTC « selon le régime finalement retenu »', async () => {
+    mocks.rpc.mockResolvedValue({ data: { total_brut: 200 }, error: null });
+    const { container } = render(<Encart contratPreference="TOUS" />);
+    await screen.findByText('Base proposée — brut salarié ou honoraires HT, majorations incluses');
+    expect(container).toHaveTextContent('Frais Jolene HT (15%)~36.30 €');
+    expect(container).toHaveTextContent('Frais Jolene TTC selon le régime finalement retenu~43.56 €');
   });
 });

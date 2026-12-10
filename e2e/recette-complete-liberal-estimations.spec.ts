@@ -110,7 +110,8 @@ test('Création LIBERAL : récap 7,50 + 1,36 = 8,86, attente, erreur et reprise 
       net_a_payer: 9.08, montant_ifm: 0.75, montant_icp: 0.83,
     } });
   });
-  const ouvrirRecap = async () => {
+  const encart = page.getByText('Frais Jolene distincts', { exact: true }).locator('..').locator('..');
+  const ouvrirRecap = async (etatEncart: 'montants' | 'erreur') => {
     await expect(page.getByLabel('Intitulé *', { exact: true })).toHaveValue('IDE libéral — estimation dimanche');
     const choixLiberal = page.getByRole('radio', { name: /^Libéral Honoraires/ });
     await expect(choixLiberal).toBeEnabled();
@@ -118,10 +119,13 @@ test('Création LIBERAL : récap 7,50 + 1,36 = 8,86, attente, erreur et reprise 
     await page.getByRole('radio', { name: /^Soin à finalité thérapeutique/ }).check();
     await expect(page.getByText('Base des honoraires HT, hors majorations', { exact: true })).toBeVisible();
     // L'encart du formulaire lit le même brut serveur que le récapitulatif.
-    const encart = page.getByText('Frais Jolene distincts', { exact: true }).locator('..').locator('..');
-    await expect(encart).toContainText('Honoraires estimés HT, majorations incluses~7.50 €');
-    await expect(encart).toContainText('Frais Jolene HT (15%)~1.13 €');
-    await expect(encart).toContainText('Frais Jolene TTC~1.36 €');
+    if (etatEncart === 'montants') {
+      await expect(encart).toContainText('Honoraires estimés HT, majorations incluses~7.50 €');
+      await expect(encart).toContainText('Frais Jolene HT (15%)~1.13 €');
+      await expect(encart).toContainText('Frais Jolene TTC~1.36 €');
+    } else {
+      await expect(encart.getByRole('alert')).toHaveText('Le coût avec majorations ne peut pas être calculé.');
+    }
     await activer(page, page.getByRole('button', { name: 'Publier la mission', exact: true }), info);
     return page.getByRole('dialog');
   };
@@ -137,43 +141,48 @@ test('Création LIBERAL : récap 7,50 + 1,36 = 8,86, attente, erreur et reprise 
   try {
     await entrer(page, 'connexion');
     await allerA(page, '/etablissement/missions/creer');
-    // Le calcul est suspendu : l'encart du formulaire (brouillon salarié) attend lui aussi.
-    await expect(page.getByText('Frais Jolene distincts', { exact: true }).locator('..').locator('..').getByRole('status'))
-      .toHaveText('Calcul du brut et des majorations…');
+    // Le calcul est suspendu : l'encart du formulaire (brouillon salarié) attend.
+    await expect(encart.getByRole('status')).toHaveText('Calcul du brut et des majorations…');
     await expect.poll(() => appelsCalcul.length).toBe(1);
     attente = null; liberer();
-    attente = new Promise(resolve => { liberer = resolve; });
-    let dialogue = await ouvrirRecap();
-    await expect(dialogue.getByRole('status')).toHaveText('Calcul des honoraires et majorations…');
-    await expect(dialogue.getByRole('button', { name: /Publier/ })).toBeDisabled();
-    await expect(dialogue.getByText('Total estimé hors éventuelle TVA sur les honoraires', { exact: true })).toHaveCount(0);
-    await expect.poll(() => appelsCalcul.length).toBe(2);
-    attente = null; liberer();
+    // Le récapitulatif reprend le brut déjà calculé pour ce créneau : aucun nouvel appel.
+    let dialogue = await ouvrirRecap('montants');
     await verifierMontants(dialogue);
+    expect(appelsCalcul).toHaveLength(1);
     await preuve(page, 'liberal-recap-montants-initiaux', info);
     await activer(page, dialogue.getByRole('button', { name: /Modifier/ }), info);
     await expect(dialogue).toBeHidden();
-    await stabiliserLectures(page); await page.reload();
-    dialogue = await ouvrirRecap();
-    await verifierMontants(dialogue);
-    await preuve(page, 'liberal-recap-montants-recharge', info);
-    await activer(page, dialogue.getByRole('button', { name: /Modifier/ }), info);
+    // Calcul en échec après recharge : encart et récapitulatif le disent, publication bloquée (libéral).
     reponseInvalide = true;
-    dialogue = await ouvrirRecap();
+    await stabiliserLectures(page); await page.reload();
+    dialogue = await ouvrirRecap('erreur');
     await expect(dialogue.getByRole('alert')).toContainText('Le coût avec majorations ne peut pas être calculé');
     await expect(dialogue.getByRole('button', { name: /Publier/ })).toBeDisabled();
     await expect(dialogue.getByText('Total estimé hors éventuelle TVA sur les honoraires', { exact: true })).toHaveCount(0);
+    await expect.poll(() => appelsCalcul.length).toBe(3);
     await preuve(page, 'liberal-recap-calcul-indisponible', info);
     await activer(page, dialogue.getByRole('button', { name: /Modifier/ }), info);
+    // Un échec n'est pas mis en cache : le récapitulatif rouvert recalcule, attente visible.
     reponseInvalide = false;
-    dialogue = await ouvrirRecap();
+    attente = new Promise(resolve => { liberer = resolve; });
+    dialogue = await ouvrirRecap('erreur');
+    await expect(dialogue.getByRole('status')).toHaveText('Calcul des honoraires et majorations…');
+    await expect(dialogue.getByRole('button', { name: /Publier/ })).toBeDisabled();
+    await expect(dialogue.getByText('Total estimé hors éventuelle TVA sur les honoraires', { exact: true })).toHaveCount(0);
+    await expect.poll(() => appelsCalcul.length).toBe(4);
+    attente = null; liberer();
     await verifierMontants(dialogue);
     await preuve(page, 'liberal-recap-reprise-calcul', info);
+    await activer(page, dialogue.getByRole('button', { name: /Modifier/ }), info);
+    await stabiliserLectures(page); await page.reload();
+    dialogue = await ouvrirRecap('montants');
+    await verifierMontants(dialogue);
+    await preuve(page, 'liberal-recap-montants-recharge', info);
     // La publication réelle n'est pas exercée dans ce banc d'affichage.
     expect(etat.operations).toEqual([]); expect(etat.ecritures).toEqual([]);
     expect(etat.inconnues).toEqual([]); expect(etat.erreurs).toEqual([]);
-    // Formulaire : un calcul par chargement (2) ; récapitulatif : un par ouverture (4).
-    expect(appelsCalcul).toHaveLength(6);
+    // Formulaire : un calcul par chargement (3) ; récapitulatif : seulement quand le cache est vide (2).
+    expect(appelsCalcul).toHaveLength(5);
   } finally {
     liberer();
     await info.attach('liberal-recap-reponses-fictives', { body: JSON.stringify({

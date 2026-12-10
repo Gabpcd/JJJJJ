@@ -118,6 +118,12 @@ export function ModalRecapMission({
     creneaux: creneaux.length > 0 ? creneaux : [{ debut: debutLe, fin: finLe }],
   });
   const estimation = etatEstimation.statut === 'pret' ? etatEstimation.estimation : null;
+  const calculEnEchec = etatEstimation.statut === 'erreur' || etatEstimation.statut === 'inactif';
+  // Une estimation en échec ne bloque pas une mission salariée ou « TOUS » (comportement
+  // d'avant l'estimation serveur) ; le libéral garde son blocage existant.
+  const publicationBloqueeParEstimation = estLiberalUniquement
+    ? !estimation
+    : etatEstimation.statut === 'chargement';
   const sourcesModeExerciceMission = modeExerciceMission
     ? liensSourcesModeExercice(modeExerciceMission)
     : [];
@@ -267,13 +273,16 @@ export function ModalRecapMission({
               2. Coût estimé
             </h3>
             <div className="bg-gradient-to-r from-primary/5 to-info/5 border border-primary/20 rounded-xl p-4 space-y-2 text-sm">
-              {!estimation ? (
-                <p role={etatEstimation.statut === 'erreur' || etatEstimation.statut === 'inactif' ? 'alert' : 'status'}>
-                  {etatEstimation.statut === 'chargement'
-                    ? libelleCalculEnCours(contratPreference)
-                    : 'Le coût avec majorations ne peut pas être calculé. Revenez au formulaire puis réessayez.'}
+              {!estimation ? (<>
+                <p role={calculEnEchec ? 'alert' : 'status'}>
+                  {calculEnEchec
+                    ? 'Le coût avec majorations ne peut pas être calculé. Revenez au formulaire puis réessayez.'
+                    : libelleCalculEnCours(contratPreference)}
                 </p>
-              ) : (<>
+                {calculEnEchec && !estLiberalUniquement && (
+                  <p className="text-muted-foreground">Frais Jolene : {tauxCommission} % HT</p>
+                )}
+              </>) : (<>
               <div className="flex justify-between gap-3">
                 <span className="text-muted-foreground">Taux de base</span>
                 <span className="font-medium text-foreground">{tauxHoraire.toFixed(2)} €/h</span>
@@ -420,7 +429,7 @@ export function ModalRecapMission({
           <button
             type="button"
             onClick={onConfirmer}
-            disabled={loading || !estimation}
+            disabled={loading || publicationBloqueeParEstimation}
             className="btn-primary flex-1 min-h-[44px] flex items-center justify-center gap-2 disabled:opacity-50"
           >
             {loading && <Loader2 className="h-4 w-4 animate-spin" />}

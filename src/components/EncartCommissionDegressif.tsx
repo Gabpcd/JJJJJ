@@ -76,7 +76,9 @@ export function EncartCommissionDegressif({ etat, tauxActuel, contratPreference 
             <span className="font-medium">~{eurosDepuisCentimes(etat.estimation.tvaCents)} €</span>
           </div>
           <div className="border-t border-border pt-1.5 flex justify-between">
-            <span className="text-muted-foreground font-medium">Frais Jolene TTC</span>
+            <span className="text-muted-foreground font-medium">
+              Frais Jolene TTC{contratPreference === 'TOUS' && ' selon le régime finalement retenu'}
+            </span>
             <span className="font-bold text-primary">
               ~{eurosDepuisCentimes(etat.estimation.fraisHtCents + etat.estimation.tvaCents)} €
             </span>

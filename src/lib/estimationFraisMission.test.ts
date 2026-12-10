@@ -1,6 +1,10 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   brutCreneauEnCentimes,
+  CalculBrutAbandonne,
+  calculerBrutsCreneaux,
+  cleBrutCreneau,
+  type DemandeBrutCreneau,
   estimerFraisMission,
   regimeEstimation,
 } from './estimationFraisMission';
@@ -80,5 +84,92 @@ describe('brutCreneauEnCentimes', () => {
     expect(brutCreneauEnCentimes({ total_brut: null })).toBeNull();
     expect(brutCreneauEnCentimes([])).toBeNull();
     expect(brutCreneauEnCentimes({ total_brut: -1 })).toBeNull();
+  });
+});
+
+const demandesCreneaux = (n: number, taux = 20): DemandeBrutCreneau[] => Array.from({ length: n }, (_, i) => ({
+  debut: `2026-10-${String(1 + (i % 28)).padStart(2, '0')}T06:00:${String(Math.floor(i / 28)).padStart(2, '0')}.000Z`,
+  fin: `2026-10-${String(1 + (i % 28)).padStart(2, '0')}T16:00:00.000Z`, tauxHoraire: taux, etablissementId: 'etab',
+}));
+
+/** Appel simulé : réponses résolues à la main, pour observer le parallélisme. */
+function appelsManuels() {
+  const enVol: Array<{ demande: DemandeBrutCreneau; resoudre: (c: number | null) => void }> = [];
+  let maxEnVol = 0; let total = 0; const ordre: string[] = [];
+  const appeler = (demande: DemandeBrutCreneau) => new Promise<number | null>((resoudre) => {
+    total += 1; ordre.push(demande.debut);
+    const entree = { demande, resoudre: (c: number | null) => { enVol.splice(enVol.indexOf(entree), 1); resoudre(c); } };
+    enVol.push(entree); maxEnVol = Math.max(maxEnVol, enVol.length);
+  });
+  return { appeler, enVol, ordre, stats: () => ({ maxEnVol, total }) };
+}
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+describe('calculerBrutsCreneaux', () => {
+  it('732 créneaux : jamais plus de 6 appels simultanés, lancés dans l ordre, résultats dans l ordre', async () => {
+    const demandes = demandesCreneaux(732);
+    const m = appelsManuels();
+    const promesse = calculerBrutsCreneaux(demandes, m.appeler, { cache: new Map() });
+    while (m.stats().total < 732 || m.enVol.length) {
+      await tick();
+      expect(m.enVol.length).toBeLessThanOrEqual(6);
+      const premier = m.enVol[0];
+      if (premier) premier.resoudre(demandes.indexOf(premier.demande));
+    }
+    expect(await promesse).toEqual(demandes.map((_, i) => i));
+    expect(m.stats()).toEqual({ maxEnVol: 6, total: 732 });
+    expect(m.ordre).toEqual(demandes.map((d) => d.debut));
+  });
+
+  it('cache partagé : seuls les créneaux changés sont redemandés', async () => {
+    const cache = new Map<string, number>();
+    const appeler = vi.fn(async (d: DemandeBrutCreneau) => d.tauxHoraire * 1000);
+    const demandes = demandesCreneaux(10);
+    await calculerBrutsCreneaux(demandes, appeler, { cache });
+    expect(appeler).toHaveBeenCalledTimes(10);
+    // Le récapitulatif ouvert ensuite ne rappelle rien.
+    expect(await calculerBrutsCreneaux(demandes, appeler, { cache })).toEqual(Array(10).fill(20000));
+    expect(appeler).toHaveBeenCalledTimes(10);
+    // Un seul créneau modifié : un seul appel.
+    const modifiees = demandes.map((d, i) => (i === 3 ? { ...d, fin: '2026-10-04T18:00:00.000Z' } : d));
+    await calculerBrutsCreneaux(modifiees, appeler, { cache });
+    expect(appeler).toHaveBeenCalledTimes(11);
+    expect(appeler).toHaveBeenLastCalledWith(modifiees[3]);
+    // Un taux différent est une autre clé.
+    expect(cleBrutCreneau({ ...demandes[0], tauxHoraire: 21 })).not.toBe(cleBrutCreneau(demandes[0]));
+  });
+
+  it('demande dépassée : les lots restants ne sont jamais lancés', async () => {
+    const demandes = demandesCreneaux(30);
+    const m = appelsManuels();
+    let abandonnee = false;
+    const promesse = calculerBrutsCreneaux(demandes, m.appeler, { cache: new Map(), estAbandonnee: () => abandonnee });
+    await tick();
+    expect(m.stats().total).toBe(6);
+    abandonnee = true;
+    for (const appel of [...m.enVol]) appel.resoudre(100);
+    await expect(promesse).rejects.toBeInstanceOf(CalculBrutAbandonne);
+    await tick();
+    expect(m.stats().total).toBe(6);
+  });
+
+  it('une réponse invalide arrête les lancements et rejette ; les échecs ne sont pas mis en cache', async () => {
+    const demandes = demandesCreneaux(20);
+    const cache = new Map<string, number>();
+    const m = appelsManuels();
+    const promesse = calculerBrutsCreneaux(demandes, m.appeler, { cache });
+    await tick();
+    m.enVol[0].resoudre(null);
+    await expect(promesse).rejects.toThrow('Calcul indisponible');
+    for (const appel of [...m.enVol]) appel.resoudre(100);
+    await tick();
+    expect(m.stats().total).toBe(6);
+    expect(cache.has(cleBrutCreneau(demandes[0]))).toBe(false);
+  });
+
+  it('sans créneau : aucun appel', async () => {
+    const appeler = vi.fn();
+    expect(await calculerBrutsCreneaux([], appeler, { cache: new Map() })).toEqual([]);
+    expect(appeler).not.toHaveBeenCalled();
   });
 });

@@ -3,8 +3,10 @@ import { supabase } from '@/integrations/supabase/client';
 import { useDebounce } from '@/hooks/useDebounce';
 import {
   brutCreneauEnCentimes,
+  calculerBrutsCreneaux,
   estimerFraisMission,
   regimeEstimation,
+  type DemandeBrutCreneau,
   type EstimationFraisMission,
   type PreferenceContrat,
 } from '@/lib/estimationFraisMission';
@@ -28,11 +30,23 @@ interface Parametres {
   delaiMs?: number;
 }
 
+const appelerRpc = async ({ debut, fin, tauxHoraire, etablissementId }: DemandeBrutCreneau) => {
+  const { data, error } = await supabase.rpc('fn_calculer_remuneration_mission', {
+    p_debut: debut,
+    p_fin: fin,
+    p_taux_base: tauxHoraire,
+    p_etablissement_id: etablissementId as string,
+  });
+  return error ? null : brutCreneauEnCentimes(data);
+};
+
 /**
  * Brut majorations incluses de chaque créneau, lu par la même RPC que
  * `dec_calculer_finance_mission` (fn_calculer_remuneration_mission, sans
- * soignant), puis frais estimés par `estimerFraisMission`. Le régime et le taux
- * de commission ne changent pas l'appel serveur : seule la formule pure en dépend.
+ * soignant), puis frais estimés par `estimerFraisMission`. Appels bornés,
+ * mis en cache par créneau et abandonnés dès qu'une demande est dépassée
+ * (`calculerBrutsCreneaux`). Le régime et le taux de commission ne changent
+ * pas l'appel serveur : seule la formule pure en dépend.
  */
 export function useEstimationFraisMission({
   actif, etablissementId, sansEtablissement = false, tauxHoraire, tauxCommission,
@@ -56,24 +70,16 @@ export function useEstimationFraisMission({
       tauxHoraire: number;
       creneaux: Array<{ debut: string; fin: string }>;
     };
-    (async () => {
-      try {
-        const bruts = await Promise.all(lue.creneaux.map(async ({ debut, fin }) => {
-          const { data, error } = await supabase.rpc('fn_calculer_remuneration_mission', {
-            p_debut: debut,
-            p_fin: fin,
-            p_taux_base: lue.tauxHoraire,
-            p_etablissement_id: lue.etablissementId as string,
-          });
-          const cents = error ? null : brutCreneauEnCentimes(data);
-          if (cents == null) throw new Error('Calcul indisponible');
-          return cents;
-        }));
-        if (active) setResultat({ demande: demandeStable, bruts });
-      } catch {
-        if (active) setResultat({ demande: demandeStable, bruts: null });
-      }
-    })();
+    calculerBrutsCreneaux(
+      lue.creneaux.map(({ debut, fin }) => ({
+        debut, fin, tauxHoraire: lue.tauxHoraire, etablissementId: lue.etablissementId,
+      })),
+      appelerRpc,
+      { estAbandonnee: () => !active },
+    ).then(
+      (bruts) => { if (active) setResultat({ demande: demandeStable, bruts }); },
+      () => { if (active) setResultat({ demande: demandeStable, bruts: null }); },
+    );
     return () => { active = false; };
   }, [demandeStable]);
 
