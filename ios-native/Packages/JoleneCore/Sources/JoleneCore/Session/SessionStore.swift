@@ -26,9 +26,27 @@ import Combine
 ///   identité suivie inchangée. La cause n'est jamais déduite du texte du message ni de `canRetryRestore` ;
 /// - suppression de compte (`signOutLocally`) → `push.surDeconnexionSubie` avant la purge, sans RPC.
 ///
-/// D3 (audit `DECONNEXION` de L1-T9 lancé EN PARALLÈLE de la désactivation, `async let`) : L1-T9 n'est
-/// pas sur cette base ; écart et résolution du merge consignés dans `DECISIONS_LOT3.md` (D3) et
-/// `REVUES_LOT3.md` (section L3-T4) — jamais les deux appels en série.
+/// Audit de session (décision 5 du lot 1, comme `AuthContext.tsx` ; câblé le 10/12/2026 — la tranche L1-T9 qui le
+/// portait, `lot1/t9`, n'a jamais rejoint `main`, et 2.0.0 n'a journalisé ni connexion ni déconnexion) :
+/// - `signIn` dont le port d'auth a ouvert une session (`SessionController.Connexion`, que le rôle et le profil se
+///   lisent ensuite ou non) → `AuditPort.connexion()` (`fn_audit_connexion('CONNEXION')`) puis, pour un soignant servi
+///   (`.ready`), `AuditPort.activite()` (`fn_maj_activite_soignant()`), dans une tâche **non attendue**
+///   (`auditEnCours`) : la connexion n'en dépend jamais. La tâche part au retour du contrôleur, donc après la lecture
+///   du rôle et du profil (le web, lui, journalise juste après `signInWithPassword`). Jamais d'activité pour un
+///   établissement (correction 12). Toute connexion faite pour ouvrir une session passe par ici, y compris celle du
+///   compte rapide (`RootView.suivre`, issue `.connexion`), que le web ne journalise pas : écart assumé, c'est une
+///   connexion. La vérification de l'ancien mot de passe d'un changement de mot de passe
+///   (`SupabaseMotDePasseGateway`) appelle le SDK hors du store et n'écrit rien, comme le web ;
+/// - restauration, revalidation, identité ouverte par l'inscription (`ouvrirIdentiteInscription`), session reçue du
+///   SDK : rien, comme le web ;
+/// - `signOut` avec une identité ouverte (espace prêt ou bloqué : JWT présent) → `AuditPort.deconnexion()`
+///   (`fn_audit_connexion('DECONNEXION')`) AVANT la révocation, **en parallèle** de la désactivation du token push
+///   (D3 de `DECISIONS_LOT3.md` : `async let`, jamais en série), bornée au même délai (`delaiAuditDeconnexion`,
+///   2,5 s). L'attente avant la révocation reste donc bornée à 2,5 s ; sans token push enregistré (notifications
+///   refusées, espace établissement) elle était nulle et devient un aller-retour d'audit, 2,5 s au plus hors ligne ;
+/// - fin de session subie, suppression de compte (`signOutLocally`) : rien (JWT absent ou révoqué).
+/// Best-effort partout : chaque appel vérifie l'epoch juste avant de partir, toute erreur est avalée, rien n'est
+/// renvoyé, affiché ni écrit dans les journaux de l'app.
 ///
 /// Lot 3, T3b (revue fraîche B8, M1) — port du navigateur intégré `FinIdentiteWebPort`, optionnel (nil :
 /// comportement inchangé), indépendant du push : `identiteTerminee()` une fois par fin d'identité
@@ -75,10 +93,19 @@ public final class SessionStore: ObservableObject {
     public let finIdentiteWeb: FinIdentiteWebPort?
     /// Lot 3, T15 : rapport de crash (nil en démo et sans Sentry démarré).
     public let crashReporting: CrashReportingPort?
+    /// Borne de l'audit `DECONNEXION` avant la révocation : celle de la désactivation du token push
+    /// (`PushCoordinator.delaiDesactivation`, 2,5 s, D3), avec laquelle il part en parallèle — et non les 15 s de
+    /// `resolutionTimeout` : sur un réseau muet, « Se déconnecter » attend 2,5 s au plus avant la révocation, comme
+    /// c'était déjà le cas avec un token push enregistré (sans token, l'attente était nulle).
+    public static let delaiAuditDeconnexion: TimeInterval = PushCoordinator.delaiDesactivation
+    private let delaiAuditDeconnexionEffectif: TimeInterval
     /// Lot 3, T4 : enregistrement push lancé par le dernier `.ready` d'un nouvel epoch (preuves des tests).
     private(set) var pushEnCours: Task<Void, Never>?
     /// Lot 3, T4 : désinscription locale lancée par la dernière fin de session subie (preuves des tests).
     private(set) var finDeSessionPush: Task<Void, Never>?
+    /// Audit de la dernière connexion explicite (CONNEXION, puis activité d'un soignant servi), lancé sans être
+    /// attendu (preuves des tests ; jamais lu par l'app). nil tant qu'aucune connexion n'a ouvert de session.
+    private(set) var auditEnCours: Task<Void, Never>?
     /// Événements d'auth traités par `observeAuthEvents` (preuves des tests ; jamais lu par l'app).
     private(set) var evenementsAuthTraites = 0
     /// Drapeaux `ios_natif_etab_<ecran>_actif` de la session établissement courante (lot 5, T2a).
@@ -101,11 +128,13 @@ public final class SessionStore: ObservableObject {
     private var publicationConfirmeAbsence = false
 
     public init(controller: SessionController, push: PushCoordinator? = nil, finIdentiteWeb: FinIdentiteWebPort? = nil,
-                crashReporting: CrashReportingPort? = nil) {
+                crashReporting: CrashReportingPort? = nil,
+                delaiAuditDeconnexion: TimeInterval = SessionStore.delaiAuditDeconnexion) {
         self.controller = controller
         self.push = push
         self.finIdentiteWeb = finIdentiteWeb
         self.crashReporting = crashReporting
+        self.delaiAuditDeconnexionEffectif = delaiAuditDeconnexion
         self.state = .idle
     }
 
@@ -138,7 +167,10 @@ public final class SessionStore: ObservableObject {
         #if DEBUG
         diagnosticConnexion = nil
         #endif
-        let resultat = await preparerEtablissement(await controller.signIn(email: email, password: password), relire: true)
+        let connexion = await controller.signInConnexion(email: email, password: password)
+        // Audit de session : lancé dès que le port d'auth a ouvert une session, sans être attendu.
+        lancerAuditConnexion(connexion)
+        let resultat = await preparerEtablissement(connexion.state, relire: true)
         // Diagnostic publié AVANT l'état : `login-error` n'apparaît jamais sans sa valeur (revue de #1187, m1).
         #if DEBUG
         diagnosticConnexion = await controller.diagnostic
@@ -187,9 +219,11 @@ public final class SessionStore: ObservableObject {
         }
         canRetryRestore = false
         // Lot 3, T4 : le token de cet appareil est désactivé tant que le JWT est valide (correction 11).
-        // D3 : au merge de L1-T9, l'audit DECONNEXION part en parallèle (`async let`), jamais en série
-        // (`REVUES_LOT3.md`, section L3-T4).
-        await desactiverPushAvantDeconnexion()
+        // D3 : l'audit DECONNEXION part en même temps (deux appels JWT indépendants, jamais en série) ; la révocation
+        // suit dès que les deux ont rendu ou expiré (2,5 s chacun).
+        async let auditEcrit: Void = auditerDeconnexion()
+        async let tokenDesactive: Void = desactiverPushAvantDeconnexion()
+        _ = await (auditEcrit, tokenDesactive)
         state = await controller.signOut()
         // Lot 3, T3b (revue B8, M1) : l'identité est close ; le renvoi web ne la sert plus.
         finIdentiteWeb?.identiteTerminee()
@@ -334,5 +368,36 @@ public final class SessionStore: ObservableObject {
         guard let push else { return }
         let epoch = await epochDeLIdentiteOuverte()
         await push.avantDeconnexion(epoch: epoch)
+    }
+
+    // MARK: - Audit de session (décision 5 du lot 1)
+
+    /// Connexion explicite dont le port d'auth a ouvert une session : `CONNEXION`, puis l'activité pour un soignant
+    /// servi (`.ready` ; le web la réserve au rôle SOIGNANT, et jamais pour un établissement). Tâche non attendue ;
+    /// chaque appel est borné à `resolutionTimeout` et ne part que si l'epoch de la connexion est encore courant
+    /// (identité fermée ou remplacée entre-temps : le jeton ne serait plus celui de cette connexion). Cette garde est
+    /// la seule : le contrôleur rend l'epoch de la session ouverte même si une autre connexion l'a supplantée pendant
+    /// la lecture du rôle ou du profil (`testConnexionSupplanteePendantLaLectureDuRoleNeJournaliseRien`).
+    private func lancerAuditConnexion(_ connexion: SessionController.Connexion) {
+        guard let epoch = connexion.epochSessionOuverte else { return }
+        let soignantServi: Bool
+        if case .ready = connexion.state { soignantServi = true } else { soignantServi = false }
+        let controller = self.controller
+        auditEnCours = Task {
+            let delai = controller.resolutionTimeout
+            guard let audit = await controller.gateways(for: epoch)?.audit else { return }
+            _ = try? await bounded(timeout: delai) { try await audit.connexion() }
+            guard soignantServi, await controller.gateways(for: epoch) != nil else { return }
+            _ = try? await bounded(timeout: delai) { try await audit.activite() }
+        }
+    }
+
+    /// `DECONNEXION` avec le jeton encore valide, avant la révocation (`AuthContext.tsx`, `deconnexion`) ; seulement
+    /// si une identité est ouverte (espace prêt ou bloqué). Borné à `delaiAuditDeconnexion` ; un refus, une erreur ou
+    /// un délai dépassé n'empêche ni ne retarde davantage la déconnexion.
+    private func auditerDeconnexion() async {
+        guard let epoch = await epochDeLIdentiteOuverte(),
+              let audit = await controller.gateways(for: epoch)?.audit else { return }
+        _ = try? await bounded(timeout: delaiAuditDeconnexionEffectif) { try await audit.deconnexion() }
     }
 }

@@ -700,6 +700,69 @@ final class SessionControllerTests: XCTestCase {
         XCTAssertFalse(entries.contains("currentRole"), "aucune résolution pour une connexion périmée")
     }
 
+    // MARK: - Connexion explicite : session ouverte ou non (audit de session, décision 5 du lot 1)
+
+    func testSignInConnexionRendLEpochDeLaSessionOuverte() async {
+        let fixture = Fixture()
+        let controller = fixture.controller()
+        _ = await controller.start()
+        let connexion = await controller.signInConnexion(email: "user-1@example.invalid", password: "p4ss")
+        XCTAssertTrue(connexion.state.isReady)
+        let epoch = await controller.epoch
+        XCTAssertEqual(connexion.epochSessionOuverte, epoch, "l'epoch rendu est celui de l'identité ouverte")
+        let ports = await controller.gateways(for: epoch)
+        XCTAssertNotNil(ports)
+    }
+
+    func testSignInConnexionRefuseeNeRendAucunEpoch() async {
+        var fixture = Fixture()
+        fixture.signInResult = .failure(JoleneError(.invalidCredentials, "refus"))
+        let controller = fixture.controller()
+        _ = await controller.start()
+        let connexion = await controller.signInConnexion(email: "user-1@example.invalid", password: "faux")
+        XCTAssertEqual(connexion.state, .signedOut(message: SessionController.genericSignInMessage))
+        XCTAssertNil(connexion.epochSessionOuverte, "aucune session ouverte : rien à journaliser")
+    }
+
+    func testSignInConnexionSupplanteeNeRendAucunEpoch() async {
+        var fixture = Fixture()
+        let gate = Gate()
+        fixture.signInGate = gate
+        let controller = fixture.controller()
+        _ = await controller.start()
+        let log = fixture.log
+        let tache = Task { await controller.signInConnexion(email: "user-1@example.invalid", password: "tardif") }
+        await waitUntil { await log.signInCount == 1 }
+        _ = await controller.signOut()
+        await gate.open()
+        let tardive = await tache.value
+        XCTAssertEqual(tardive.state, .signedOut(message: nil))
+        XCTAssertNil(tardive.epochSessionOuverte, "connexion supplantée : son résultat est jeté, rien à journaliser")
+    }
+
+    func testSignInConnexionRendLEpochMemeQuandLaResolutionEchoue() async {
+        // Comme le web (`AuthContext.tsx`, `connexion()`) : l'audit suit l'ouverture de la session par le port d'auth,
+        // avant toute lecture de rôle ou de profil. La session reste ouverte, l'epoch reste servi.
+        var fixture = Fixture()
+        fixture.profileError = FakeNetworkError()
+        let controller = fixture.controller()
+        _ = await controller.start()
+        let connexion = await controller.signInConnexion(email: "user-1@example.invalid", password: "p4ss")
+        XCTAssertEqual(connexion.state, .signedOut(message: SessionController.profileLoadFailedMessage))
+        let epoch = await controller.epoch
+        XCTAssertEqual(connexion.epochSessionOuverte, epoch)
+        let ports = await controller.gateways(for: epoch)
+        XCTAssertNotNil(ports, "la session n'est pas purgée : l'audit peut partir")
+    }
+
+    func testSignInRendLeMemeEtatQueSignInConnexion() async {
+        let fixture = Fixture()
+        let state = await fixture.controller().signIn(email: "user-1@example.invalid", password: "p4ss")
+        let connexion = await fixture.controller().signInConnexion(email: "user-1@example.invalid", password: "p4ss")
+        XCTAssertTrue(state.isReady)
+        XCTAssertTrue(connexion.state.isReady)
+    }
+
     // MARK: - RoleResolution (règles pures)
 
     func testNormalizeMatchesWebNormaliserRole() {

@@ -5,7 +5,7 @@ import XCTest
 @testable import JoleneSupabase
 
 /// Audit du lot 1 (décision 5) : connexion / déconnexion par `fn_audit_connexion` et activité
-/// par `fn_maj_activite_soignant`, comme `AuthContext.tsx` l.186-198 ; assignation par
+/// par `fn_maj_activite_soignant`, comme `connexion()` et `deconnexion()` d'`AuthContext.tsx` ; assignation par
 /// `fn_ecrire_audit_safe` comme `DetailMissionSoignant.tsx` l.824-836. Best-effort : un
 /// `{success:false}` n'est pas une erreur ; un refus de contrat (PGRST202) n'est jamais renvoyé.
 final class SupabaseAuditGatewayTests: XCTestCase {
@@ -40,6 +40,36 @@ final class SupabaseAuditGatewayTests: XCTestCase {
         let requete = try XCTUnwrap(registry.requests.first)
         XCTAssertEqual(requete.header("X-Client-Info"), "jolene-ios/2.0.0")
         XCTAssertTrue(registry.unmatched.isEmpty)
+    }
+
+    func testConnexionEtDeconnexionPortentLAgentDeLAppDansUserAgent() async throws {
+        // `fn_audit_connexion` écrit `navigateur_acteur` depuis l'en-tête `User-Agent` de la requête, pas depuis
+        // `X-Client-Info` : sans cet en-tête, la ligne porterait l'agent CFNetwork du système et les connexions de
+        // l'app ne se distingueraient pas par `jolene-ios/<version>` (critère de sortie du lot 6).
+        for action in ["CONNEXION", "DECONNEXION"] {
+            registry.reset()
+            registry.add("POST", "/rest/v1/rpc/fn_audit_connexion", respond: .json(200, #"{"success":true}"#))
+            if action == "CONNEXION" { _ = try await gateway().connexion() } else { _ = try await gateway().deconnexion() }
+            let requete = try XCTUnwrap(registry.requests(to: "/rest/v1/rpc/fn_audit_connexion").first, action)
+            XCTAssertEqual(requete.header("User-Agent"), "jolene-ios/2.0.0", action)
+            XCTAssertEqual(requete.header("User-Agent"), SupabaseAuditGateway.navigateur, action)
+            XCTAssertEqual(requete.header("X-Client-Info"), "jolene-ios/2.0.0", "\(action) : en-tête client inchangé")
+            XCTAssertEqual(registry.requests.count, 1, action)
+        }
+    }
+
+    func testLAgentDeLAppNEstPoseQueSurLAuditDeSession() async throws {
+        // Les autres appels gardent l'agent du système : `fn_ecrire_audit_safe` reçoit déjà `p_navigateur`, et
+        // `fn_maj_activite_soignant` n'écrit aucun agent.
+        registry.add("POST", "/rest/v1/rpc/fn_maj_activite_soignant", respond: .json(200, #"{"success":true}"#))
+        registry.add("POST", "/rest/v1/rpc/fn_ecrire_audit_safe", respond: .json(200, #"{"success":true,"id":"x"}"#))
+        _ = try await gateway().activite()
+        _ = try await gateway().ecrire(action: .missionAssignation, typeRessource: "mission", idRessource: missionId,
+                                       details: [:], context: TestClient.context)
+        XCTAssertEqual(registry.requests.count, 2)
+        for requete in registry.requests {
+            XCTAssertNotEqual(requete.header("User-Agent"), SupabaseAuditGateway.navigateur, requete.path)
+        }
     }
 
     func testSuccesFalseNEstPasUneErreur() async throws {

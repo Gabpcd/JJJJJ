@@ -29,6 +29,15 @@ tranches qui la mettent en œuvre (§3 du blueprint).
    T4 livre la désactivation bornée à 2,5 s avant `controller.signOut()`, sans audit. **Parallélisation et test
    d'ordre reportés au merge de L1-T9 dans `feat/ios-lot3`** ; résolution du conflit de `SessionStore.signOut` et
    tests à ajouter : `REVUES_LOT3.md`, section L3-T4 (jamais l'audit et la désactivation en série).
+   **Clôture de l'écart (10/12/2026)** : L1-T9 n'a jamais été mergée ; la version 2.0.0 n'écrivait donc ni
+   `CONNEXION` ni `DECONNEXION` (`LOT7.md` §6). L'audit de session est câblé directement dans `SessionStore`, sans
+   le reste de T9 (biométrie, drapeaux) : `signOut()` lance l'audit `DECONNEXION` et la désactivation du token en
+   `async let`, puis `controller.signOut()`. **Borne de l'audit : 2,5 s**, celle de la désactivation, et non les
+   15 s de la résolution attendue dans `REVUES_LOT3.md` : l'attente avant la révocation reste bornée à 2,5 s. Avec
+   un token push enregistré, rien ne change. Sans token (notifications refusées, espace établissement), l'attente
+   était nulle ; elle devient un aller-retour d'audit, 2,5 s au plus sur un réseau muet (revue B8 de #1221, m3).
+   Un audit qui ne rend pas dans ce délai est perdu (best-effort, comme la désactivation). Tests :
+   `SessionStoreAuditTests` (ordre, parallélisme, borne commune et non somme des deux délais).
 4. **Revenus au lot 3** (D4) — **Adoptée** : totaux serveur (`fn_mes_revenus_connect`), paiements rapides,
    missions terminées, paiements déclarés, Stripe et IBAN natifs ; factures, bulletins et avances en renvoi web ;
    aucun KPI calculé côté client. Tranches T12, T13, T14a, T14b.

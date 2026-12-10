@@ -102,8 +102,8 @@ d'audit écrites par l'app au lot 3 (`DONNEES_PERSO_CONSULTATION`, `DONNEES_PERS
 | `fn_toggle_favori_etablissement` | consommée lot 1 (T4b, retrait seulement) | 1 (T4b) | RPC_UTILISATEUR_AUTH_INTERNE | authenticated, service_role | déclarée |
 | `fn_mes_favoris_etablissements` | consommée lot 1 (T4b) | 1 (T4b) | RPC_UTILISATEUR_AUTH_INTERNE | authenticated, service_role | déclarée |
 | `fn_modifier_favori_inscription` | consommée lot 1 (T4b, retrait seulement, décision 8 amendée) | 1 (T4b) | hors manifeste (SECURITY DEFINER, contrôle interne `auth.uid()` + `fn_compte_auth_actif`) | authenticated, service_role | absente |
-| `fn_audit_connexion` | à venir | 1 (T1/T9) | RPC_UTILISATEUR_AUTH_INTERNE | authenticated, service_role | déclarée |
-| `fn_maj_activite_soignant` | à venir | 1 (T1/T9) | RPC_UTILISATEUR_AUTH_INTERNE | authenticated, service_role | déclarée |
+| `fn_audit_connexion` | consommée lot 1 (T1 gateway, câblage du 10/12/2026) | 1 (T1/T9) | RPC_UTILISATEUR_AUTH_INTERNE | authenticated, service_role | déclarée |
+| `fn_maj_activite_soignant` | consommée lot 1 (T1 gateway, câblage du 10/12/2026) | 1 (T1/T9) | RPC_UTILISATEUR_AUTH_INTERNE | authenticated, service_role | déclarée |
 | `fn_ecrire_audit_safe` | consommée lot 1 (T1 gateway, T6a, T7) | 1 (T1/T6a/T7) | MIXTE_TENANT_ADMIN | authenticated, service_role | déclarée |
 | `fn_supprimer_compte_rate_limited` | à venir | 1 (T8, via edge `delete-account`) | RPC_UTILISATEUR_AUTH_INTERNE | authenticated, service_role | déclarée |
 | `fn_param_bool` | à venir | 1 (T1/T9) | RPC_UTILISATEUR_AUTH_INTERNE | authenticated, service_role | absente |
@@ -1242,11 +1242,28 @@ CREATE OR REPLACE FUNCTION "public"."fn_modifier_favori_inscription"("p_mission_
 
 ## fn_audit_connexion
 
-- **Statut natif** : à venir (lot 1, T1 gateway, T9 câblage ; décision 5).
-- **Usage prévu** : `p_action = 'CONNEXION'` après un `signIn` explicite réussi (jamais après une restauration de
-  session), `'DECONNEXION'` avant `SessionController.signOut()` — comme `src/contexts/AuthContext.tsx`
-  l.186-210. Best-effort, borné, non bloquant : un échec n'empêche ni `.ready` ni la déconnexion.
-  IP et User-Agent sont capturés côté serveur depuis `request.headers` ; l'app n'envoie rien d'autre.
+- **Statut natif** : consommée (lot 1 : T1 gateway `SupabaseAuditGateway` ; câblage du 10/12/2026 dans
+  `SessionStore` ; décision 5). La tranche T9 qui devait porter ce câblage n'a jamais rejoint `main` : la version
+  2.0.0 de l'App Store n'écrit ni `CONNEXION` ni `DECONNEXION` (`LOT7.md` §6).
+- **Usage** : comme `connexion()` et `deconnexion()` de `src/contexts/AuthContext.tsx`.
+  - `p_action = 'CONNEXION'` après une connexion explicite (e-mail et mot de passe) dont le port d'auth a ouvert
+    une session, que le rôle et le profil se lisent ensuite ou non. Jamais après une restauration de session, une
+    revalidation à la reprise, ni la création de compte d'une inscription. Tâche non attendue, bornée à
+    15 s, liée à l'epoch de l'identité : la connexion n'en dépend jamais.
+  - Deux écarts assumés avec le web : la tâche part au retour du contrôleur, donc après la lecture du rôle et du
+    profil (le web journalise juste après `signInWithPassword`) ; la connexion par mot de passe du compte rapide
+    (compte déjà existant) est journalisée, alors que le web ne la journalise pas
+    (`src/lib/inscriptionProgressive.ts`).
+  - `p_action = 'DECONNEXION'` avant `SessionController.signOut()`, seulement si une identité est ouverte, lancée
+    en même temps que la désactivation du token push et bornée comme elle à 2,5 s (D3 de `DECISIONS_LOT3.md`).
+    Sans token push enregistré, l'attente avant la révocation passe de zéro à cet aller-retour (2,5 s au plus hors
+    ligne). Jamais sur une fin de session subie (événement du SDK) ni sur la suppression de compte.
+  - Best-effort : un refus, une erreur ou un délai dépassé ne change ni l'état, ni un message, ni la déconnexion ;
+    rien n'est écrit dans les journaux de l'app.
+  - L'IP et l'agent sont lus côté serveur dans `request.headers` : la fonction écrit `navigateur_acteur` depuis
+    l'en-tête `User-Agent`, et non depuis `X-Client-Info`. Cet appel, et lui seul, pose donc
+    `User-Agent: jolene-ios/<version>` ; sans lui la ligne porterait l'agent CFNetwork du système. L'app n'envoie
+    rien d'autre.
 - **Signature SQL** (`supabase/schema/public.sql` l.19699) :
 
 ```sql
@@ -1262,14 +1279,23 @@ CREATE OR REPLACE FUNCTION "public"."fn_audit_connexion"("p_action" "text") RETU
   `{success:true}` ; `{success:false}` quand l'INSERT dans `journaux_audit` échoue (exception avalée : jamais
   une erreur utilisateur, journalisée en DEBUG seulement). Ligne écrite : `type_ressource = 'session'`,
   `details = {horodatage, method:'email_password'}`, `type_acteur = COALESCE(mon_role(), 'SOIGNANT')`.
+- **Limite serveur connue** (revue B8 de #1221, m8 ; lue dans `supabase/schema/public.sql`, web compris) :
+  `mon_role()` rend `'INCONNU'`, jamais NULL, pour un compte sans `app_metadata.role` ; le `COALESCE` ne joue donc
+  pas, `journaux_audit_type_acteur_check` refuse `'INCONNU'` et l'exception est avalée (`{success:false}`). Un
+  compte sans rôle n'obtient aucune ligne. La corriger demande une migration d'une fonction `SECURITY DEFINER`
+  (catégorie B9) : hors de la PR de câblage, suivi dans `LOT7.md` §8.
 - **Preuve STAGING** : `journaux_audit` relu avec assertion **relative** (`n_avant + 1`, table immuable) sur
   `action = 'CONNEXION'` pour l'acteur du run (critère lot 1 amendé, `docs/PLAN_APP_NATIVE_SWIFT.md` §5).
 
 ## fn_maj_activite_soignant
 
-- **Statut natif** : à venir (lot 1, T1 gateway, T9 câblage ; décision 5).
-- **Usage prévu** : `soignants.derniere_activite_le = NOW()` après un `signIn` réussi d'un compte `SOIGNANT`
-  (`AuthContext.tsx` l.195-199). Best-effort, borné, non bloquant.
+- **Statut natif** : consommée (lot 1 : T1 gateway `SupabaseAuditGateway` ; câblage du 10/12/2026 dans
+  `SessionStore` ; décision 5).
+- **Usage** : `soignants.derniere_activite_le = NOW()` après l'audit `CONNEXION` d'une connexion explicite, dans la
+  même tâche non attendue, seulement pour un soignant servi (`.ready`) et si l'identité est toujours ouverte
+  (`connexion()` de `AuthContext.tsx` l'appelle pour le rôle `SOIGNANT`). Jamais pour un établissement (correction
+  12 du lot 5, D19) ni pour un espace bloqué (sans profil `soignants`, la fonction ne toucherait aucune ligne).
+  Best-effort, borné à 15 s, non bloquant.
 - **Signature SQL** (`supabase/schema/public.sql` l.41026) :
 
 ```sql
