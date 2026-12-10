@@ -20,7 +20,7 @@ import {
   liensSourcesModeExercice,
 } from '@/lib/modeExerciceMission';
 import { professionMissionExigeSpecialisationExacte } from '@/lib/profession-hierarchy';
-import { EncartCommissionDegressif } from '@/components/EncartCommissionDegressif';
+import { EncartFraisMission, FournisseurCacheEstimationFrais } from '@/components/EncartCommissionDegressif';
 import { ModalCodeTravail } from '@/components/ModalCodeTravail';
 import {
   FormulaireRecurrence,
@@ -94,7 +94,7 @@ function versDateHeureLocale(value?: string | null): string {
   }
 }
 
-export function FormulaireMission({ missionSource, modeEdition }: FormulaireMissionProps) {
+function FormulaireMissionContenu({ missionSource, modeEdition }: FormulaireMissionProps) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
@@ -1017,7 +1017,7 @@ export function FormulaireMission({ missionSource, modeEdition }: FormulaireMiss
                   <span className="text-muted-foreground">{contratPreference === 'LIBERAL'
                     ? 'Base des honoraires HT, hors majorations'
                     : contratPreference === 'SALARIE'
-                      ? 'Base brute estimée'
+                      ? 'Base brute estimée, hors majorations'
                       : 'Base proposée (brut ou honoraires HT)'}</span>
                   <span className="font-bold text-primary">~{(taux * totalH).toFixed(2)} €</span>
                 </div>
@@ -1028,11 +1028,9 @@ export function FormulaireMission({ missionSource, modeEdition }: FormulaireMiss
 
         {/* Encart commission dégressive */}
         {taux > 0 && dureeEstimee > 0 && (
-          <EncartCommissionDegressif
-            netEstime={taux * dureeEstimee}
-            tauxActuel={tauxCommission}
-            palierNom={palierNom}
-            horsMajorations={contratPreference === 'LIBERAL'}
+          <EncartFraisMission
+            etablissementId={etablissementId} sansEtablissement={Boolean(parcours)} tauxHoraire={taux}
+            tauxActuel={tauxCommission} contratPreference={contratPreference} creneaux={creneaux} palierNom={palierNom}
           />
         )}
 
@@ -1083,5 +1081,18 @@ export function FormulaireMission({ missionSource, modeEdition }: FormulaireMiss
         </Suspense>
       )}
     </>
+  );
+}
+
+/**
+ * Le cache du brut par créneau (estimation des frais) vit le temps du montage du
+ * formulaire : partagé par l'encart et le récapitulatif, perdu dès qu'on quitte
+ * l'écran (profil modifié, déconnexion, autre établissement).
+ */
+export function FormulaireMission(props: FormulaireMissionProps) {
+  return (
+    <FournisseurCacheEstimationFrais>
+      <FormulaireMissionContenu {...props} />
+    </FournisseurCacheEstimationFrais>
   );
 }

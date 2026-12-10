@@ -121,6 +121,8 @@ export async function simulerEtablissement(page:Page, modeInitial:ModeCompte = '
    else if(nom==='fn_bfa_info')data={eligible:false};
    else if(nom==='fn_param_bool')data=false;
    else if(nom==='fn_taux_horaire_minimum_salarie')data=12.31;
+   // Brut fictif sans majoration ; un test qui vérifie les majorations installe sa propre route.
+   else if(nom==='fn_calculer_remuneration_mission'){const p=req.postDataJSON();data={total_brut:Math.round((Date.parse(p.p_fin)-Date.parse(p.p_debut))/36e5*p.p_taux_base*100)/100};}
    else if(nom==='fn_mes_reclamations')data={success:true,reclamations:[]};
    else if(nom==='fn_lister_api_keys')data={success:true,keys:[]};
    else if(nom==='fn_lister_mes_filtres_sauvegardes')data=recherches.filter(r=>r.audience===req.postDataJSON().p_audience);

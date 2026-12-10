@@ -1,7 +1,11 @@
 import { SelectSpecialiteMedicale } from '@/components/SelectSpecialiteMedicale';
-import React, { useEffect, useState } from 'react';
-import { supabase } from '@/integrations/supabase/client';
-import { estimerCommissionEnCentimes } from '@/lib/commissionEstimee';
+import React from 'react';
+import { useEstimationFraisMission } from '@/hooks/useEstimationFraisMission';
+import {
+  eurosDepuisCentimes,
+  LIBELLE_BRUT_ESTIME,
+  libelleCalculEnCours,
+} from '@/lib/estimationFraisMission';
 import { Loader2 } from 'lucide-react';
 import {
   liensSourcesModeExercice,
@@ -39,6 +43,7 @@ export interface RecapMissionData {
     dureeHeures: number;
   }>;
   dureeHeures: number;
+  /** Estimation du formulaire, non affichée : les majorations sont incluses dans le brut calculé par le serveur (section 2). */
   heuresNuit: number;
   tauxHoraire: number;
   contratPreference: 'TOUS' | 'SALARIE' | 'LIBERAL';
@@ -86,7 +91,6 @@ export function ModalRecapMission({
     finLe,
     creneaux = [],
     dureeHeures,
-    heuresNuit,
     tauxHoraire,
     contratPreference,
     natureTvaPrestation,
@@ -103,73 +107,23 @@ export function ModalRecapMission({
 
   const estLiberalUniquement = contratPreference === 'LIBERAL';
   const estSalarieUniquement = contratPreference === 'SALARIE';
-  const demandeHonoraires = JSON.stringify({
+  // Formule unique partagée avec l'encart du formulaire : brut majorations
+  // incluses lu au serveur pour chaque créneau, IFM/ICP en salarié, puis frais.
+  const etatEstimation = useEstimationFraisMission({
+    actif: ouvert,
     etablissementId,
     tauxHoraire,
     tauxCommission,
-    creneaux: (creneaux.length > 0 ? creneaux : [{ debut: debutLe, fin: finLe }])
-      .map(({ debut, fin }) => ({ debut, fin })),
+    contratPreference,
+    creneaux: creneaux.length > 0 ? creneaux : [{ debut: debutLe, fin: finLe }],
   });
-  const [estimationHonoraires, setEstimationHonoraires] = useState<{
-    demande: string;
-    montant: number | null;
-    frais: { ht: number; tva: number } | null;
-    erreur: string | null;
-  } | null>(null);
-
-  useEffect(() => {
-    if (!ouvert || !estLiberalUniquement) return;
-    let active = true;
-    const demande = JSON.parse(demandeHonoraires) as {
-      etablissementId?: string | null;
-      tauxHoraire: number;
-      tauxCommission: number;
-      creneaux: Array<{ debut: string; fin: string }>;
-    };
-    setEstimationHonoraires(null);
-    (async () => {
-      try {
-        if (!demande.etablissementId || !demande.creneaux.length) throw new Error('Paramètres incomplets');
-        // Même calcul par créneau que dec_calculer_finance_mission. Seul total_brut
-        // constitue les honoraires LIBERAL ; aucun IFM/ICP issu du défaut CDD.
-        const montants = await Promise.all(demande.creneaux.map(async ({ debut, fin }) => {
-          const { data: calcul, error } = await supabase.rpc('fn_calculer_remuneration_mission', {
-            p_debut: debut,
-            p_fin: fin,
-            p_taux_base: demande.tauxHoraire,
-            p_etablissement_id: demande.etablissementId!,
-          });
-          const montant = calcul && typeof calcul === 'object' && !Array.isArray(calcul)
-            ? calcul.total_brut : null;
-          if (error || typeof montant !== 'number' || !Number.isFinite(montant) || montant < 0) {
-            throw new Error('Calcul indisponible');
-          }
-          return Math.round(montant * 100);
-        }));
-        const totalCents = montants.reduce((somme, montant) => somme + montant, 0);
-        const fraisCents = estimerCommissionEnCentimes(totalCents, demande.tauxCommission);
-        if (!fraisCents) throw new Error('Montants indisponibles');
-        if (active) setEstimationHonoraires({
-          demande: demandeHonoraires, montant: totalCents / 100,
-          frais: { ht: fraisCents.ht / 100, tva: fraisCents.tva / 100 }, erreur: null,
-        });
-      } catch {
-        if (active) setEstimationHonoraires({
-          demande: demandeHonoraires, montant: null, frais: null,
-          erreur: 'Le coût avec majorations ne peut pas être calculé. Revenez au formulaire puis réessayez.',
-        });
-      }
-    })();
-    return () => { active = false; };
-  }, [ouvert, estLiberalUniquement, demandeHonoraires]);
-
-  const estimationCourante = estimationHonoraires?.demande === demandeHonoraires ? estimationHonoraires : null;
-  const honorairesDisponibles = estimationCourante?.montant != null && estimationCourante.frais != null;
-  const remunerationEstimee = estLiberalUniquement ? (estimationCourante?.montant ?? 0) : tauxHoraire * dureeHeures;
-  const commissionMontantHt = estLiberalUniquement
-    ? (estimationCourante?.frais?.ht ?? 0) : remunerationEstimee * (tauxCommission / 100);
-  const commissionTva = estLiberalUniquement ? (estimationCourante?.frais?.tva ?? 0) : commissionMontantHt * 0.20;
-  const totalAvecTvaJolene = remunerationEstimee + commissionMontantHt + commissionTva;
+  const estimation = etatEstimation.statut === 'pret' ? etatEstimation.estimation : null;
+  const calculEnEchec = etatEstimation.statut === 'erreur' || etatEstimation.statut === 'inactif';
+  // Une estimation en échec ne bloque pas une mission salariée ou « TOUS » (comportement
+  // d'avant l'estimation serveur) ; le libéral garde son blocage existant.
+  const publicationBloqueeParEstimation = estLiberalUniquement
+    ? !estimation
+    : etatEstimation.statut === 'chargement';
   const sourcesModeExerciceMission = modeExerciceMission
     ? liensSourcesModeExercice(modeExerciceMission)
     : [];
@@ -200,14 +154,6 @@ export function ModalRecapMission({
         ? '🔥 Élevé — sous 24h'
         : '⚡ Modéré — sous 48h'
     : null;
-
-  const majorationsCcn: string[] = [];
-  if (!estLiberalUniquement) {
-    if (heuresNuit > 0) majorationsCcn.push(`Nuit (21h-6h) — ~${heuresNuit.toFixed(0)}h estimées`);
-    // Dimanche et fériés détectés au pointage par le moteur de paie.
-    majorationsCcn.push('Dimanche et jours fériés (calculés au pointage)');
-    majorationsCcn.push('IFM 10% + ICP 10% (CDD salarié)');
-  }
 
   return (
     <DialogResponsive open={ouvert} onOpenChange={(o) => { if (!o && !loading) onModifier(); }}>
@@ -319,32 +265,50 @@ export function ModalRecapMission({
               2. Coût estimé
             </h3>
             <div className="bg-gradient-to-r from-primary/5 to-info/5 border border-primary/20 rounded-xl p-4 space-y-2 text-sm">
-              {estLiberalUniquement && !honorairesDisponibles ? (
-                <p role={estimationCourante?.erreur ? 'alert' : 'status'}>
-                  {estimationCourante?.erreur || 'Calcul des honoraires et majorations…'}
+              {!estimation ? (<>
+                <p role={calculEnEchec ? 'alert' : 'status'}>
+                  {calculEnEchec
+                    ? 'Le coût avec majorations ne peut pas être calculé. Revenez au formulaire puis réessayez.'
+                    : libelleCalculEnCours(contratPreference)}
                 </p>
-              ) : (<>
-              <div className="flex justify-between">
-                <span className="text-muted-foreground">
-                  {estLiberalUniquement
-                    ? 'Honoraires estimés HT, majorations incluses'
-                    : estSalarieUniquement
-                      ? 'Base brute estimée'
-                      : 'Base proposée — brut salarié ou honoraires HT'}{!estLiberalUniquement && <> ({tauxHoraire.toFixed(2)} €/h × {dureeHeures.toFixed(1)}h)</>}
-                </span>
-                <span className="font-medium text-foreground">{remunerationEstimee.toFixed(2)} €</span>
+                {calculEnEchec && !estLiberalUniquement && (
+                  <p className="text-muted-foreground">Frais Jolene : {tauxCommission} % HT</p>
+                )}
+              </>) : (<>
+              <div className="flex justify-between gap-3">
+                <span className="text-muted-foreground">Taux de base</span>
+                <span className="font-medium text-foreground">{tauxHoraire.toFixed(2)} €/h</span>
               </div>
+              <div className="flex justify-between gap-3">
+                <span className="text-muted-foreground">{LIBELLE_BRUT_ESTIME[contratPreference]}</span>
+                <span className="font-medium text-foreground shrink-0">{eurosDepuisCentimes(estimation.brutCents)} €</span>
+              </div>
+              {estimation.regime === 'SALARIE' && (<>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">IFM (10%)</span>
+                  <span className="font-medium text-foreground">{eurosDepuisCentimes(estimation.ifmCents)} €</span>
+                </div>
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">ICP (10%)</span>
+                  <span className="font-medium text-foreground">{eurosDepuisCentimes(estimation.icpCents)} €</span>
+                </div>
+              </>)}
               <div className="flex justify-between">
                 <span className="text-muted-foreground">
                   Frais Jolene ({tauxCommission}% HT)
                 </span>
                 <span className="font-medium text-foreground">
-                  +{commissionMontantHt.toFixed(2)} €
+                  +{eurosDepuisCentimes(estimation.fraisHtCents)} €
                 </span>
               </div>
+              {estimation.regime === 'SALARIE' && (
+                <p className="text-xs text-muted-foreground">
+                  Calcul : {tauxCommission}% HT × {eurosDepuisCentimes(estimation.baseCents)} € brut total (base + IFM + ICP)
+                </p>
+              )}
               <div className="flex justify-between">
                 <span className="text-muted-foreground">TVA 20 % sur les frais Jolene</span>
-                <span className="font-medium text-foreground">+{commissionTva.toFixed(2)} €</span>
+                <span className="font-medium text-foreground">+{eurosDepuisCentimes(estimation.tvaCents)} €</span>
               </div>
               <div className="flex justify-between border-t border-border pt-2">
                 <span className="font-semibold text-foreground">
@@ -354,7 +318,7 @@ export function ModalRecapMission({
                       ? ' avant charges employeur'
                       : ' selon le régime finalement retenu'}
                 </span>
-                <span className="font-bold text-primary text-base">{totalAvecTvaJolene.toFixed(2)} €</span>
+                <span className="font-bold text-primary text-base">{eurosDepuisCentimes(estimation.totalCents)} €</span>
               </div>
               </>)}
               {estLiberalUniquement ? (
@@ -368,8 +332,8 @@ export function ModalRecapMission({
                 </div>
               ) : (
                 <p className="text-[10px] text-muted-foreground italic pt-1">
-                  Estimation indicative. Le bulletin employeur fera foi et ajoutera les charges,
-                  majorations CCN, IFM 10 % et ICP 10 % applicables au CDD.
+                  Estimation indicative. Le bulletin employeur fera foi et ajoutera les charges
+                  applicables au CDD.
                 </p>
               )}
               {!estLiberalUniquement && !estSalarieUniquement && (
@@ -432,16 +396,6 @@ export function ModalRecapMission({
                   {qrAutoGenere ? '✅ Généré à la signature du contrat' : '⏳ Manuel'}
                 </span>
               </div>
-              {majorationsCcn.length > 0 && (
-                <div className="pt-2 border-t border-border">
-                  <p className="text-xs text-muted-foreground mb-1.5">Majorations CCN potentielles</p>
-                  <ul className="text-xs text-foreground space-y-0.5 list-disc list-inside">
-                    {majorationsCcn.map((m, i) => (
-                      <li key={i}>{m}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
             </div>
           </section>
         </DialogResponsiveBody>
@@ -457,7 +411,7 @@ export function ModalRecapMission({
           <button
             type="button"
             onClick={onConfirmer}
-            disabled={loading || (estLiberalUniquement && !honorairesDisponibles)}
+            disabled={loading || publicationBloqueeParEstimation}
             className="btn-primary flex-1 min-h-[44px] flex items-center justify-center gap-2 disabled:opacity-50"
           >
             {loading && <Loader2 className="h-4 w-4 animate-spin" />}

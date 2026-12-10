@@ -54,6 +54,7 @@ export async function compteNeuf(page: Page, type: 'SOIGNANT' | 'ETABLISSEMENT',
       }) : [];
     else if (nom === 'fn_mon_profil_soignant_complet' || nom === 'fn_mon_etablissement_complet') data = {error:'Profil introuvable'};
     else if (nom === 'fn_compte_auth_actif') data = true;
+    else if (nom === 'fn_calculer_remuneration_mission') { const p = req.postDataJSON(); data = { total_brut: Math.round((Date.parse(p.p_fin) - Date.parse(p.p_debut)) / 36e5 * p.p_taux_base * 100) / 100 }; }
     else if (nom === 'fn_onboarding_soignant_statut') data = null;
     else if (/candidatur|creer_mission|enregistrer_swipe/.test(nom) && req.method() === 'POST') { mutations.push(nom); data = []; }
     else if (req.headers().accept?.includes('object')) data = null;

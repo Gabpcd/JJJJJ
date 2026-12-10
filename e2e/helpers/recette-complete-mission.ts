@@ -153,6 +153,8 @@ export function creerMissionSimulee() {
           case 'fn_mode_exercice': return json({niveau:'AUTORISE',categorie:'prive',source_libelle:'Matrice simulée pour médecin en clinique',source_force:'CONFORMITE_JOLENE',source_url:null});
           case 'fn_param_bool': return json(false);
           case 'fn_taux_horaire_minimum_salarie': return json(12.31);
+          // Brut fictif sans majoration pour l'estimation des frais du formulaire.
+          case 'fn_calculer_remuneration_mission': return json({total_brut:Math.round((Date.parse(body.p_fin)-Date.parse(body.p_debut))/36e5*body.p_taux_base*100)/100});
           case 'fn_ecrire_audit_safe': return json(null);
           case 'fn_onboarding_soignant_statut': return json(null);
           case 'fn_litige_pour_mission': return json({exists:false});

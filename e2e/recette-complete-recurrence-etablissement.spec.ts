@@ -79,7 +79,9 @@ test('récurrence : nuit dimanche–lundi explicite et répartition exacte entre
   await expect(recap).toContainText('8h00');
   await expect(recap).toContainText('240.00 €');
   await expect(recap).toContainText('dimanche 20 octobre 2030 · 22:00 → lundi 21 octobre 2030 · 06:00');
-  await expect(recap).toContainText('Nuit (21h-6h) — ~8h estimées');
+  // Majorations de nuit incluses dans le brut calculé par le serveur ; plus de liste « CCN » séparée.
+  await expect(recap).toContainText('majorations incluses');
+  await expect(recap).not.toContainText('CCN');
   await preuve(page, 'recurrence-nuit-deux-semaines', info);
   await verifierIsolation(page, simulation);
 });

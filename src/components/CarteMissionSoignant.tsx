@@ -8,6 +8,7 @@ import { getLabelProfession, getLabelTypeEtablissement, extraireContratPreferenc
 import { getMissionMatchInfo } from '@/lib/profession-hierarchy';
 import { montantFinanceAfficheMission } from '@/lib/missionFinanceDisplay';
 import { PlanningMissionCandidat } from '@/components/planning/PlanningMissionCandidat';
+import { majorationsAfficheesMission, infobulleMajorations, libelleBadgeMajoration } from '@/lib/majorationsMission';
 
 interface CarteMissionSoignantProps {
   mission: any;
@@ -127,29 +128,26 @@ export const CarteMissionSoignant = React.memo(function CarteMissionSoignant({ m
           <span className="text-primary font-bold text-sm">🤝 Rétrocession {(m as any).retrocession_pct ?? '—'}% des honoraires</span>
         ) : (() => {
           const tauxBase = Number(m.taux_horaire_base ?? 0);
-          const majorationsServeurBrutes: Array<[string, number]> = [
-            ['nuit', Number(m.montant_majoration_nuit ?? 0)],
-            ['dimanche', Number(m.montant_majoration_dimanche ?? 0)],
-            ['jour férié', Number(m.montant_majoration_ferie ?? 0)],
-          ];
-          const majorationsServeur = majorationsServeurBrutes
-            .filter(([, montant]) => montant > 0);
-          const tooltip = majorationsServeur.length > 0
-            ? `Majorations calculées sur les créneaux exacts :\n${majorationsServeur
-                .map(([libelle, montant]) => `${libelle} : ${fmt(montant)}`)
-                .join('\n')}`
-            : undefined;
+          // Majorations : nature, montant et pourcentage tels que le serveur
+          // les a calculés et stockés pour CETTE mission (cf. majorationsMission).
+          const majorations = majorationsAfficheesMission(m, m.etablissements);
+          const infobulle = infobulleMajorations(majorations);
           return (
-            <span
-              className="text-primary font-bold text-sm inline-flex items-center gap-1"
-              title={tooltip}
-              aria-label={tooltip ? `Taux horaire et majorations : ${tooltip}` : undefined}
-            >
+            <span className="text-primary font-bold text-sm inline-flex flex-wrap items-center gap-1" title={infobulle}>
               💰 {tauxBase.toFixed(2)} €/h
-              {majorationsServeur.length > 0 && (
-                <span className="text-[10px] font-semibold text-warning bg-warning/10 px-1.5 py-0.5 rounded-full" aria-hidden="true">
-                  majorations calculées
+              {majorations.map((maj) => (
+                <span
+                  key={maj.type}
+                  data-testid={`badge-majoration-${maj.type}`}
+                  className="text-[10px] font-semibold text-warning bg-warning/10 px-1.5 py-0.5 rounded-full"
+                >
+                  {libelleBadgeMajoration(maj)}
                 </span>
+              ))}
+              {/* Le `title` n'est ni annoncé par VoiceOver ni survolable au doigt :
+                  même détail (nature, pourcentage, montant) en texte masqué visuellement. */}
+              {infobulle && (
+                <span className="sr-only" data-testid="detail-majorations">{infobulle}</span>
               )}
             </span>
           );

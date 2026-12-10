@@ -18,12 +18,16 @@ test('Commission négociée groupe : dashboard et estimation mission utilisent l
     const estimation = page.getByText('Frais Jolene distincts', { exact: true }).locator('..').locator('..');
     await expect(estimation).toContainText('12% HT');
     await expect(estimation).toContainText('14,4% TTC');
-    await expect(estimation).toContainText('~43.20 €');
-    await expect(estimation).toContainText('~51.84 €');
+    // Mission salariée 12 h à 30 €/h : brut 360,00 + IFM 36,00 + ICP 39,60 = 435,60 (assiette serveur).
+    await expect(estimation).toContainText('Total brut estimé, majorations incluses~360.00 €');
+    await expect(estimation).toContainText('Calcul : 12% HT × 435.60 € brut total (base + IFM + ICP)');
+    await expect(estimation).toContainText('Frais Jolene HT (12%)~52.27 €');
+    await expect(estimation).toContainText('Frais Jolene TTC~62.72 €');
+    await expect(estimation).not.toContainText('~43.20 €');
     await expect(estimation).not.toContainText('15%');
   }
   await info.attach('commission-groupe-simulation', { body: JSON.stringify({ simulation: true,
-    groupRateHT: 12, baseEstimee: 360, commissionHT: 43.2, commissionTTC: 51.84,
+    groupRateHT: 12, brutEstime: 360, baseEstimee: 435.6, commissionHT: 52.27, commissionTTC: 62.72,
     published: false, backendVerified: false }), contentType: 'application/json' });
   expect(etat.inconnues).toEqual([]); expect(etat.erreurs).toEqual([]);
   expect(etat.ecritures).toEqual([]); expect(etat.operations).toEqual([]);
