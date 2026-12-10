@@ -20,7 +20,7 @@ import {
   liensSourcesModeExercice,
 } from '@/lib/modeExerciceMission';
 import { professionMissionExigeSpecialisationExacte } from '@/lib/profession-hierarchy';
-import { EncartFraisMission } from '@/components/EncartCommissionDegressif';
+import { EncartFraisMission, FournisseurCacheEstimationFrais } from '@/components/EncartCommissionDegressif';
 import { ModalCodeTravail } from '@/components/ModalCodeTravail';
 import {
   FormulaireRecurrence,
@@ -94,7 +94,7 @@ function versDateHeureLocale(value?: string | null): string {
   }
 }
 
-export function FormulaireMission({ missionSource, modeEdition }: FormulaireMissionProps) {
+function FormulaireMissionContenu({ missionSource, modeEdition }: FormulaireMissionProps) {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   const { user } = useAuth();
@@ -1081,5 +1081,18 @@ export function FormulaireMission({ missionSource, modeEdition }: FormulaireMiss
         </Suspense>
       )}
     </>
+  );
+}
+
+/**
+ * Le cache du brut par créneau (estimation des frais) vit le temps du montage du
+ * formulaire : partagé par l'encart et le récapitulatif, perdu dès qu'on quitte
+ * l'écran (profil modifié, déconnexion, autre établissement).
+ */
+export function FormulaireMission(props: FormulaireMissionProps) {
+  return (
+    <FournisseurCacheEstimationFrais>
+      <FormulaireMissionContenu {...props} />
+    </FournisseurCacheEstimationFrais>
   );
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useDebounce } from '@/hooks/useDebounce';
 import {
@@ -6,6 +6,7 @@ import {
   calculerBrutsCreneaux,
   estimerFraisMission,
   regimeEstimation,
+  type CacheBrutsCreneaux,
   type DemandeBrutCreneau,
   type EstimationFraisMission,
   type PreferenceContrat,
@@ -30,6 +31,13 @@ interface Parametres {
   delaiMs?: number;
 }
 
+/**
+ * Cache partagé par l'encart du formulaire et le récapitulatif, fourni par
+ * `FormulaireMission` pour la durée de son montage. Sans fournisseur, chaque
+ * appel du hook garde son propre cache local.
+ */
+export const CacheBrutsCreneauxContext = createContext<CacheBrutsCreneaux | null>(null);
+
 const appelerRpc = async ({ debut, fin, tauxHoraire, etablissementId }: DemandeBrutCreneau) => {
   const { data, error } = await supabase.rpc('fn_calculer_remuneration_mission', {
     p_debut: debut,
@@ -44,7 +52,7 @@ const appelerRpc = async ({ debut, fin, tauxHoraire, etablissementId }: DemandeB
  * Brut majorations incluses de chaque créneau, lu par la même RPC que
  * `dec_calculer_finance_mission` (fn_calculer_remuneration_mission, sans
  * soignant), puis frais estimés par `estimerFraisMission`. Appels bornés,
- * mis en cache par créneau et abandonnés dès qu'une demande est dépassée
+ * mis en cache par créneau le temps du montage du formulaire et abandonnés dès qu'une demande est dépassée
  * (`calculerBrutsCreneaux`). Le régime et le taux de commission ne changent
  * pas l'appel serveur : seule la formule pure en dépend.
  */
@@ -60,6 +68,9 @@ export function useEstimationFraisMission({
     creneaux: creneaux.map(({ debut, fin }) => ({ debut, fin })),
   }) : null;
   const demandeStable = useDebounce(demande, delaiMs);
+  const cachePartage = useContext(CacheBrutsCreneauxContext);
+  const [cacheLocal] = useState<CacheBrutsCreneaux>(() => new Map());
+  const cache = cachePartage ?? cacheLocal;
   const [resultat, setResultat] = useState<{ demande: string; bruts: number[] | null } | null>(null);
 
   useEffect(() => {
@@ -75,13 +86,13 @@ export function useEstimationFraisMission({
         debut, fin, tauxHoraire: lue.tauxHoraire, etablissementId: lue.etablissementId,
       })),
       appelerRpc,
-      { estAbandonnee: () => !active },
+      { estAbandonnee: () => !active, cache },
     ).then(
       (bruts) => { if (active) setResultat({ demande: demandeStable, bruts }); },
       () => { if (active) setResultat({ demande: demandeStable, bruts: null }); },
     );
     return () => { active = false; };
-  }, [demandeStable]);
+  }, [demandeStable, cache]);
 
   if (!demande) return { statut: 'inactif' };
   if (resultat?.demande !== demande) return { statut: 'chargement' };

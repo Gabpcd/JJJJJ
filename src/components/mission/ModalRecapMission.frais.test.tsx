@@ -1,8 +1,7 @@
 import { render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ModalRecapMission, type RecapMissionData } from './ModalRecapMission';
-import { EncartFraisMission } from '@/components/EncartCommissionDegressif';
-import { cacheBrutsCreneaux } from '@/lib/estimationFraisMission';
+import { EncartFraisMission, FournisseurCacheEstimationFrais } from '@/components/EncartCommissionDegressif';
 
 const mocks = vi.hoisted(() => ({ rpc: vi.fn() }));
 vi.mock('@/integrations/supabase/client', () => ({ supabase: { rpc: mocks.rpc } }));
@@ -27,7 +26,7 @@ const Encart = ({ contratPreference }: { contratPreference: RecapMissionData['co
 );
 
 describe('estimation des frais avant publication', () => {
-  beforeEach(() => { mocks.rpc.mockReset(); cacheBrutsCreneaux.clear(); });
+  beforeEach(() => mocks.rpc.mockReset());
 
   it('récapitulatif salarié sans majoration : 200,00 + IFM 20,00 + ICP 22,00, frais 36,30 (et non 30,00)', async () => {
     mocks.rpc.mockResolvedValue({ data: { total_brut: 200, net_a_payer: 242 }, error: null });
@@ -103,15 +102,54 @@ describe('estimation des frais avant publication', () => {
     expect(within(dialogue).queryByText('Frais Jolene : 15 % HT')).toBeNull();
   });
 
-  it('le récapitulatif ouvert après l encart ne redemande pas les créneaux déjà calculés', async () => {
+  // Un montage du formulaire = un fournisseur de cache (FormulaireMission l'installe).
+  const MontageFormulaire = ({ recap }: { recap: boolean }) => (
+    <FournisseurCacheEstimationFrais>
+      <Encart contratPreference="SALARIE" />
+      {recap && <ModalRecapMission ouvert data={donnees('SALARIE')} onModifier={vi.fn()} onConfirmer={vi.fn()} />}
+    </FournisseurCacheEstimationFrais>
+  );
+
+  it('même montage : le récapitulatif reprend le brut déjà calculé par l encart', async () => {
     mocks.rpc.mockResolvedValue({ data: { total_brut: 200 }, error: null });
-    render(<Encart contratPreference="SALARIE" />);
+    const vue = render(<MontageFormulaire recap={false} />);
     await screen.findByText('Total brut estimé, majorations incluses');
     expect(mocks.rpc).toHaveBeenCalledTimes(1);
-    render(<ModalRecapMission ouvert data={donnees('SALARIE')} onModifier={vi.fn()} onConfirmer={vi.fn()} />);
+    vue.rerender(<MontageFormulaire recap />);
     const dialogue = await screen.findByRole('dialog');
     expect(within(dialogue).getByText(/Frais Jolene \(15% HT\)/).parentElement).toHaveTextContent('+36.30 €');
     expect(mocks.rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it('nouveau montage du formulaire (majorations changées dans le profil) : tout est redemandé au serveur', async () => {
+    mocks.rpc.mockResolvedValue({ data: { total_brut: 200 }, error: null });
+    const premier = render(<MontageFormulaire recap={false} />);
+    await screen.findByText(/~36\.30 €/);
+    expect(mocks.rpc).toHaveBeenCalledTimes(1);
+    premier.unmount();
+    // L'établissement a relevé sa majoration : la RPC renvoie un autre brut pour le même créneau.
+    mocks.rpc.mockResolvedValue({ data: { total_brut: 220 }, error: null });
+    render(<MontageFormulaire recap={false} />);
+    expect(await screen.findByText(/~39\.93 €/)).toBeInTheDocument();
+    expect(screen.queryByText(/~36\.30 €/)).toBeNull();
+    expect(mocks.rpc).toHaveBeenCalledTimes(2);
+  });
+
+  it('deux montages simultanés ne partagent rien', async () => {
+    mocks.rpc.mockResolvedValue({ data: { total_brut: 200 }, error: null });
+    render(<><MontageFormulaire recap={false} /><MontageFormulaire recap={false} /></>);
+    expect(await screen.findAllByText(/~36\.30 €/)).toHaveLength(2);
+    expect(mocks.rpc).toHaveBeenCalledTimes(2);
+  });
+
+  it('récapitulatif monté sans formulaire : cache local, recalcul à chaque montage', async () => {
+    mocks.rpc.mockResolvedValue({ data: { total_brut: 200 }, error: null });
+    const vue = render(<ModalRecapMission ouvert data={donnees('SALARIE')} onModifier={vi.fn()} onConfirmer={vi.fn()} />);
+    await screen.findByText('Total brut estimé, majorations incluses');
+    vue.unmount();
+    render(<ModalRecapMission ouvert data={donnees('SALARIE')} onModifier={vi.fn()} onConfirmer={vi.fn()} />);
+    await screen.findByText('Total brut estimé, majorations incluses');
+    expect(mocks.rpc).toHaveBeenCalledTimes(2);
   });
 
   it('encart du formulaire salarié : mêmes montants que le récapitulatif', async () => {

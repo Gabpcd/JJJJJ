@@ -99,8 +99,13 @@ export interface DemandeBrutCreneau {
 export const cleBrutCreneau = ({ debut, fin, tauxHoraire, etablissementId }: DemandeBrutCreneau) =>
   JSON.stringify([debut, fin, tauxHoraire, etablissementId]);
 
-/** Cache en mémoire du brut par créneau, partagé par l'encart et le récapitulatif. Seuls les succès y entrent. */
-export const cacheBrutsCreneaux = new Map<string, number>();
+/**
+ * Cache du brut par créneau (centimes), seuls les succès y entrent. Jamais au
+ * niveau du module : la clé ne contient pas les taux de majoration de
+ * l'établissement, que la RPC relit à chaque appel. Il vit le temps du montage
+ * du formulaire (CacheBrutsCreneauxContext) et disparaît quand on le quitte.
+ */
+export type CacheBrutsCreneaux = Map<string, number>;
 
 export class CalculBrutAbandonne extends Error {
   constructor() { super('Demande de calcul dépassée'); }
@@ -119,8 +124,8 @@ export async function calculerBrutsCreneaux(
   {
     concurrence = CONCURRENCE_CALCUL_BRUT,
     estAbandonnee = () => false,
-    cache = cacheBrutsCreneaux,
-  }: { concurrence?: number; estAbandonnee?: () => boolean; cache?: Map<string, number> } = {},
+    cache,
+  }: { concurrence?: number; estAbandonnee?: () => boolean; cache: CacheBrutsCreneaux },
 ): Promise<number[]> {
   const resultats: Array<number | undefined> = demandes.map((d) => cache.get(cleBrutCreneau(d)));
   const aCalculer = demandes.map((_, i) => i).filter((i) => resultats[i] === undefined);

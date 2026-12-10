@@ -1,9 +1,15 @@
+import { useState, type ReactNode } from 'react';
 import { Tag } from 'lucide-react';
-import { useEstimationFraisMission, type EtatEstimationFrais } from '@/hooks/useEstimationFraisMission';
+import {
+  CacheBrutsCreneauxContext,
+  useEstimationFraisMission,
+  type EtatEstimationFrais,
+} from '@/hooks/useEstimationFraisMission';
 import {
   eurosDepuisCentimes,
   LIBELLE_BRUT_ESTIME,
   libelleCalculEnCours,
+  type CacheBrutsCreneaux,
   type PreferenceContrat,
 } from '@/lib/estimationFraisMission';
 
@@ -108,4 +114,14 @@ export function EncartFraisMission({ etablissementId, sansEtablissement, tauxHor
     contratPreference, creneaux, delaiMs: 400,
   });
   return <EncartCommissionDegressif etat={etat} tauxActuel={tauxActuel} contratPreference={contratPreference} palierNom={palierNom} />;
+}
+
+/**
+ * Fournit le cache du brut par créneau à l'encart et au récapitulatif pour la
+ * durée du montage : un nouveau montage (retour au formulaire après le profil,
+ * autre session, autre établissement) repart d'un cache vide.
+ */
+export function FournisseurCacheEstimationFrais({ children }: { children: ReactNode }) {
+  const [cache] = useState<CacheBrutsCreneaux>(() => new Map());
+  return <CacheBrutsCreneauxContext.Provider value={cache}>{children}</CacheBrutsCreneauxContext.Provider>;
 }
