@@ -193,6 +193,9 @@ jobs:
       - name: Notifications et classement (B9) — REVOKE, RPC bornées, classement cloisonné et câblage sans réseau
         run: node --test tests/node/notifications-classement-b9.node.mjs
 
+      - name: Notifications (B9) — plus aucune écriture directe des clients, déclencheur et RPC serveur, câblage sans réseau
+        run: node --test tests/node/notifications-ecritures-serveur-b9.node.mjs
+
       - name: Isolation du draft contrat SQL sans réseau
         run: node --test tests/node/contrat-v11-sql-proof.node.mjs
 
@@ -845,6 +848,7 @@ jobs:
             tests/security/suppression-compte-soignant-preuves.test.sql
             tests/security/suppression-compte-soignant-effacement.test.sql
             tests/security/notifications-classement-b9.test.sql
+            tests/security/notifications-ecritures-serveur-b9.test.sql
             tests/security/revue-store-missions-isolees.test.sql
             tests/non-regression/sql/contestation-paiement-soignant.test.sql
           )
@@ -1084,6 +1088,16 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE notifications_b9_banc'
           PGDATABASE=notifications_b9_banc node --test tests/postgres/notifications-classement-b9.pg17.mjs
+      - name: Dump de schéma épinglé, antérieur à la migration B9 des écritures serveur de notifications
+        # Re-baseline du 28/11/2026 (#1209) : notifications_type_check et contrats_travail_missions d'avant, sans le
+        # déclencheur ni la RPC (tests/postgres/schema-avant-migration.mjs, DUMP_AVANT_B9_ECRITURES_NOTIFICATIONS).
+        run: git fetch --no-tags --depth=1 origin 39bc9e6b1b31ea5d046ce68a8939eb566d9f288c
+      - name: Notifications (B9) — dépôt de contrat et relance de facture notifiés par le serveur sur le schéma du dépôt (base dédiée)
+        # Migration 20261210110000 : dépôt accepté sans notification et insertions directes refusées (42501) reproduits
+        # sur les corps LIVE, puis la suite SQL du staging telle quelle, puis dépôt et relance notifiés par le serveur.
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE notifications_ecritures_b9_banc'
+          PGDATABASE=notifications_ecritures_b9_banc node --test tests/postgres/notifications-ecritures-serveur-b9.pg17.mjs
       - name: Alignement staging — résolution des alias du catalogue
         run: node --test tests/postgres/align-staging-catalogue.pg17.mjs
       - name: Factures — émission atomique et reprise email PostgreSQL 17 isolé

@@ -227,18 +227,12 @@ export default function AdminImpayees() {
       const deliveryStatus = getEmailDeliveryStatus(data, error);
       if (deliveryStatus !== 'sent') return deliveryStatus;
 
-      const { error: notificationError } = await supabase.from('notifications').insert({
-        destinataire_id: facture.etablissement_id,
-        type: 'MESSAGE_ADMIN',
-        type_destinataire: 'ETABLISSEMENT',
-        titre: `Relance facture ${facture.numero_facture}`,
-        corps: `Rappel : facture ${facture.numero_facture}, net dû ${formatMontantCommission(solde.resteDuCents)}, en retard de ${facture.joursRetard} jour(s).`,
-        lien: '/etablissement/facturation',
-        type_ressource: 'facture',
-        id_ressource: facture.id,
-        email_envoye: true,
-        email_envoye_le: new Date().toISOString(),
-      } as any);
+      // Notification de l'établissement et journal des relances : écrits par le serveur
+      // (aucun compte n'insère dans notifications). La RPC revérifie l'administrateur et
+      // la facture, et pose elle-même destinataire, texte, montant et lien.
+      const { error: notificationError } = await supabase.rpc('fn_admin_notifier_relance_facture', {
+        p_facture_id: facture.id,
+      });
       if (notificationError) {
         console.error('journalisation relance facture error', notificationError);
         return 'partial';

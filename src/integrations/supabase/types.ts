@@ -8651,6 +8651,10 @@ export type Database = {
         }
         Returns: Json
       }
+      fn_admin_notifier_relance_facture: {
+        Args: { p_facture_id: string }
+        Returns: string
+      }
       fn_admin_rejeter_etablissement: {
         Args: { p_etablissement_id: string; p_motif?: string }
         Returns: Json

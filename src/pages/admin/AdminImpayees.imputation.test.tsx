@@ -7,7 +7,7 @@ import AdminFinances from './AdminFinances';
 import AdminDashboard from './AdminDashboard';
 
 const mocks = vi.hoisted(() => ({
-  from: vi.fn(), rpc: vi.fn(), invoke: vi.fn(), insert: vi.fn(),
+  from: vi.fn(), rpc: vi.fn(), invoke: vi.fn(), insert: vi.fn(), relance: vi.fn(),
   success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn(),
   selects: [] as Array<{ table: string; columns: string }>,
 }));
@@ -65,8 +65,11 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-10-18T12:00:00Z'));
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
   mocks.insert.mockResolvedValue({ error: null });
+  mocks.relance.mockResolvedValue({ data: 'notification-synthetique', error: null });
   mocks.invoke.mockResolvedValue({ data: { success: true }, error: null });
-  mocks.rpc.mockImplementation(async (nom: string) => {
+  mocks.rpc.mockImplementation(async (nom: string, args?: unknown) => {
+    // Notification et journal de la relance : écrits par le serveur, jamais par une insertion du client.
+    if (nom === 'fn_admin_notifier_relance_facture') return mocks.relance(args);
     if (nom === 'fn_admin_kpi') return { data: {}, error: null };
     if (nom === 'fn_admin_metriques_argent') return { data: {
       commission: { total_reel: 100, tva_reel: 20 }, encaisse: { ht_reel: 0, ttc_reel: 0 },
@@ -100,7 +103,7 @@ describe('Lecteurs admin — impayés après imputation', () => {
     expect(screen.getByText(/^TTC du document : 120,00\s*€ · Avoirs imputés : 40,00\s*€$/)).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: /COM-PARTIELLE/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Envoyer une relance' }));
-    await waitFor(() => expect(mocks.insert).toHaveBeenCalledOnce());
+    await waitFor(() => expect(mocks.relance).toHaveBeenCalledOnce());
     expect(mocks.invoke.mock.calls).toEqual([['send-email', { body: {
       type: 'RAPPEL_FACTURE', destinataire_id: etablissement.id,
       data: { numero: 'COM-PARTIELLE', facture_id: 'commission-partielle', famille_document: 'COMMISSION',
@@ -108,8 +111,11 @@ describe('Lecteurs admin — impayés après imputation', () => {
         montant_a_payer: '80.00', rapprochement_paiement_requis: false, date_echeance: '15/10/2026',
         jours_retard: 3, etablissement_nom: etablissement.nom },
     } }]]);
-    expect(mocks.insert.mock.calls[0][0].corps).toMatch(/net dû 80,00\s*€/);
-    expect(mocks.insert.mock.calls[0][0].corps).not.toMatch(/120,00/);
+    // Le client ne transmet que la facture : destinataire, texte et montant (net dû, pas le TTC) sont posés par
+    // le serveur (tests/security/notifications-ecritures-serveur-b9.test.sql), et rien n'est inséré d'ici.
+    expect(mocks.relance.mock.calls).toEqual([[{ p_facture_id: 'commission-partielle' }]]);
+    expect(mocks.insert).not.toHaveBeenCalled();
+    await waitFor(() => expect(mocks.success).toHaveBeenCalledWith('Relance envoyée à Établissement synthétique'));
     await screen.findByText('COM-PARTIELLE');
     vue.unmount(); ouvrir(AdminImpayees); await screen.findByText('COM-PARTIELLE');
     expect(screen.getByText('Total impayé').parentElement).toHaveTextContent(/80,00\s*€/);
@@ -136,6 +142,17 @@ describe('Lecteurs admin — impayés après imputation', () => {
     ouvrir(AdminImpayees); fireEvent.click(await screen.findByRole('button', { name: /COM-PARTIELLE/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Envoyer une relance' }));
     await waitFor(() => expect(mocks.info.mock.calls.length + mocks.error.mock.calls.length).toBe(1));
+    expect(mocks.relance).not.toHaveBeenCalled(); expect(mocks.insert).not.toHaveBeenCalled();
+    expect(mocks.success).not.toHaveBeenCalled();
+  });
+
+  it('dit l’envoi partiel quand le serveur refuse de journaliser la relance, sans annoncer de succès', async () => {
+    mocks.relance.mockResolvedValue({ data: null, error: { code: '22023', message: 'Facture non relançable' } });
+    ouvrir(AdminImpayees); fireEvent.click(await screen.findByRole('button', { name: /COM-PARTIELLE/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Envoyer une relance' }));
+    await waitFor(() => expect(mocks.error).toHaveBeenCalledWith(
+      'Email envoyé, mais sa journalisation a échoué. Vérifiez le journal email avant toute relance.'));
+    expect(mocks.invoke).toHaveBeenCalledOnce(); expect(mocks.relance).toHaveBeenCalledOnce();
     expect(mocks.insert).not.toHaveBeenCalled(); expect(mocks.success).not.toHaveBeenCalled();
   });
 
@@ -169,6 +186,7 @@ describe('Lecteurs admin — impayés après imputation', () => {
       expect(screen.queryByText('COM-PARTIELLE')).not.toBeInTheDocument();
       expect(screen.queryByRole('button', { name: 'Relancer toutes les factures' })).not.toBeInTheDocument();
       expect(mocks.invoke).not.toHaveBeenCalled(); expect(mocks.insert).not.toHaveBeenCalled();
+      expect(mocks.relance).not.toHaveBeenCalled();
     });
   }
 });
