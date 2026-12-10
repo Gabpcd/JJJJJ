@@ -213,6 +213,8 @@ export default function MissionsSoignant() {
           debut_le, fin_le, duree_heures, taux_horaire_base, taux_rist_plafonne, rist_plafond_applique,
           nb_creneaux,
           total_brut, net_a_payer, net_estime, est_urgente, niveau_urgence, statut,
+          heures_nuit, heures_dimanche, heures_ferie,
+          montant_majoration_nuit, montant_majoration_dimanche, montant_majoration_ferie,
           soignant_assigne_id, cree_le, etablissement_id, type_contrat_recherche,
           type_contrat_applique, choix_contrat_soignant
         `);

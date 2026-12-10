@@ -38,7 +38,7 @@
 
 | # | Élément (fichier:ligne) | Portée juridique | Exposé où |
 |---|---|---|---|
-| 1 | `src/constantes/loi.ts:10-43` (+ `ModalCodeTravail.tsx`, `FormulaireRecurrence.tsx`, `CarteConformite.tsx`, `BlocConformite.tsx`, `BadgeMissionNuit.tsx`) | Repos 11h / 48h / travail de nuit (L3131-1, L3121-20, L3122-x) + **sanctions** (amende 750 €, arrêt DREETS) | Modales/cartes/badges conformité (étab) |
+| 1 | `src/constantes/loi.ts:10-43` (+ `ModalCodeTravail.tsx`, `FormulaireRecurrence.tsx`, `CarteConformite.tsx`, `BlocConformite.tsx` ; `BadgeMissionNuit.tsx`, non monté, supprimé le 10/12/2026 avec `majorationsCCN.ts`) | Repos 11h / 48h / travail de nuit (L3131-1, L3121-20, L3122-x) + **sanctions** (amende 750 €, arrêt DREETS) | Modales/cartes/badges conformité (étab) |
 | 2 | `src/components/WarningRist.tsx` + `loi.ts:45-61` + `DecompositionFinanciere.tsx:159,168` | **Plafonds Loi Rist (décret 2023-920)** chiffrés par profession + auto-plafonnement | Saisie taux (étab) / décompte (soignant) |
 | 3 | `src/pages/DetailMission.tsx:613-618` + `AdminConformite.tsx:133` | Requalification **CDI** au-delà de 150 j | Bandeau mission (étab) / admin |
 | 4 | `supabase/functions/generate-invoice/index.ts:722-725` | Salarié → bulletin de paie, pas facture honoraires (mandat art. 289 I-2 CGI) | Message RPC bloquant |

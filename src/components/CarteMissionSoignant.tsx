@@ -144,6 +144,11 @@ export const CarteMissionSoignant = React.memo(function CarteMissionSoignant({ m
                   {libelleBadgeMajoration(maj)}
                 </span>
               ))}
+              {/* Le `title` n'est ni annoncé par VoiceOver ni survolable au doigt :
+                  même détail (nature, pourcentage, montant) en texte masqué visuellement. */}
+              {infobulle && (
+                <span className="sr-only" data-testid="detail-majorations">{infobulle}</span>
+              )}
             </span>
           );
         })()}

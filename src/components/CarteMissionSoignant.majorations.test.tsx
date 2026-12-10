@@ -22,7 +22,12 @@ describe('CarteMissionSoignant — majorations', () => {
     expect(screen.getByTestId('badge-majoration-nuit').textContent).toBe('Nuit +25\u00a0%');
     expect(screen.queryByTestId('badge-majoration-dimanche')).toBeNull();
     expect(prixCarte().getAttribute('title')).toBe('Majorations calculées sur les horaires prévus de cette mission :\nNuit : +25\u00a0%, 67,50\u00a0€');
-    expect(document.body.textContent).not.toMatch(/CCN|convention|art\.|majorations calculées/i);
+    expect(document.body.textContent).not.toMatch(/CCN|convention|art\./i);
+    expect(screen.queryByText('majorations calculées', { exact: true })).toBeNull();
+    // Lecteurs d'écran et écrans tactiles : le détail du `title` est aussi dans le texte, masqué visuellement.
+    const detail = screen.getByTestId('detail-majorations');
+    expect(detail.className).toBe('sr-only');
+    expect(detail.textContent).toBe('Majorations calculées sur les horaires prévus de cette mission :\nNuit : +25\u00a0%, 67,50\u00a0€');
   });
 
   it('sans taux vérifiable, dit seulement la nature', () => {
@@ -30,6 +35,7 @@ describe('CarteMissionSoignant — majorations', () => {
       etablissements: { nom: 'Résidence simulation', taux_majoration_ferie_pourcent: 150 },
       heures_ferie: 8, montant_majoration_ferie: 240 }} />);
     expect(screen.getByTestId('badge-majoration-ferie').textContent).toBe('Jour férié');
+    expect(screen.getByTestId('detail-majorations').textContent).toContain('Jour férié : 240,00\u00a0€');
     expect(prixCarte().getAttribute('title')).toBe('Majorations calculées sur les horaires prévus de cette mission :\nJour férié : 240,00\u00a0€');
     expect(document.body.textContent).not.toMatch(/%\s*CCN|\+\d+\s*%/);
   });
@@ -39,5 +45,6 @@ describe('CarteMissionSoignant — majorations', () => {
       heures_nuit: 0, heures_dimanche: 0, heures_ferie: 0, montant_majoration_nuit: 0, montant_majoration_dimanche: 0, montant_majoration_ferie: 0 }} />);
     expect(screen.queryByTestId(/badge-majoration-/)).toBeNull();
     expect(prixCarte().getAttribute('title')).toBeNull();
+    expect(screen.queryByTestId('detail-majorations')).toBeNull();
   });
 });

@@ -80,7 +80,12 @@ test('soignant — badge de majorations aligné sur le calcul du serveur, Explor
     'Majorations calculées sur les horaires prévus de cette mission :\nJour férié : 360,00\u00a0€');
   // Jour ouvré : aucun badge.
   await expect(carte(page, jour.intitule).getByTestId(/badge-majoration-/)).toHaveCount(0);
-  await expect(page.locator('main')).not.toContainText(/CCN|art\. ?\d|convention collective|majorations calculées/i);
+  await expect(page.locator('main')).not.toContainText(/CCN|art\. ?\d|convention collective/i);
+  await expect(page.getByText('majorations calculées', { exact: true })).toHaveCount(0);
+  // Lecteurs d'écran / tactile : le détail de l'infobulle est dans l'arbre d'accessibilité.
+  await expect(carte(page, nuit.intitule).getByTestId('detail-majorations')).toHaveText(
+    'Majorations calculées sur les horaires prévus de cette mission : Nuit : +25\u00a0%, 67,50\u00a0€');
+  await expect(carte(page, nuit.intitule).getByTestId('detail-majorations')).toHaveCSS('position', 'absolute');
   await sansDebordement(page);
 
   await recharger(page);
@@ -92,5 +97,13 @@ test('soignant — badge de majorations aligné sur le calcul du serveur, Explor
   // La lecture de la liste demande bien les heures et montants stockés.
   const lecture = lectures.find(u => u.includes('statut=eq.OUVERTE'));
   expect(lecture).toMatch(/heures_nuit[\s\S]*montant_majoration_ferie/);
+
+  // « Mes missions » (/soignant/missions) monte aussi CarteMissionSoignant, mais seulement dans
+  // l'onglet « disponibles », qu'aucun bouton ni paramètre d'URL n'ouvre : la carte n'y est pas rendue.
+  await aller(page, '/soignant/missions');
+  await expect(page.getByRole('tablist', { name: 'Catégories de missions' }).getByRole('tab'))
+    .toHaveText(['Candidatures', 'À venir', 'Passées']);
+  await expect(page.getByTestId(/badge-majoration-/)).toHaveCount(0);
+  await preuve(page, 'apres-mes-missions', info);
   expect(etat.unknown).toEqual([]); expect(etat.errors).toEqual([]);
 });
