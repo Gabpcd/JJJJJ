@@ -43,6 +43,7 @@ export interface RecapMissionData {
     dureeHeures: number;
   }>;
   dureeHeures: number;
+  /** Estimation du formulaire, non affichée : les majorations sont incluses dans le brut calculé par le serveur (section 2). */
   heuresNuit: number;
   tauxHoraire: number;
   contratPreference: 'TOUS' | 'SALARIE' | 'LIBERAL';
@@ -90,7 +91,6 @@ export function ModalRecapMission({
     finLe,
     creneaux = [],
     dureeHeures,
-    heuresNuit,
     tauxHoraire,
     contratPreference,
     natureTvaPrestation,
@@ -154,14 +154,6 @@ export function ModalRecapMission({
         ? '🔥 Élevé — sous 24h'
         : '⚡ Modéré — sous 48h'
     : null;
-
-  const majorationsCcn: string[] = [];
-  if (!estLiberalUniquement) {
-    if (heuresNuit > 0) majorationsCcn.push(`Nuit (21h-6h) — ~${heuresNuit.toFixed(0)}h estimées`);
-    // Dimanche et fériés détectés au pointage par le moteur de paie.
-    majorationsCcn.push('Dimanche et jours fériés (calculés au pointage)');
-    majorationsCcn.push('IFM 10% + ICP 10% (CDD salarié)');
-  }
 
   return (
     <DialogResponsive open={ouvert} onOpenChange={(o) => { if (!o && !loading) onModifier(); }}>
@@ -404,16 +396,6 @@ export function ModalRecapMission({
                   {qrAutoGenere ? '✅ Généré à la signature du contrat' : '⏳ Manuel'}
                 </span>
               </div>
-              {majorationsCcn.length > 0 && (
-                <div className="pt-2 border-t border-border">
-                  <p className="text-xs text-muted-foreground mb-1.5">Majorations CCN potentielles</p>
-                  <ul className="text-xs text-foreground space-y-0.5 list-disc list-inside">
-                    {majorationsCcn.map((m, i) => (
-                      <li key={i}>{m}</li>
-                    ))}
-                  </ul>
-                </div>
-              )}
             </div>
           </section>
         </DialogResponsiveBody>

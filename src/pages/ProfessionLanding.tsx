@@ -137,7 +137,7 @@ export default function ProfessionLanding() {
               </div>
               <div className="border-t border-border mt-6 pt-6">
                 <p className="text-sm text-muted-foreground text-center leading-relaxed">
-                  Les taux affichés sont indicatifs et varient selon l'établissement, la zone géographique et les majorations applicables (nuit +25%, dimanche +40%, férié +100%).
+                  Les taux affichés sont indicatifs et varient selon l'établissement, la zone géographique et les majorations applicables (nuit, dimanche, jour férié), dont le taux est fixé par chaque établissement.
                   Sur Jolene, le taux horaire exact est toujours affiché <strong className="text-foreground">avant</strong> votre candidature.
                 </p>
               </div>
