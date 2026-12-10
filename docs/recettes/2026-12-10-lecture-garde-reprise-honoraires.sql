@@ -19,13 +19,15 @@
 -- comparer le staging au script d'un seul coup d'œil.
 --
 -- Hors staging, elle ne rend aucune définition : {"refus": "LECTURE_HORS_STAGING"} si le projet
--- n'est pas le staging, ou une erreur si la table de la recette n'existe pas.
+-- n'est pas le staging, ou une erreur si la table de la recette n'existe pas. L'adresse du projet
+-- est comparée comme le fait le témoin du seed Connect (espaces de bord ignorés). Les agrégats
+-- sont écartés : pg_get_functiondef les refuse et ferait échouer toute la lecture.
 --
 -- Avant de versionner le résultat : relire chaque corps (le dépôt est public), puis suivre la
 -- procédure de la section citée. Ne rien écrire sur le staging depuis cette lecture.
 BEGIN READ ONLY;
 WITH projet AS (
-  SELECT count(*) = 1 AND bool_and(decrypted_secret = 'https://mejpriaetwgtcstbgfid.supabase.co') AS staging
+  SELECT count(*) = 1 AND bool_and(btrim(decrypted_secret) = 'https://mejpriaetwgtcstbgfid.supabase.co') AS staging
   FROM vault.decrypted_secrets WHERE name = 'supabase_url'
 )
 SELECT jsonb_pretty(CASE WHEN projet.staging IS NOT TRUE THEN jsonb_build_object('refus', 'LECTURE_HORS_STAGING')
@@ -43,13 +45,13 @@ ELSE jsonb_build_object(
       'definition', pg_get_functiondef(p.oid)
     ) ORDER BY p.oid::regprocedure::text), '[]'::jsonb)
     FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
-    WHERE (n.nspname, p.proname) IN (
+    WHERE p.prokind <> 'a' AND ((n.nspname, p.proname) IN (
       ('private', 'fn_honoraires_test_reprise_unique'),
       ('private', 'fn_honoraires_test_immutable'),
       ('public', 'fn_demande_honoraires_recette'))
       OR (n.nspname IN ('public', 'private') AND strpos(p.proname, 'honoraires_test') > 0)
       OR p.oid IN (SELECT t.tgfoid FROM pg_trigger t
-                   WHERE t.tgrelid = 'private.honoraires_test_capacities'::regclass AND NOT t.tgisinternal)
+                   WHERE t.tgrelid = 'private.honoraires_test_capacities'::regclass AND NOT t.tgisinternal))
   ),
   'triggers', (
     SELECT coalesce(jsonb_agg(jsonb_build_object(

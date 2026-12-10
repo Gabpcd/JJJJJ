@@ -22,7 +22,7 @@ test('la requête de lecture est une seule transaction READ ONLY annulée, sans 
   assert.equal(sql.match(/;/g).length, 3, 'BEGIN, un seul SELECT, ROLLBACK');
   assert.doesNotMatch(sql, /\b(?:INSERT|UPDATE|DELETE|CREATE|ALTER|DROP|TRUNCATE|GRANT|REVOKE|COMMIT|COPY|CALL|DO|SET|EXECUTE)\b/i);
   // Du Vault, seule une comparaison booléenne sort ; aucune ligne de la table n'est lue.
-  assert.match(sql, /count\(\*\) = 1 AND bool_and\(decrypted_secret = 'https:\/\/mejpriaetwgtcstbgfid\.supabase\.co'\)/);
+  assert.match(sql, /count\(\*\) = 1 AND bool_and\(btrim\(decrypted_secret\) = 'https:\/\/mejpriaetwgtcstbgfid\.supabase\.co'\)/);
   assert.equal(sql.match(/\bdecrypted_secret\b/g).length, 1);
   assert.match(sql, /'lignes', \(SELECT count\(\*\) FROM private\.honoraires_test_capacities\)/);
   assert.equal(sql.match(/FROM private\.honoraires_test_capacities\b/g).length, 1);
@@ -38,6 +38,8 @@ test('la lecture couvre les objets non versionnés et ceux du script, pour les c
   // Une fonction d'aide au nom inconnu ne doit pas échapper à la lecture : motif de nom et fonctions des triggers de la table.
   const sql = sansCommentaires(lecture);
   assert.match(sql, /strpos\(p\.proname, 'honoraires_test'\) > 0/);
+  // pg_get_functiondef refuse un agrégat : sans ce filtre, un agrégat au motif ferait échouer toute la lecture.
+  assert.match(sql, /WHERE p\.prokind <> 'a' AND \(\(n\.nspname, p\.proname\) IN \(/);
   assert.match(sql, /p\.oid IN \(SELECT t\.tgfoid FROM pg_trigger t\s+WHERE t\.tgrelid = 'private\.honoraires_test_capacities'::regclass AND NOT t\.tgisinternal\)/);
 });
 

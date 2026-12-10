@@ -15,8 +15,12 @@ export const SEED_SHA256='57dd7f97e8cc7c0996a108abe51c62cbdf5a0218e775ddb14558c9
 // the 2026-10-16 lock is traced to versioned migrations, the honoraires STAGE supplement or
 // Supabase Auth/Storage, and docs/recettes/2026-12-09-recalage-catalogue-connect.sql rebuilds
 // the old lock exactly. The current content of those objects is not re-verified (doc limits).
+// Review 2026-12-10, same doc, « Recalage du 10 décembre 2026 »: routines repinned after the main
+// migration 20261128150000 (four public routines, no trigger, no column) reached the staging through
+// a PR bootstrap. Provenance is traced by the CI logs between two witness reads, not by a
+// reconstruction (doc limits). Triggers and columns keep the 2026-12-09 values.
 // No automatic repin: the next staging migration is refused until a new review.
-export const REVIEWED_CATALOGUE=Object.freeze({routines:'dbd53600ca5b597db92bda7237845218',triggers:'709edc8129a153cb20cd34b35815907f',columns:'79d1a31741f690a651a66f1abce9f767'});
+export const REVIEWED_CATALOGUE=Object.freeze({routines:'55bdaa1c5c92cef47b419a183b709bfe',triggers:'709edc8129a153cb20cd34b35815907f',columns:'79d1a31741f690a651a66f1abce9f767'});
 const ROOT=fileURLToPath(new URL('../../',import.meta.url));
 const ENDPOINT=`https://api.supabase.com/v1/projects/${PROJECT}/database/query`;
 const sha=value=>createHash('sha256').update(value).digest('hex');

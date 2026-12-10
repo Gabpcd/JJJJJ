@@ -248,7 +248,8 @@ Le témoin seed a refusé la PR #1213 (`STAGING_PREFLIGHT_REFUSED`, run
 `48159576988`, tentative 3, 9 décembre 03:26 UTC). Son catalogue ne
 correspondait plus au verrou du 16 octobre. Le staging porte depuis toutes les
 migrations versionnées jusqu'à `20261128140100` incluse : le registre est égal
-au dépôt jusqu'à cette version, et `20261128150000` n'y est pas appliquée. Il
+au dépôt jusqu'à cette version, et `20261128150000` n'y est pas appliquée (elle
+l'a été le 10 décembre : voir « Recalage du 10 décembre 2026 »). Il
 porte aussi des mises à jour d'Auth et de Storage gérées par Supabase. Aucun
 repin automatique n'est introduit et aucun contrôle n'est désactivé. Les
 nouvelles valeurs sont posées à la main après la revue ci-dessous.
@@ -400,6 +401,10 @@ pas ses applications.
 - triggers `709edc8129a153cb20cd34b35815907f` ;
 - colonnes `79d1a31741f690a651a66f1abce9f767`.
 
+Depuis le 10 décembre, l'empreinte des routines est
+`55bdaa1c5c92cef47b419a183b709bfe` (« Recalage du 10 décembre 2026 ») ; celles
+des triggers et des colonnes n'ont pas changé.
+
 L'assistant PR1063 `paiements-staging-installed.mjs` partageait ce verrou : son
 test l'exigeait égal à celui du témoin seed. Il ne s'appliquait qu'à une PR
 qui ajoute exactement les sept migrations PR1063, et son contrôle du registre
@@ -437,7 +442,8 @@ Les limites :
   section « Écart connu : garde de reprise non versionnée ».
 - Ces verrous décrivent le staging lu le 9 décembre. La prochaine migration
   appliquée au staging, à commencer par `20261128150000`, sera de nouveau
-  refusée jusqu'à une nouvelle revue.
+  refusée jusqu'à une nouvelle revue. C'est arrivé le 10 décembre : voir
+  « Recalage du 10 décembre 2026 ».
 - Le témoin a tourné en CI avec ce verrou sur la tête `9ee8c942a` de la
   PR #1213 : étape « Connect — seed exact sous SAVEPOINT et ROLLBACK puis
   relecture » verte (run `48226785893`, 9 décembre, 04:13 UTC). Ni cette
@@ -462,9 +468,92 @@ Les clés sont des noms fixes du script (`routines`, `triggers`, `columns`,
 une forme fixe : empreinte md5 du catalogue, compteur ou booléen ; toute autre
 forme est remplacée par `<non publiable>`. Les empreintes des notifications et
 des files, qui résument des lignes, ne sont jamais publiées : seule leur forme
-est jugée (`FORME`).
+est jugée (`FORME`). Le contrôle de forme est un peu plus strict qu'avant : une
+de ces trois valeurs rendue sous forme de tableau est refusée même si elle
+contient une empreinte. La requête du témoin ne rend jamais cette forme.
 
 Le verrou ne change pas. Lire l'empreinte dans le journal ne dispense pas de la
 revue : une empreinte ne dit pas quels objets ont été ajoutés ni d'où ils
 viennent. L'inventaire des autres épinglages et de ce qu'une restauration
 casse est dans `docs/recettes/2026-12-10-epinglages-gardes-staging.md`.
+
+
+## Recalage du 10 décembre 2026
+
+Premier refus lu avec son diagnostic. Sur la PR #1222 (run `48540988544`,
+12:30 UTC), le témoin a refusé au préflight, sans rien tenter :
+
+```
+STAGING_PREFLIGHT_REFUSED {"phase":"preflight","refus":{"routines":"55bdaa1c5c92cef47b419a183b709bfe"}}
+```
+
+Seule l'empreinte des routines est refusée. Les triggers, les colonnes, les
+canaux fermés et la cohorte vide sont conformes.
+
+### Ce qui a changé
+
+La migration de main `20261128150000_borner_notifications_et_classement.sql` a
+été appliquée au staging à 12:12 UTC, par l'étape « Synchroniser le schéma main
+vers le staging » du job SQL de la PR #1223 (run `48535746682`). Le journal de
+cette étape compte 264 migrations de base dont 263 appliquées, puis applique
+celle-là et aucune autre. C'est le bootstrap normal d'une PR qui porte une
+migration : le staging rattrape main avant le test sous rollback. La migration
+propre à cette PR n'est pas persistée.
+
+Cette migration change quatre routines de `public`. Elle ne crée ni ne modifie
+aucun trigger, aucune table, aucune colonne :
+
+| Routine | Changement |
+| --- | --- |
+| `fn_creer_notification(uuid,text,text,text,text,text,text,uuid)` | droits seulement : EXECUTE retiré à PUBLIC, `anon` et `authenticated` ; corps inchangé |
+| `fn_alerter_pool_urgence(uuid)` | ajoutée |
+| `fn_admin_relancer_mandat_facturation(uuid)` | ajoutée |
+| `fn_top_soignants(text,integer)` | supprimée puis recréée : type de retour, corps et droits |
+
+Effet sur le seed : aucun. Aucun trigger ne change, et aucun corps appelé par
+un trigger ne change. `fn_creer_notification` garde son corps ; ses appelants
+sont des fonctions `SECURITY DEFINER` du propriétaire, que le retrait des
+droits ne touche pas (la migration le vérifie avant de s'appliquer). Les trois
+autres sont des RPC appelées par les clients : ni le seed ni les scripts du
+témoin ne les appellent.
+
+### Méthode : la chaîne des journaux
+
+Le staging n'est lu ici que par les jobs de CI. Rien n'y a été lu ni écrit à la
+main.
+
+| Heure (UTC) | Job | Ce qu'il établit |
+| --- | --- | --- |
+| 11:51 | #1222, run `48533938849` | témoin vert : les trois empreintes sont celles du verrou du 9 décembre |
+| 12:12 | #1223, run `48535746682` | applique `20261128150000` et rien d'autre ; le préflight de la migration (corps d'origine des fonctions touchées) et sa post-condition (corps installés, droits, inventaire) passent |
+| 12:17 | une autre PR, run `48539143084` | job SQL sans synchronisation |
+| 12:30 | #1222, run `48540988544` | témoin refusé : routines `55bdaa1c…`, tout le reste conforme |
+
+Entre 11:51 et 12:30, aucun autre job de `validate-pr` n'a synchronisé le
+staging. Les autres workflows qui ont tourné dans l'intervalle n'y écrivent pas
+de fonction : `staging-comptes` n'y écrit que des données de comptes, et les
+autres n'ont pas d'accès au staging.
+
+`REVIEWED_CATALOGUE.routines` devient `55bdaa1c5c92cef47b419a183b709bfe`, la
+valeur lue dans le journal de 12:30. Les triggers et les colonnes ne changent
+pas. Le résultat du témoin avec ce verrou se lit dans l'étape « Connect — seed
+exact sous SAVEPOINT et ROLLBACK puis relecture » de la PR #1222 ; il est
+reporté dans sa description.
+
+### Limites
+
+- Ce n'est pas la reconstruction du 9 décembre. La chaîne établit qu'un seul
+  écrivain automatisé est passé entre deux lectures du témoin. Elle n'exclut
+  pas une modification faite à la main sur une fonction de `public` ou de
+  `private` pendant ces 39 minutes : elle serait figée par le nouveau verrou.
+  Une reconstruction demanderait l'ancienne liste de droits de deux fonctions
+  et l'ancienne définition de `fn_top_soignants`, que le staging ne porte plus.
+- L'empreinte ne dit rien du contenu des quatre routines. Il est attesté par
+  la post-condition de la migration, pas par cette revue.
+- L'empreinte des routines change à chaque migration qui ajoute, redéfinit ou
+  change les droits d'une fonction de `public` ou de `private`. Le témoin ne
+  tourne que sur les PR qui touchent ses fichiers : entre deux, le verrou se
+  périme sans que rien ne le signale. La prochaine PR qui les touche après une
+  telle migration devra refaire cette revue. Le diagnostic dit laquelle des
+  trois empreintes a bougé ; la migration appliquée se lit dans le journal de
+  l'étape « Synchroniser le schéma main vers le staging » qui a précédé.

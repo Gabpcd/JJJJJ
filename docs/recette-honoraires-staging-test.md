@@ -113,12 +113,14 @@ transaction `READ ONLY` annulée :
 - la définition, le propriétaire, les droits et l'empreinte md5 des fonctions de
   la recette : les trois connues, toute fonction de `public` ou `private` dont
   le nom contient `honoraires_test`, et toute fonction appelée par un trigger de
-  la table (une fonction d'aide au nom inconnu n'échappe donc pas à la lecture) ;
+  la table (une fonction d'aide au nom inconnu n'échappe donc pas à la lecture ;
+  les agrégats sont écartés, la lecture de leur définition échouerait) ;
 - tous les triggers, index, contraintes, colonnes et policies de la table, sa
   RLS, ses droits et son nombre de lignes.
 
 Elle ne lit aucune ligne et ne rend du Vault qu'un booléen (le projet est bien
-le staging). Hors staging elle ne rend aucune définition :
+le staging, adresse comparée comme le fait le témoin du seed Connect). Hors
+staging elle ne rend aucune définition :
 `{"refus": "LECTURE_HORS_STAGING"}`, ou une erreur si la table n'existe pas.
 
 Elle a été exécutée sur un PostgreSQL local jetable (PGlite 0.6.3,

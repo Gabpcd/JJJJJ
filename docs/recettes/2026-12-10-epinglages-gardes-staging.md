@@ -38,7 +38,7 @@ sur le staging en dehors des jobs de CI.
 | Garde | Ce qu'elle épingle | Restauration | Refus avant ce lot | Décision |
 |---|---|---|---|---|
 | `staging-delete-account-safety.mjs` (workflow `staging-comptes`) | version, identifiant et empreinte de `delete-account`, catalogue | **casse**, observé le 9/12 | anonyme | fait par #1216 : `DELETE_ACCOUNT_SAFETY_*` et diagnostic par champ |
-| `connect-test-fixture-rollback.mjs` (témoin du seed Connect) | trois md5 : routines de `public` et `private` ; triggers et colonnes de `public`, `private`, `auth`, `storage` | **casse**, observé le 9/12 (run `48159576988`) | `STAGING_PREFLIGHT_REFUSED`, le même code pour les trois épinglages, les canaux fermés et la cohorte | **durci ici** : le code est suivi du contrôle refusé |
+| `connect-test-fixture-rollback.mjs` (témoin du seed Connect) | trois md5 : routines de `public` et `private` ; triggers et colonnes de `public`, `private`, `auth`, `storage` | **casse**, observé le 9/12 (run `48159576988`) ; refuse aussi après toute migration qui touche une fonction, observé le 10/12 (run `48540988544`) | `STAGING_PREFLIGHT_REFUSED`, le même code pour les trois épinglages, les canaux fermés et la cohorte | **durci ici** : le code est suivi du contrôle refusé ; empreinte des routines recalée le 10/12 après revue |
 | `contrat-v11-sql-proof.mjs` (preuve du draft contrat v1.1) | md5 de 29 tables et 52 fonctions, dont `auth.users`, `storage.buckets`, `storage.objects` ; absence de `storage.prefixes` | **refuse aujourd'hui**, observé le 10/12 dans #1220 : sept objets en écart, dont quatre gérés par la plateforme | `catalogue_divergent`, sans nom d'objet | durcissement écrit dans #1220, **non livrable seul** (voir plus bas) |
 | `paiements-staging-installed.mjs` | sha256 des sept migrations PR1063 et leurs `statements` | ne casse pas (registre restauré tel quel) | inerte : imprimait « unrecognized » sans lire le staging | **réécrit ici** : `PAIEMENTS_INSTALLED_*` et état par version |
 | `check-staging-migration-base.mjs` | aucune empreinte : compare le registre aux fichiers de la base | ne casse pas | codes propres | rien à faire |
@@ -59,9 +59,24 @@ Les clés sont des noms fixes du script. Une valeur lue n'est publiée que sous
 une forme fixe : empreinte md5 du catalogue (de même nature que les épinglages,
 déjà publics), compteur ou booléen. Les empreintes des files d'attente et des
 notifications, qui résument des lignes, ne sont jamais publiées : seule leur
-forme est jugée. Le verrou ne change pas : aucun réépinglage automatique, et la
-prochaine migration appliquée au staging sera refusée jusqu'à une nouvelle
-revue, cette fois en disant laquelle des trois empreintes a bougé.
+forme est jugée. Aucun réépinglage automatique : la prochaine migration
+appliquée au staging est refusée jusqu'à une nouvelle revue, cette fois en
+disant laquelle des trois empreintes a bougé.
+
+**Premier usage réel, le 10 décembre.** Pendant la revue de ce lot, le
+bootstrap d'une autre PR a appliqué au staging la migration de main
+`20261128150000`. Le témoin a refusé en nommant la seule empreinte des
+routines (run `48540988544`). La revue et le recalage sont dans
+`docs/recettes/2026-10-16-catalogue-fixture-connect.md`, « Recalage du
+10 décembre 2026 » : une migration de main, quatre routines, aucun trigger ;
+provenance tracée par les journaux de CI entre deux lectures du témoin, sans
+reconstruction.
+
+Ce que cet épisode montre : ce verrou ne casse pas seulement à une
+restauration. L'empreinte des routines change à chaque migration qui ajoute,
+redéfinit ou change les droits d'une fonction de `public` ou de `private`, et
+le témoin ne tourne que sur les PR qui touchent ses fichiers. Entre deux, le
+verrou se périme sans que rien ne le signale.
 
 ### La preuve du draft contrat v1.1
 
@@ -124,7 +139,7 @@ silence, elle fera refuser leur prochaine exécution manuelle.
 | `connect-test-fixture.mjs`, `connect-test-fixture-ci.mjs`, `auth-test-frontend-ci.mjs`, `stripe-test-provider-actors.mjs`, `f1-cloud-*.mjs` | versions de fonctions Edge, catalogue | contrats fermés (`ready: false`, refus avant toute lecture) | à revoir à la réouverture : les versions Edge épinglées auront bougé |
 | `prove-candidatures-rollback.mjs`, `recette-candidatures-staging.mjs` (workflow `load-tests`) | catalogue D2 | recette manuelle récurrente | `CATALOGUE_DIVERGENT` sans nom d'objet ; le parcours frontend finit par une phrase sans code |
 | `prepare-dashboard-fixture.mjs` | empreintes de la fixture | préparation manuelle | « Requête staging refusée (HTTP …) », sans code |
-| `prepare-load-fixtures.mjs`, `diagnose-load-fixtures.mjs` (workflow `load-tests`) | empreintes de leurs fixtures | préparation manuelle des tests de charge | non relu en détail |
+| `prepare-load-fixtures.mjs`, `diagnose-load-fixtures.mjs` (workflow `load-tests`) | md5 de la définition de trois fonctions de `public` (la recherche publique, deux fonctions de trigger) : une migration les casse, une restauration non | préparation manuelle des tests de charge | exceptions SQL en clair, sans code fixe |
 | `invoice-emails-staging-test.mjs` | version de déploiement | aucun workflow ne le lance | code propre (`DEPLOYMENT_DRIFT`) |
 | `allouer-capacite-sms-signature-staging.mjs`, `psc-staging-diagnostic.mjs` | aucune empreinte de déploiement | manuel | codes propres |
 
@@ -140,7 +155,10 @@ ces recettes sont reprises. Elles ne bloquent aucune PR.
    l'empreinte du code (précédent #1216).
 3. Empreinte `triggers` ou `columns` changée : tracer la provenance des objets
    ajoutés avant tout recalage (précédent
-   `docs/recettes/2026-12-09-recalage-catalogue-connect.sql`).
+   `docs/recettes/2026-12-09-recalage-catalogue-connect.sql`). Empreinte
+   `routines` seule changée : chercher d'abord la migration de main appliquée
+   par un bootstrap depuis le dernier passage vert du témoin (précédent du
+   10 décembre, même document).
 4. `PAIEMENTS_INSTALLED_MIGRATIONS_ABSENTES` ou `…_STATEMENTS_CHANGED` : le
    registre n'a pas été restauré tel quel. Ne rien rejouer avant d'avoir compris.
    La garde précède le bootstrap et le bloque : sur un staging reconstruit sans
