@@ -583,8 +583,8 @@ recalage. Trois seulement ont atteint le staging avant le refus :
 
 | Migration (PR) | Appliquée au staging | Routines (`public`) | Triggers | Colonnes |
 | --- | --- | --- | --- | --- |
-| `20261210110000_notifications_depot_contrat_et_relance_facture` (#1223) | 14:27 UTC | 2 ajoutées : `dec_notifier_depot_contrat_travail()` (EXECUTE à `service_role` seul) et `fn_admin_notifier_relance_facture(uuid)` (EXECUTE à `authenticated` et `service_role`) ; `fn_creer_notification` non modifiée (corps vérifié au préflight, aucun droit changé) | 1 ajouté : `trg_notifier_depot_contrat_travail`, AFTER INSERT sur `public.contrats_travail_missions` | aucune ; la contrainte `notifications_type_check` change, elle n'entre pas dans l'empreinte |
-| `20261210200000_contrat_service_v101_assiette_commission` (#1225) | 16:24 UTC | 1 redéfinie : `fn_signer_contrat_service(text,text,text,text,text)`, droits réaffirmés à l'identique | aucun | aucune |
+| `20261210110000_notifications_depot_contrat_et_relance_facture` (#1223) | 14:27 UTC | 2 ajoutées : `dec_notifier_depot_contrat_travail()` (EXECUTE accordé à `service_role` seul, propriétaire mis à part) et `fn_admin_notifier_relance_facture(uuid)` (EXECUTE à `authenticated` et `service_role`) ; `fn_creer_notification` non modifiée (corps vérifié au préflight, aucun droit changé) | 1 ajouté : `trg_notifier_depot_contrat_travail`, AFTER INSERT sur `public.contrats_travail_missions` | aucune ; la contrainte `notifications_type_check` change, elle n'entre pas dans l'empreinte |
+| `20261210200000_contrat_service_v101_assiette_commission` (#1225) | 16:24 UTC | 1 redéfinie : `fn_signer_contrat_service(text,text,text,text,text)`, droits réaffirmés par la migration (REVOKE sur PUBLIC et `anon`, GRANT à `authenticated` et `service_role`) ; sa post-condition contrôle `anon`, `authenticated` et PUBLIC, pas l'ACL exacte du staging | aucun | aucune |
 | `20261210200100_article_aide_commission_assiette` (#1225) | 16:24 UTC | aucune (données seulement ; sur le staging, article absent : rien n'est écrit) | aucun | aucune |
 | `20261210210000_commission_mission_sans_plafond_generique` (#1227) | **non appliquée** | (3 redéfinitions, hors de ce verrou) | aucun | aucune |
 
@@ -601,7 +601,7 @@ ensuite, avant le refus (runs `48599925954` et `48600227531`, PR #1226), ne
 portaient pas de migration : leur étape de synchronisation est sautée. Le
 verrou posé ici ne la contient donc pas. Le premier bootstrap qui l'appliquera
 périmera de nouveau l'empreinte des routines (trois fonctions de `public`
-redéfinies, aucun trigger, aucune colonne).
+redéfinies, aucun trigger créé ni modifié, aucune colonne).
 
 Effet sur le seed : aucun attendu. Le trigger ajouté ne se déclenche qu'à
 l'insertion d'un contrat de travail de mission ; le seed n'en insère pas. Les
@@ -664,4 +664,9 @@ valeurs lues dans le journal de 17:15. Les colonnes ne changent pas.
   migration. Le témoin refusera alors les routines seules. La revue suivante
   partira de ce tableau : trois redéfinitions attendues
   (`fn_calculer_financier_mission()`, `dec_calculer_commission()`,
-  `fn_trg_escrow_creer_a_confirmation()`), aucun trigger, aucune colonne.
+  `fn_trg_escrow_creer_a_confirmation()`), aucun trigger créé ni modifié,
+  aucune colonne. Ces trois fonctions sont les corps de triggers de
+  `missions` (`zzzz_calculer_financier`, `dec_mission_zz_commission`,
+  `trg_escrow_creer_a_confirmation`), et le seed insère puis met à jour une
+  mission (`scripts/ci/connect-test-fixture-prepare.sql`) : l'effet sur le
+  seed devra être établi par cette revue, il ne peut pas être présumé nul.

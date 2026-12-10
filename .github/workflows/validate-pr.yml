@@ -789,7 +789,7 @@ jobs:
             test "${MIGRATIONS[0]}" = 'supabase/migrations/20261001201055_reserver_remboursement_connect_avant_transfert.sql'
             MIGRATIONS=()
           fi
-          # Les 71 suites ci-dessous sont exécutées sur staging, sous SAVEPOINT/ROLLBACK.
+          # Les 72 suites ci-dessous sont exécutées sur staging, sous SAVEPOINT/ROLLBACK.
           SQL_TESTS=(
             tests/admin/security/admin-launch-access-guard.test.sql
             tests/admin/security/admin-document-moderation-hardening.test.sql
