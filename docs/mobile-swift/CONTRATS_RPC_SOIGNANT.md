@@ -327,7 +327,7 @@ CREATE OR REPLACE FUNCTION "public"."fn_dashboard_soignant_complet"() RETURNS "j
        `p_candidature_id`, ou candidature qui n'est pas `PROPOSEE`, au soignant et pour cette mission.
   - **Réponses des délégués**, renvoyées telles quelles une fois les contrôles passés : `POSTULER` →
     `fn_postuler_mission_rate_limited` (l.48626) → `fn_postuler_mission` (l.48347) ; `ACCEPTER` →
-    `fn_accepter_mission` (l.5297) → `fn_finaliser_attribution_mission` (l.37145) ; `PROPOSITION` →
+    `fn_accepter_mission` (l.5354) → `fn_finaliser_attribution_mission` (l.37145) ; `PROPOSITION` →
     `fn_repondre_proposition(p_candidature_id, true)` (l.54035) → `fn_finaliser_attribution_mission`. Hors
     succès, **aucune ne porte de clé `success`** : le décodeur les discrimine par clés, dans l'ordre normatif
     du `LOT1_PLAN.md` §2.4 (`choix_requis` → `code` → `documents_requis_pour` avec `error` → `success:true` →
@@ -359,7 +359,7 @@ CREATE OR REPLACE FUNCTION "public"."fn_dashboard_soignant_complet"() RETURNS "j
         **HTTP 200**, pas en 429 (l.48550 ; 20 candidatures/h, consommé même en `choix_requis`) ;
         `'Vous avez déjà postulé à cette mission'` (l.48440) ; profession incompatible ; exclusion
         (`'Accès refusé.'`, `'Accès refusé pour cette mission.'`) ; `'Cette mission nécessite une candidature'`
-        (`fn_accepter_mission`) ; `"Cette mission n'est plus disponible"` (sans point, l.5308 et l.37171) et
+        (`fn_accepter_mission`) ; `"Cette mission n'est plus disponible"` (sans point, l.5365 et l.37171) et
         `"Cette mission vient d'être attribuée."` (l.37293), seules exceptions à cette règle : `.missionDejaAttribuee(message:)` ; refus de `fn_resoudre_contrat_mission` hors `choix_requis` ; refus de `fn_repondre_proposition`
         (`'Cette proposition a expiré'`, `'Cette proposition n’est plus en attente'`, …).
     14. Exceptions PostgREST, lues sur `PostgrestError.message` **avant** `SupabaseErrorMapping.map` (qui ne
@@ -544,7 +544,7 @@ CREATE OR REPLACE FUNCTION "public"."fn_etat_pointage_mission"("p_mission_id" "u
   le code. Garde `tests/node/check-rpc-contracts.node.mjs` (aucun retour à `CASE WHEN v_is_etab`).
 - **est_etab vaut null pour tout compte sans établissement (soignant assigné compris), jamais false ; non décodé côté soignant.**
   `v_is_etab := est_admin() OR v_mission.etablissement_id = mon_etablissement_id()` (l.35904) : `est_admin()` rend
-  un booléen non nul (`est_admin_valide`, `COALESCE(EXISTS …)`, l.5029), `mon_etablissement_id()` vaut NULL hors
+  un booléen non nul (`est_admin_valide`, `COALESCE(EXISTS …)`, l.5086), `mon_etablissement_id()` vaut NULL hors
   établissement (l.67870), donc `false OR NULL` = NULL, renvoyé tel quel (`'est_etab', v_is_etab`, l.35936) : JSON
   `null`. Depuis B5b, un compte d'un **autre** établissement est refusé (« Accès interdit ») sauf s'il est
   lui-même le soignant assigné. `est_etab` n'est jamais décodé côté soignant (à défaut, `Bool?` ignoré) : un

@@ -322,7 +322,7 @@ public actor DemoCandidatureGateway: CandidaturePort {
         return .confirmed(candidatureId: id, contratId: nil)
     }
 
-    /// URGENCE (T11) dans l'ordre de `fn_accepter_mission_urgence` (l.5322-5388) : mission urgente, contrat résolu SANS
+    /// URGENCE (T11) dans l'ordre de `fn_accepter_mission_urgence` (l.5379-5445) : mission urgente, contrat résolu SANS
     /// choix (`p_choix_contrat` ignoré : `choix_requis` jamais rejouable ici), doublon, puis candidature
     /// `EN_ATTENTE_VALIDATION_ETAB` relue dans l'acteur.
     private func accepterUrgence(_ mission: MissionRecord, context: MissionReadContext) throws -> CandidatureOutcome {
