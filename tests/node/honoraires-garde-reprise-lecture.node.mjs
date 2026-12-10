@@ -32,9 +32,22 @@ test('la lecture couvre les objets non versionnés et ceux du script, pour les c
   for (const nom of ['fn_honoraires_test_reprise_unique', 'fn_honoraires_test_immutable', 'fn_demande_honoraires_recette']) {
     assert.ok(sansCommentaires(lecture).includes(`'${nom}'`), nom);
   }
-  for (const lecteur of ['pg_get_functiondef', 'pg_get_triggerdef', 'pg_get_indexdef', 'pg_get_constraintdef']) {
+  for (const lecteur of ['pg_get_functiondef', 'pg_get_triggerdef', 'pg_get_indexdef', 'pg_get_constraintdef', 'pg_get_expr(o.polqual', 'pg_get_expr(o.polwithcheck']) {
     assert.ok(lecture.includes(lecteur), lecteur);
   }
+  // Une fonction d'aide au nom inconnu ne doit pas échapper à la lecture : motif de nom et fonctions des triggers de la table.
+  const sql = sansCommentaires(lecture);
+  assert.match(sql, /strpos\(p\.proname, 'honoraires_test'\) > 0/);
+  assert.match(sql, /p\.oid IN \(SELECT t\.tgfoid FROM pg_trigger t\s+WHERE t\.tgrelid = 'private\.honoraires_test_capacities'::regclass AND NOT t\.tgisinternal\)/);
+});
+
+test('hors staging, la lecture ne rend aucune définition', () => {
+  const sql = sansCommentaires(lecture).trim();
+  // Le booléen du projet commande tout le résultat : un seul objet de refus sinon.
+  assert.match(sql, /SELECT jsonb_pretty\(CASE WHEN projet\.staging IS NOT TRUE THEN jsonb_build_object\('refus', 'LECTURE_HORS_STAGING'\)\s+ELSE jsonb_build_object\(/);
+  assert.match(sql, /\) END\) AS garde_reprise_honoraires\s+FROM projet;\s+ROLLBACK;$/);
+  assert.equal(sql.match(/\bCASE WHEN projet\.staging\b/g).length, 1);
+  assert.ok(sql.indexOf('pg_get_functiondef') > sql.indexOf('ELSE jsonb_build_object('));
 });
 
 test('tant que la définition n’a pas été lue, le script et le banc ne la contiennent pas et la doc dit l’écart', () => {

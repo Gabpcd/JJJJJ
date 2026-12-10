@@ -8,6 +8,9 @@
 // appliquée ; sans statements, un rejeu du registre la passerait sous silence.
 // Aucun bootstrap, rejeu, repair ni réépinglage automatique. Le journal reçoit un code fixe
 // et un état par version ; jamais le SQL lu, un jeton ou une réponse brute.
+// La garde précède le bootstrap : sur un staging reconstruit sans ces sept lignes, elle refuse
+// (MIGRATIONS_ABSENTES) et le bootstrap ne les rejoue pas. C'est voulu : la sortie est une
+// remise à niveau du staging par un opérateur, pas une relance de la PR.
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
@@ -129,8 +132,10 @@ export async function verifier({ env, sources, head, fetcher = fetch }) {
   if (!response?.ok || response.redirected) {
     return refus('READ_FAILED', { http: Number.isInteger(response?.status) ? response.status : null });
   }
+  // Corps reçu mais pas du JSON : forme. Corps interrompu (délai, connexion) : lecture.
   let rows;
-  try { rows = await response.json(); } catch { return refus('RESPONSE_SHAPE'); }
+  try { rows = await response.json(); }
+  catch (error) { return error instanceof SyntaxError ? refus('RESPONSE_SHAPE') : refus('READ_FAILED', { lecture: 'CORPS' }); }
   return examinerRegistre(rows, sources);
 }
 

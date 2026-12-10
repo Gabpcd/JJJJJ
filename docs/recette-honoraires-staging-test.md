@@ -108,14 +108,28 @@ Ce que le recalage permet de déduire, à confirmer par la lecture ci-dessous :
 ### Lecture à faire
 
 `docs/recettes/2026-12-10-lecture-garde-reprise-honoraires.sql` lit, en une
-transaction `READ ONLY` annulée, la définition, le propriétaire, les droits et
-l'empreinte md5 des trois fonctions de la recette, puis tous les triggers,
-index, contraintes et colonnes de la table, sa RLS, ses droits et son nombre de
-lignes. Elle ne lit aucune ligne et ne rend du Vault qu'un booléen (le projet
-est bien le staging). Elle a été exécutée sur un PostgreSQL local jetable
-(PGlite 0.6.3, PostgreSQL 19.0) monté avec la table versionnée : forme du
-résultat conforme, écriture refusée dans la transaction (`25006`), aucune
-transaction laissée ouverte. Elle n'a pas été exécutée sur le staging.
+transaction `READ ONLY` annulée :
+
+- la définition, le propriétaire, les droits et l'empreinte md5 des fonctions de
+  la recette : les trois connues, toute fonction de `public` ou `private` dont
+  le nom contient `honoraires_test`, et toute fonction appelée par un trigger de
+  la table (une fonction d'aide au nom inconnu n'échappe donc pas à la lecture) ;
+- tous les triggers, index, contraintes, colonnes et policies de la table, sa
+  RLS, ses droits et son nombre de lignes.
+
+Elle ne lit aucune ligne et ne rend du Vault qu'un booléen (le projet est bien
+le staging). Hors staging elle ne rend aucune définition :
+`{"refus": "LECTURE_HORS_STAGING"}`, ou une erreur si la table n'existe pas.
+
+Elle a été exécutée sur un PostgreSQL local jetable (PGlite 0.6.3,
+PostgreSQL 19.0) monté avec des objets factices : forme du résultat conforme,
+refus hors staging, écriture refusée dans la transaction (`25006`), aucune
+transaction laissée ouverte. **Elle n'a pas été exécutée sur le staging**, ni
+essayée dans l'éditeur SQL du tableau de bord.
+
+Limite : elle ne voit que ce qui touche la table ou porte ce motif de nom. Un
+objet de la garde posé ailleurs sous un autre nom lui échapperait ; le relevé
+du 9 décembre n'en montre pas.
 
 À lancer dans l'éditeur SQL du projet `mejpriaetwgtcstbgfid` par une personne
 qui y a accès, sans rien modifier.

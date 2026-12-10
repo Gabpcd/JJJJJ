@@ -10,19 +10,28 @@
 -- Elle ne doit pas être reconstituée de mémoire. Cette requête la lit telle qu'elle est.
 --
 -- Rend un seul objet JSON : la confirmation du projet (un booléen, jamais une valeur du Vault) ;
--- la définition, le propriétaire, les droits et l'empreinte md5 de chaque fonction
--- de la recette ; tous les triggers, index et contraintes de private.honoraires_test_capacities ;
--- ses colonnes ; son propriétaire, sa RLS et ses droits ; son nombre de lignes (aucune ligne lue).
+-- la définition, le propriétaire, les droits et l'empreinte md5 de chaque fonction de la
+-- recette (les trois connues, toute fonction de public ou private dont le nom contient
+-- « honoraires_test », et toute fonction appelée par un trigger de la table) ; tous les triggers,
+-- index, contraintes et policies de private.honoraires_test_capacities ; ses colonnes ; son
+-- propriétaire, sa RLS et ses droits ; son nombre de lignes (aucune ligne lue).
 -- Les objets déjà versionnés dans scripts/ci/honoraires-staging-test.sql sont lus aussi, pour
 -- comparer le staging au script d'un seul coup d'œil.
+--
+-- Hors staging, elle ne rend aucune définition : {"refus": "LECTURE_HORS_STAGING"} si le projet
+-- n'est pas le staging, ou une erreur si la table de la recette n'existe pas.
 --
 -- Avant de versionner le résultat : relire chaque corps (le dépôt est public), puis suivre la
 -- procédure de la section citée. Ne rien écrire sur le staging depuis cette lecture.
 BEGIN READ ONLY;
-SELECT jsonb_pretty(jsonb_build_object(
+WITH projet AS (
+  SELECT count(*) = 1 AND bool_and(decrypted_secret = 'https://mejpriaetwgtcstbgfid.supabase.co') AS staging
+  FROM vault.decrypted_secrets WHERE name = 'supabase_url'
+)
+SELECT jsonb_pretty(CASE WHEN projet.staging IS NOT TRUE THEN jsonb_build_object('refus', 'LECTURE_HORS_STAGING')
+ELSE jsonb_build_object(
   'lecture_seule', current_setting('transaction_read_only') = 'on',
-  'projet_staging', (SELECT count(*) = 1 AND bool_and(decrypted_secret = 'https://mejpriaetwgtcstbgfid.supabase.co')
-                     FROM vault.decrypted_secrets WHERE name = 'supabase_url'),
+  'projet_staging', projet.staging,
   'fonctions', (
     SELECT coalesce(jsonb_agg(jsonb_build_object(
       'signature', p.oid::regprocedure::text,
@@ -38,6 +47,9 @@ SELECT jsonb_pretty(jsonb_build_object(
       ('private', 'fn_honoraires_test_reprise_unique'),
       ('private', 'fn_honoraires_test_immutable'),
       ('public', 'fn_demande_honoraires_recette'))
+      OR (n.nspname IN ('public', 'private') AND strpos(p.proname, 'honoraires_test') > 0)
+      OR p.oid IN (SELECT t.tgfoid FROM pg_trigger t
+                   WHERE t.tgrelid = 'private.honoraires_test_capacities'::regclass AND NOT t.tgisinternal)
   ),
   'triggers', (
     SELECT coalesce(jsonb_agg(jsonb_build_object(
@@ -82,9 +94,18 @@ SELECT jsonb_pretty(jsonb_build_object(
       'rls', c.relrowsecurity,
       'rls_forcee', c.relforcerowsecurity,
       'acl', coalesce(c.relacl::text, ''),
-      'policies', (SELECT count(*) FROM pg_policy WHERE polrelid = c.oid))
+      'policies', (SELECT coalesce(jsonb_agg(jsonb_build_object(
+          'nom', o.polname,
+          'commande', o.polcmd::text,
+          'permissive', o.polpermissive,
+          'roles', (SELECT coalesce(jsonb_agg(x.nom ORDER BY x.nom), '[]'::jsonb)
+                    FROM (SELECT CASE WHEN r = 0 THEN 'public' ELSE pg_get_userbyid(r) END AS nom FROM unnest(o.polroles) AS r) x),
+          'using', pg_get_expr(o.polqual, o.polrelid),
+          'with_check', pg_get_expr(o.polwithcheck, o.polrelid)
+        ) ORDER BY o.polname), '[]'::jsonb) FROM pg_policy o WHERE o.polrelid = c.oid))
     FROM pg_class c WHERE c.oid = 'private.honoraires_test_capacities'::regclass
   ),
   'lignes', (SELECT count(*) FROM private.honoraires_test_capacities)
-)) AS garde_reprise_honoraires;
+) END) AS garde_reprise_honoraires
+FROM projet;
 ROLLBACK;

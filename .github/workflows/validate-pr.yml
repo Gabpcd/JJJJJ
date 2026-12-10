@@ -765,6 +765,8 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HAS_MIGRATIONS: ${{ steps.migration_scope.outputs.has_migrations }}
           CONNECT_INSTALLATION_MODE: ${{ steps.connect_installation.outputs.mode }}
+          # Lue par connect-staging-installed-proof.mjs (mode regressions) plus bas.
+          CANDIDATE_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           if [ -z "$STAGING_SUPABASE_ACCESS_TOKEN" ] || [ -z "$STAGING_SUPABASE_PROJECT_REF" ] || [ -z "$BASE_SHA" ]; then

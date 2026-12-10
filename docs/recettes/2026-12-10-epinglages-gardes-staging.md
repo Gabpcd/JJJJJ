@@ -39,9 +39,10 @@ sur le staging en dehors des jobs de CI.
 |---|---|---|---|---|
 | `staging-delete-account-safety.mjs` (workflow `staging-comptes`) | version, identifiant et empreinte de `delete-account`, catalogue | **casse**, observé le 9/12 | anonyme | fait par #1216 : `DELETE_ACCOUNT_SAFETY_*` et diagnostic par champ |
 | `connect-test-fixture-rollback.mjs` (témoin du seed Connect) | trois md5 : routines de `public` et `private` ; triggers et colonnes de `public`, `private`, `auth`, `storage` | **casse**, observé le 9/12 (run `48159576988`) | `STAGING_PREFLIGHT_REFUSED`, le même code pour les trois épinglages, les canaux fermés et la cohorte | **durci ici** : le code est suivi du contrôle refusé |
-| `contrat-v11-sql-proof.mjs` (preuve du draft contrat v1.1) | md5 de 29 tables et 52 fonctions, dont `auth.users`, `storage.buckets`, `storage.objects` ; absence de `storage.prefixes` | **casse** (déduit : le catalogue couvre `storage` ; état réel à lire dans #1220) | `catalogue_divergent`, sans nom d'objet | durcissement écrit dans #1220, **non livrable seul** (voir plus bas) |
+| `contrat-v11-sql-proof.mjs` (preuve du draft contrat v1.1) | md5 de 29 tables et 52 fonctions, dont `auth.users`, `storage.buckets`, `storage.objects` ; absence de `storage.prefixes` | **refuse aujourd'hui**, observé le 10/12 dans #1220 : sept objets en écart, dont quatre gérés par la plateforme | `catalogue_divergent`, sans nom d'objet | durcissement écrit dans #1220, **non livrable seul** (voir plus bas) |
 | `paiements-staging-installed.mjs` | sha256 des sept migrations PR1063 et leurs `statements` | ne casse pas (registre restauré tel quel) | inerte : imprimait « unrecognized » sans lire le staging | **réécrit ici** : `PAIEMENTS_INSTALLED_*` et état par version |
 | `check-staging-migration-base.mjs` | aucune empreinte : compare le registre aux fichiers de la base | ne casse pas | codes propres | rien à faire |
+| `reconcile-staging-litige-base.mjs` (bootstrap de toute PR avec migration) | md5 du corps d'une fonction de `public` | ne casse pas ; bouge par migration | phrase en clair, sans code fixe | rien à faire ici |
 | `paiements-catalogue.mjs`, `numerotation-catalogue.mjs`, `push-candidatures-catalogue.mjs`, `suppression-historique-catalogue.mjs`, `diagnostic-financier-catalogue.mjs` | aucun littéral : état « avant » et « après » du même job | ne casse pas | codes propres (`…_CATALOGUE_MODIFIE`…) | rien à faire |
 | F1, étape en ligne de `validate-pr.yml` (PR qui touche la recette F1) | md5 d'une fonction applicative | ne casse pas ; bouge par migration | `jq -e` sans code : échec sans cause | suite proposée, hors restauration |
 
@@ -72,21 +73,35 @@ n'avait pas tourné depuis.
 
 Le même durcissement (noms des objets en écart, valeurs de forme fixe) est
 écrit et testé dans #1220. Il ne peut pas être livré seul : modifier le script
-déclenche la preuve réelle, dans un contrôle requis. Si le catalogue du
-2 octobre ne correspond plus au staging, cette preuve refuse et la PR ne peut
-pas passer sans reprise du lot contrat v1.1 : revue des objets en écart, puis
-recalage du catalogue attendu. #1220 est ouverte en brouillon pour observer cet
-état, que rien n'avait établi ; le résultat y est consigné. Elle ne doit pas
+déclenche la preuve réelle, dans un contrôle requis.
+
+**Observé le 10 décembre** (job « Migrations + sécurité SQL » de #1220, run
+`48533015297`) : la preuve refuse au préflight, avant toute transaction, et le
+nouveau diagnostic nomme sept objets en écart.
+
+- Gérés par la plateforme : les tables `storage.buckets` et `storage.objects`,
+  les fonctions `extensions.pgrst_ddl_watch()` et `extensions.pgrst_drop_watch()`.
+- Applicatifs, modifiés par des migrations de main depuis le 2 octobre : les
+  tables `public.soignants` et `public.journaux_audit`, la fonction
+  `public.fn_supprimer_mon_compte_etablissement()`.
+
+`auth.users` et l'absence de `storage.prefixes` n'ont pas bougé. Le journal ne
+dit pas si les quatre objets de la plateforme ont changé à la restauration ou
+avant : la preuve n'avait pas tourné depuis octobre.
+
+#1220 reste donc en brouillon. Elle ne peut passer qu'avec la reprise du lot
+contrat v1.1 : revue de ces sept objets, vérification que le draft s'applique
+encore au schéma actuel, puis recalage du catalogue attendu. Elle ne doit pas
 être réépinglée pour passer.
 
 ### Conditions mortes
 
-Trois gardes de `validate-pr.yml` ne s'exécutent plus, pour la raison qui
+Quatre gardes de `validate-pr.yml` ne s'exécutent plus, pour la raison qui
 rendait inerte la garde du registre paiements : elles attendent une PR qui
 *ajoute* une migration déjà dans main.
 
-- `connect-staging-installed-proof.mjs` (`inspect`, `regressions`) et
-  `connect-staging-catalogue-proof.mjs` : migration
+- `connect-staging-admission-pg17.py`, `connect-staging-installed-proof.mjs`
+  (`inspect`, `regressions`) et `connect-staging-catalogue-proof.mjs` : migration
   `20261001201055_reserver_remboursement_connect_avant_transfert.sql` ;
 - `f1-heures-temoin-avant-migration.mjs` : migration
   `20261001102511_aligner_commissions_pieces_et_estimation.sql`.
@@ -103,11 +118,13 @@ silence, elle fera refuser leur prochaine exécution manuelle.
 
 | Garde | Ce qu'elle épingle | État | Refus |
 |---|---|---|---|
-| `refresh-generate-invoice-staging.mjs`, `align-staging-107.mjs` | version de `generate-invoice` | action unique déjà faite | code propre (`STAGING_VERSION_OR_JWT_DRIFT`) |
+| `refresh-generate-invoice-staging.mjs` | version de `generate-invoice` | action unique déjà faite | code propre (`STAGING_VERSION_OR_JWT_DRIFT`) |
+| `align-staging-107.mjs` (même workflow) | md5 de catalogue de son contrat (`align-staging-107.contract.json`) | action unique déjà faite | codes propres (`ALIGN_CATALOGUE_CHANGED`…) |
 | `connect-staging-closed.mjs`, `install-sms-staging-closed.mjs`, `resume-sms-staging-sql-only.mjs` | état d'installation d'un lot | actions uniques déjà faites | codes propres |
 | `connect-test-fixture.mjs`, `connect-test-fixture-ci.mjs`, `auth-test-frontend-ci.mjs`, `stripe-test-provider-actors.mjs`, `f1-cloud-*.mjs` | versions de fonctions Edge, catalogue | contrats fermés (`ready: false`, refus avant toute lecture) | à revoir à la réouverture : les versions Edge épinglées auront bougé |
 | `prove-candidatures-rollback.mjs`, `recette-candidatures-staging.mjs` (workflow `load-tests`) | catalogue D2 | recette manuelle récurrente | `CATALOGUE_DIVERGENT` sans nom d'objet ; le parcours frontend finit par une phrase sans code |
 | `prepare-dashboard-fixture.mjs` | empreintes de la fixture | préparation manuelle | « Requête staging refusée (HTTP …) », sans code |
+| `prepare-load-fixtures.mjs`, `diagnose-load-fixtures.mjs` (workflow `load-tests`) | empreintes de leurs fixtures | préparation manuelle des tests de charge | non relu en détail |
 | `invoice-emails-staging-test.mjs` | version de déploiement | aucun workflow ne le lance | code propre (`DEPLOYMENT_DRIFT`) |
 | `allouer-capacite-sms-signature-staging.mjs`, `psc-staging-diagnostic.mjs` | aucune empreinte de déploiement | manuel | codes propres |
 
@@ -126,3 +143,6 @@ ces recettes sont reprises. Elles ne bloquent aucune PR.
    `docs/recettes/2026-12-09-recalage-catalogue-connect.sql`).
 4. `PAIEMENTS_INSTALLED_MIGRATIONS_ABSENTES` ou `…_STATEMENTS_CHANGED` : le
    registre n'a pas été restauré tel quel. Ne rien rejouer avant d'avoir compris.
+   La garde précède le bootstrap et le bloque : sur un staging reconstruit sans
+   ces sept lignes, relancer la PR ne sert à rien. La sortie est une remise à
+   niveau du staging par un opérateur, par un chemin revu.

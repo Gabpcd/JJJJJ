@@ -163,7 +163,12 @@ test('lecture refusée : statut HTTP seul publié, jamais le message du transpor
     { code: 'PAIEMENTS_INSTALLED_READ_FAILED', diagnostic: { http: null } });
   assert.deepEqual(await verifier({ ...args, fetcher: async () => { throw new Error(`échec avec ${env.STAGING_SUPABASE_ACCESS_TOKEN}`); } }),
     { code: 'PAIEMENTS_INSTALLED_READ_FAILED', diagnostic: { lecture: 'RESEAU' } });
-  assert.deepEqual(await verifier({ ...args, fetcher: async () => ({ ok: true, redirected: false, json: async () => { throw new Error('corps illisible'); } }) }),
+  // Corps interrompu (délai, connexion coupée) : une lecture refusée, pas une réponse de mauvaise forme.
+  for (const interruption of [new Error(`corps interrompu ${env.STAGING_SUPABASE_ACCESS_TOKEN}`), new DOMException('délai', 'TimeoutError')]) {
+    assert.deepEqual(await verifier({ ...args, fetcher: async () => ({ ok: true, redirected: false, json: async () => { throw interruption; } }) }),
+      { code: 'PAIEMENTS_INSTALLED_READ_FAILED', diagnostic: { lecture: 'CORPS' } });
+  }
+  assert.deepEqual(await verifier({ ...args, fetcher: async () => ({ ok: true, redirected: false, json: async () => JSON.parse('<html>') }) }),
     { code: 'PAIEMENTS_INSTALLED_RESPONSE_SHAPE' });
 });
 
@@ -202,6 +207,10 @@ test('workflow conserve les 72 suites et le bootstrap normal ; la garde du regis
   const scope = steps.find(s => s.id === 'migration_scope').run;
   assert.match(scope, /'scripts\/ci\/paiements-staging-installed\.mjs' \\\n\s+'tests\/node\/paiements-staging-installed\.node\.mjs'; then\n\s+echo "has_paiements_guard=false"/);
   const rollback = steps.find(s => s.name === 'Exécuter les migrations ajoutées et les régressions SQL sans persister');
+  // Le chemin Connect installé de cette étape lit encore CANDIDATE_SHA ; seules les variables de l'ancien mode paiements partent.
+  assert.match(rollback.run, /connect-staging-installed-proof\.mjs regressions/);
+  assert.equal(rollback.env.CANDIDATE_SHA, '${{ github.event.pull_request.head.sha }}');
+  assert.equal(rollback.env.PR_HEAD_REPOSITORY, undefined);
   assert.equal([...rollback.run.matchAll(/^\s+tests\/[^\s]+\.sql$/gm)].length, 72);
   assert.match(rollback.run, /^\s+tests\/security\/gardes-null-security-definer\.test\.sql$/m);
   assert.match(rollback.run, /^\s+tests\/non-regression\/sql\/contestation-paiement-soignant\.test\.sql$/m);
