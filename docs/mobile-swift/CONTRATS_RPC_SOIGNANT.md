@@ -2442,6 +2442,13 @@ CREATE OR REPLACE FUNCTION "public"."fn_generer_code_secours_mission"("p_mission
   définition live) : `REVOKE EXECUTE` à `PUBLIC`, `anon` et `authenticated`, corps inchangé, `service_role` et les
   appelants serveur conservés. Le web n'appelle plus la fonction : contestation retirée (doublon du trigger), alerte
   du pool d'urgence par `fn_alerter_pool_urgence`, relance du mandat par `fn_admin_relancer_mandat_facturation`.
+- **Insertions directes dans `notifications`, 10 décembre 2026** (B9, migration
+  `20261210110000_notifications_depot_contrat_et_relance_facture`) : `authenticated` n'a aucun droit `INSERT` sur
+  la table. Les deux écritures web qui échouaient en silence sont remplacées côté serveur : dépôt du contrat de
+  travail par le déclencheur `trg_notifier_depot_contrat_travail` (type `CONTRAT_TRAVAIL_DEPOSE`, destinataire lu
+  sur la mission), relance d'une facture impayée par `fn_admin_notifier_relance_facture` (`est_admin()`). Écriture
+  directe restante d'un client : marquer sa notification lue (`lue`, `lue_le`), bornée par la politique et deux
+  déclencheurs. Garde : `tests/node/notifications-ecritures-serveur-b9.node.mjs`.
 - **Garde** : `verifierExclusions` refuse son entrée dans `RPC_SUIVIES` ; la garde des littéraux Swift la signale ;
   la garde « `RPC_JAMAIS_SUIVIES` : `fn_creer_notification` » vérifie qu'aucun appel web ne revient et que le
   `REVOKE` est posé (migration, puis dump re-baseliné).

@@ -87,8 +87,11 @@ monté), `fn_admission_otp_signature_recette` (staging seul), `qr_codes_mission`
 monté), `calendar_events_sync` (page non routée), sans effet ; et l'écriture directe dans
 `notifications` (aucun droit INSERT pour `authenticated`) de `BlocContratTravailMission` (dépôt du
 contrat de travail : le soignant ne reçoit pas la notification dans l'application, l'e-mail part) et
-d'`AdminImpayees` (relance d'impayé : envoi affiché partiel). Ces deux derniers parcours sont cassés
-sur le site comme dans l'app ; suivi à ouvrir hors de la 1.0.9.
+d'`AdminImpayees` (relance d'impayé : envoi affiché partiel). Ces deux derniers parcours étaient cassés
+sur le site comme dans l'app. Corrigés le 10 décembre 2026 (B9, migration
+`20261210110000_notifications_depot_contrat_et_relance_facture`) : le dépôt du contrat notifie le soignant
+par un déclencheur serveur (`trg_notifier_depot_contrat_travail`, sans mise à jour de l'app), la relance
+passe par `fn_admin_notifier_relance_facture` ; aucun client n'insère plus dans `notifications`.
 
 ## 3. Les trois options
 

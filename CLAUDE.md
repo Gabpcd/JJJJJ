@@ -410,6 +410,10 @@ Stratégie, architecture et lots : `docs/SEO_STRATEGIE_ACQUISITION.md`. Règles 
    `authenticated`, qui pouvait écrire une notification arbitraire à n'importe qui). Une notification déclenchée
    par un client passe par une RPC bornée qui pose elle-même destinataire, texte et lien (modèles :
    `fn_alerter_pool_urgence`, `fn_admin_relancer_mandat_facturation`) ; jamais de `GRANT` de la primitive.
+   **Depuis le 10/12/2026, aucun client n'insère non plus dans la table** (`authenticated` n'a pas `INSERT` ; une
+   insertion directe échouait en silence) : dépôt du contrat de travail notifié par le déclencheur
+   `trg_notifier_depot_contrat_travail`, relance de facture par `fn_admin_notifier_relance_facture` (migration
+   `20261210110000`, garde `tests/node/notifications-ecritures-serveur-b9.node.mjs`).
 2. **Tout `cron.schedule` posé via MCP doit être recapturé en migration** (garde `pg_extension pg_cron` pour les branches preview) — le cron d'auto-validation 72h tournait en prod sans exister dans le repo : un rebuild l'aurait perdu, et l'« auto-72h » CGU §4.6 avec lui.
 
 **Pattern backend (incident 02/11/2026, CPU cron Edge)** : toute jointure sur

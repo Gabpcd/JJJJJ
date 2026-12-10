@@ -4,6 +4,7 @@ import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 import { BoutonY2K } from '@/components/y2k/BoutonY2K';
 import { verifierFichierDocument } from '@/lib/documentUpload';
+import { getEmailDeliveryStatus, type EmailDeliveryStatus } from '@/lib/adminEmailDelivery';
 import { creerUuidV4 } from '@/lib/uuid';
 import { toast } from 'sonner';
 
@@ -123,32 +124,28 @@ export function BlocContratTravailMission({
       if (wasReplace) {
         toast.success('Contrat de travail remplacé');
       } else {
-
-        // Notification + email soignant (best-effort)
+        // La notification du soignant est écrite par le serveur, dans la transaction
+        // du dépôt (déclencheur trg_notifier_depot_contrat_travail) : aucun compte
+        // n'insère dans notifications. Il ne reste ici que l'email, dont l'échec est dit.
+        let etatEmail: EmailDeliveryStatus = 'failed';
         try {
-          await supabase.from('notifications').insert({
-            destinataire_id: soignantAssigneId,
-            type_destinataire: 'SOIGNANT',
-            type: 'CONTRAT_GENERE',
-            titre: 'Contrat de travail déposé',
-            corps: 'Votre établissement a déposé votre contrat de travail pour cette mission.',
-            type_ressource: 'mission',
-            id_ressource: missionId,
-            lien: `/soignant/missions/${missionId}`,
-          });
-        } catch (e) { /* best-effort */ }
-
-        try {
-          await supabase.functions.invoke('send-email', {
+          const { data: emailData, error: emailErr } = await supabase.functions.invoke('send-email', {
             body: {
               type: 'CONTRAT_TRAVAIL_DEPOSE',
               destinataire_id: soignantAssigneId,
               data: { mission_id: missionId, lien: `https://jolene.app/soignant/missions/${missionId}` },
             },
           });
-        } catch (e) { /* best-effort */ }
+          etatEmail = getEmailDeliveryStatus(emailData, emailErr);
+        } catch (e) {
+          console.error('email dépôt contrat de travail', e);
+        }
 
-        toast.success('Contrat de travail déposé. Le soignant a été notifié.');
+        if (etatEmail === 'failed') {
+          toast.warning('Contrat de travail déposé. Le soignant a été notifié dans l’application, mais l’email n’a pas pu être envoyé.');
+        } else {
+          toast.success('Contrat de travail déposé. Le soignant a été notifié.');
+        }
       }
 
       // Refresh
