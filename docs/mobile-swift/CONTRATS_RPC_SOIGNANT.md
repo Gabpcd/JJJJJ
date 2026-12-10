@@ -1248,11 +1248,16 @@ CREATE OR REPLACE FUNCTION "public"."fn_modifier_favori_inscription"("p_mission_
 - **Usage** : comme `connexion()` et `deconnexion()` de `src/contexts/AuthContext.tsx`.
   - `p_action = 'CONNEXION'` après une connexion explicite (e-mail et mot de passe) dont le port d'auth a ouvert
     une session, que le rôle et le profil se lisent ensuite ou non. Jamais après une restauration de session, une
-    revalidation à la reprise, ni l'ouverture d'identité qui suit une inscription. Tâche non attendue, bornée à
+    revalidation à la reprise, ni la création de compte d'une inscription. Tâche non attendue, bornée à
     15 s, liée à l'epoch de l'identité : la connexion n'en dépend jamais.
+  - Deux écarts assumés avec le web : la tâche part au retour du contrôleur, donc après la lecture du rôle et du
+    profil (le web journalise juste après `signInWithPassword`) ; la connexion par mot de passe du compte rapide
+    (compte déjà existant) est journalisée, alors que le web ne la journalise pas
+    (`src/lib/inscriptionProgressive.ts`).
   - `p_action = 'DECONNEXION'` avant `SessionController.signOut()`, seulement si une identité est ouverte, lancée
     en même temps que la désactivation du token push et bornée comme elle à 2,5 s (D3 de `DECISIONS_LOT3.md`).
-    Jamais sur une fin de session subie (événement du SDK) ni sur la suppression de compte.
+    Sans token push enregistré, l'attente avant la révocation passe de zéro à cet aller-retour (2,5 s au plus hors
+    ligne). Jamais sur une fin de session subie (événement du SDK) ni sur la suppression de compte.
   - Best-effort : un refus, une erreur ou un délai dépassé ne change ni l'état, ni un message, ni la déconnexion ;
     rien n'est écrit dans les journaux de l'app.
   - L'IP et l'agent sont lus côté serveur dans `request.headers` : la fonction écrit `navigateur_acteur` depuis
@@ -1274,6 +1279,11 @@ CREATE OR REPLACE FUNCTION "public"."fn_audit_connexion"("p_action" "text") RETU
   `{success:true}` ; `{success:false}` quand l'INSERT dans `journaux_audit` échoue (exception avalée : jamais
   une erreur utilisateur, journalisée en DEBUG seulement). Ligne écrite : `type_ressource = 'session'`,
   `details = {horodatage, method:'email_password'}`, `type_acteur = COALESCE(mon_role(), 'SOIGNANT')`.
+- **Limite serveur connue** (revue B8 de #1221, m8 ; lue dans `supabase/schema/public.sql`, web compris) :
+  `mon_role()` rend `'INCONNU'`, jamais NULL, pour un compte sans `app_metadata.role` ; le `COALESCE` ne joue donc
+  pas, `journaux_audit_type_acteur_check` refuse `'INCONNU'` et l'exception est avalée (`{success:false}`). Un
+  compte sans rôle n'obtient aucune ligne. La corriger demande une migration d'une fonction `SECURITY DEFINER`
+  (catégorie B9) : hors de la PR de câblage, suivi dans `LOT7.md` §8.
 - **Preuve STAGING** : `journaux_audit` relu avec assertion **relative** (`n_avant + 1`, table immuable) sur
   `action = 'CONNEXION'` pour l'acteur du run (critère lot 1 amendé, `docs/PLAN_APP_NATIVE_SWIFT.md` §5).
 

@@ -31,13 +31,17 @@ import Combine
 /// - `signIn` dont le port d'auth a ouvert une session (`SessionController.Connexion`, que le rôle et le profil se
 ///   lisent ensuite ou non) → `AuditPort.connexion()` (`fn_audit_connexion('CONNEXION')`) puis, pour un soignant servi
 ///   (`.ready`), `AuditPort.activite()` (`fn_maj_activite_soignant()`), dans une tâche **non attendue**
-///   (`auditEnCours`) : la connexion n'en dépend jamais. Jamais d'activité pour un établissement (correction 12) ;
+///   (`auditEnCours`) : la connexion n'en dépend jamais. La tâche part au retour du contrôleur, donc après la lecture
+///   du rôle et du profil (le web, lui, journalise juste après `signInWithPassword`). Jamais d'activité pour un
+///   établissement (correction 12). Toute connexion par mot de passe passe par ici, y compris celle du compte rapide
+///   (`RootView.suivre`, issue `.connexion`), que le web ne journalise pas : écart assumé, c'est une connexion ;
 /// - restauration, revalidation, identité ouverte par l'inscription (`ouvrirIdentiteInscription`), session reçue du
-///   SDK : rien, comme le web (seule la connexion par mot de passe est journalisée) ;
+///   SDK : rien, comme le web ;
 /// - `signOut` avec une identité ouverte (espace prêt ou bloqué : JWT présent) → `AuditPort.deconnexion()`
 ///   (`fn_audit_connexion('DECONNEXION')`) AVANT la révocation, **en parallèle** de la désactivation du token push
 ///   (D3 de `DECISIONS_LOT3.md` : `async let`, jamais en série), bornée au même délai (`delaiAuditDeconnexion`,
-///   2,5 s) : la déconnexion n'attend jamais plus qu'avant ;
+///   2,5 s). L'attente avant la révocation reste donc bornée à 2,5 s ; sans token push enregistré (notifications
+///   refusées, espace établissement) elle était nulle et devient un aller-retour d'audit, 2,5 s au plus hors ligne ;
 /// - fin de session subie, suppression de compte (`signOutLocally`) : rien (JWT absent ou révoqué).
 /// Best-effort partout : chaque appel vérifie l'epoch juste avant de partir, toute erreur est avalée, rien n'est
 /// renvoyé, affiché ni écrit dans les journaux de l'app.
@@ -89,7 +93,8 @@ public final class SessionStore: ObservableObject {
     public let crashReporting: CrashReportingPort?
     /// Borne de l'audit `DECONNEXION` avant la révocation : celle de la désactivation du token push
     /// (`PushCoordinator.delaiDesactivation`, 2,5 s, D3), avec laquelle il part en parallèle — et non les 15 s de
-    /// `resolutionTimeout` : sur un réseau muet, « Se déconnecter » ne dure pas plus qu'avant l'audit.
+    /// `resolutionTimeout` : sur un réseau muet, « Se déconnecter » attend 2,5 s au plus avant la révocation, comme
+    /// c'était déjà le cas avec un token push enregistré (sans token, l'attente était nulle).
     public static let delaiAuditDeconnexion: TimeInterval = PushCoordinator.delaiDesactivation
     private let delaiAuditDeconnexionEffectif: TimeInterval
     /// Lot 3, T4 : enregistrement push lancé par le dernier `.ready` d'un nouvel epoch (preuves des tests).
@@ -368,7 +373,9 @@ public final class SessionStore: ObservableObject {
     /// Connexion explicite dont le port d'auth a ouvert une session : `CONNEXION`, puis l'activité pour un soignant
     /// servi (`.ready` ; le web la réserve au rôle SOIGNANT, et jamais pour un établissement). Tâche non attendue ;
     /// chaque appel est borné à `resolutionTimeout` et ne part que si l'epoch de la connexion est encore courant
-    /// (identité fermée ou remplacée entre-temps : le jeton ne serait plus celui de cette connexion).
+    /// (identité fermée ou remplacée entre-temps : le jeton ne serait plus celui de cette connexion). Cette garde est
+    /// la seule : le contrôleur rend l'epoch de la session ouverte même si une autre connexion l'a supplantée pendant
+    /// la lecture du rôle ou du profil (`testConnexionSupplanteePendantLaLectureDuRoleNeJournaliseRien`).
     private func lancerAuditConnexion(_ connexion: SessionController.Connexion) {
         guard let epoch = connexion.epochSessionOuverte else { return }
         let soignantServi: Bool

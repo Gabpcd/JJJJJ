@@ -168,19 +168,39 @@ lecture agrégée des journaux de la passerelle d'API de production sur une fen�
 (aucune donnée nominative relevée) : pour le client `jolene-ios/2.0.0`, une connexion par mot de
 passe aboutit, suivie des appels habituels (`fn_get_my_role`, `fn_upsert_token_push`,
 `fn_ecrire_audit_safe`) et d'aucune requête vers `fn_audit_connexion` ni `fn_maj_activite_soignant`.
-Le serveur n'est pas en cause : la fonction en production est `SECURITY DEFINER`, exécutable par
-`authenticated`, et `CONNEXION` / `DECONNEXION` figurent dans `journaux_audit_action_check`. Même
-cause, autre effet : `soignants.derniere_activite_le` n'est pas rafraîchi par l'app Swift.
+Le serveur n'est pas en cause pour un compte doté d'un rôle : la fonction en production est
+`SECURITY DEFINER`, exécutable par `authenticated`, et `CONNEXION` / `DECONNEXION` figurent dans
+`journaux_audit_action_check`. Limite du serveur, web compris, lue dans le schéma versionné : un
+compte sans rôle n'obtient aucune ligne (`mon_role()` rend `'INCONNU'`, que
+`journaux_audit_type_acteur_check` refuse ; l'exception est avalée). Même cause, autre effet :
+`soignants.derniere_activite_le` n'est pas rafraîchi par l'app Swift.
 
 Second constat : la fonction écrit `navigateur_acteur` depuis l'en-tête `User-Agent`, et l'app
 n'envoie `jolene-ios/<version>` que dans `X-Client-Info` (et dans le paramètre `p_navigateur` de
 `fn_ecrire_audit_safe`). Câblé seul, l'appel aurait donc écrit des lignes sous l'agent CFNetwork du
 système.
 
-Correctif (app Swift seule, aucune migration) : `SessionStore` journalise `CONNEXION` après une
-connexion explicite, puis l'activité d'un soignant servi, et `DECONNEXION` avant la révocation ;
-l'appel porte `User-Agent: jolene-ios/<version>`. La mesure ne commence qu'avec la première version
-de l'App Store qui embarque ce correctif : les sessions ouvertes sous 2.0.0 restent sans ligne.
+Correctif (app Swift seule, aucune migration, PR #1221) : `SessionStore` journalise `CONNEXION`
+après une connexion explicite, puis l'activité d'un soignant servi, et `DECONNEXION` avant la
+révocation ; l'appel porte `User-Agent: jolene-ios/<version>`. La mesure ne commence qu'avec la
+première version de l'App Store qui embarque ce correctif : les sessions ouvertes sous 2.0.0 restent
+sans ligne.
+
+État de la preuve (« livré ≠ mergé ») : tests unitaires et mutations seulement. Aucune écriture
+réelle n'a été observée, et un échec serait silencieux (toute erreur d'audit est avalée par
+construction, côté app comme côté serveur). **Condition avant la soumission de la version qui
+embarque le correctif** : un run de `ios-swift-staging.yml` sur son SHA, puis la relecture dans
+`journaux_audit` du projet STAGING. `StagingConnexionTests` se connecte par l'écran de connexion,
+relance l'app (session restaurée) et se déconnecte : chaque exécution du test doit laisser, pour
+l'identité de test, une ligne `CONNEXION` (une seule : la restauration n'en écrit pas) et une ligne
+`DECONNEXION`, toutes deux sous l'agent `jolene-ios/…`.
+
+Portée de l'activité : comme sur le web, `fn_maj_activite_soignant()` ne part qu'à la connexion par
+mot de passe. Une app native garde sa session bien plus longtemps qu'un navigateur : un soignant
+dont la session est restaurée sans nouvelle connexion sort du compteur à 7 jours
+(`fn_compteur_soignants_disponibles`) et du récapitulatif à 30 jours (`fn_email_recap_hebdo`), sauf
+changement de statut d'une de ses missions (`dec_mettre_a_jour_fiabilite`). Cet effet n'est donc
+corrigé qu'en partie (§8).
 
 ## 7. Vérifications du lot
 
@@ -196,11 +216,25 @@ procédure du §5.
 
 ## 8. Suivis hors lot
 
-- **Connexions de l'app Swift absentes de `journaux_audit`** (§6) : cause établie et correctif livré
-  le 10/12/2026 (l'appel n'était jamais émis). Reste à faire, après la mise en vente de la version
-  qui l'embarque : relire en production les lignes `CONNEXION` portant l'agent `jolene-ios/…`, puis
-  mesurer le taux de reconnexion et le crash-free, qui manquent pour démontrer le « cycle de
+- **Connexions de l'app Swift absentes de `journaux_audit`** (§6) : cause établie et correctif écrit
+  le 10/12/2026 (PR #1221 ; l'appel n'était jamais émis). Reste à faire, dans l'ordre : le run STAGING
+  et la relecture des lignes décrits au §6, avant la soumission ; puis, après la mise en vente de la
+  version qui l'embarque, relire en production les lignes `CONNEXION` portant l'agent `jolene-ios/…`
+  et mesurer le taux de reconnexion et le crash-free, qui manquent pour démontrer le « cycle de
   production stable » (§1).
+- **Suites de la revue B8 de #1221, hors de cette PR** :
+  - *Agent et numéro de version.* L'agent écrit vient de `JoleneCore.version`
+    (`ios-native/Packages/JoleneCore/Sources/JoleneCore/JoleneCore.swift`), que rien ne relie à
+    `MARKETING_VERSION` (`ios-native/Config/Base.xcconfig`) ni à `config/mobile-release.json` : sans
+    montée de cette constante, la version corrigée écrira encore `jolene-ios/2.0.0`. Cela ne fausse
+    pas la mesure (2.0.0 n'émet aucune ligne), mais l'agent ne dira pas la version. À relier par une
+    garde (`scripts/check-mobile-build-alignment.mjs`) lors de la prochaine montée de version.
+  - *Compte sans rôle.* `fn_audit_connexion` n'écrit rien pour un compte sans `app_metadata.role`
+    (§6), sur le web comme dans l'app. Correction côté serveur : migration d'une fonction
+    `SECURITY DEFINER`, catégorie B9, à partir de la définition en production.
+  - *Activité d'une session restaurée.* Rafraîchir `derniere_activite_le` à la reprise d'une session
+    native (§6, « Portée de l'activité ») : décision de produit, à instruire avec la même question
+    pour le web.
 - **Test structurel du workflow qui porte le secret STAGING** : `scripts/mobile/auth-staging/policy.test.mjs`
   ne tourne que dans `ios-swift-staging.yml` (lancement manuel), comme avant ce lot ; le test qui
   vérifiait le workflow lui-même visait `native-auth-staging.yml` et part avec lui (lancement manuel

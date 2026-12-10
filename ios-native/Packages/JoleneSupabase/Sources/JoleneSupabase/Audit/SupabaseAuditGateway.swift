@@ -3,12 +3,12 @@ import JoleneCore
 import Supabase
 
 /// `AuditPort` comme le web (décision 5) :
-/// - connexion / déconnexion : `fn_audit_connexion(p_action)` (`AuthContext.tsx` l.186-191 et
-///   l.205-207 ; IP et User-Agent lus côté serveur dans `request.headers`). La fonction n'a pas de paramètre
+/// - connexion / déconnexion : `fn_audit_connexion(p_action)` (`connexion()` et `deconnexion()` d'`AuthContext.tsx` ;
+///   IP et User-Agent lus côté serveur dans `request.headers`). La fonction n'a pas de paramètre
 ///   « navigateur » : elle écrit `navigateur_acteur` depuis l'en-tête `User-Agent`, et non depuis `X-Client-Info`.
 ///   Cet appel, et lui seul, pose donc `User-Agent: jolene-ios/<version>` : sans lui la ligne porterait l'agent
 ///   CFNetwork du système, et les connexions de l'app ne se liraient pas par leur agent (critère du lot 6) ;
-/// - activité : `fn_maj_activite_soignant()` (`AuthContext.tsx` l.194-198) ;
+/// - activité : `fn_maj_activite_soignant()` (`connexion()` d'`AuthContext.tsx`, rôle SOIGNANT) ;
 /// - assignation : `fn_ecrire_audit_safe` (`DetailMissionSoignant.tsx` l.824-836) avec
 ///   `p_acteur_id` = utilisateur de la session (le serveur l'impose de toute façon),
 ///   `p_type_acteur` SOIGNANT et `p_navigateur` `jolene-ios/<version>`.

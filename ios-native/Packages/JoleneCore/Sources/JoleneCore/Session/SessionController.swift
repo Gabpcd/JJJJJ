@@ -203,6 +203,8 @@ public actor SessionController {
     /// lisent (`AuthContext.tsx`, `connexion`) : `epochSessionOuverte` est donc posé même quand la résolution qui suit
     /// rend `.signedOut` (rôle ou profil illisible : le SDK détient la session, le lancement suivant la restaure sans
     /// mot de passe). nil : identifiants refusés, délai dépassé, ou connexion supplantée avant le retour du port.
+    /// L'epoch rendu peut être déjà périmé (connexion supplantée pendant la lecture du rôle ou du profil) : l'appelant
+    /// le vérifie par `gateways(for:)` avant chaque appel.
     struct Connexion: Sendable, Equatable {
         let state: SessionState
         let epochSessionOuverte: Int?

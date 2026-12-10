@@ -33,8 +33,10 @@ tranches qui la mettent en œuvre (§3 du blueprint).
    `CONNEXION` ni `DECONNEXION` (`LOT7.md` §6). L'audit de session est câblé directement dans `SessionStore`, sans
    le reste de T9 (biométrie, drapeaux) : `signOut()` lance l'audit `DECONNEXION` et la désactivation du token en
    `async let`, puis `controller.signOut()`. **Borne de l'audit : 2,5 s**, celle de la désactivation, et non les
-   15 s de la résolution attendue dans `REVUES_LOT3.md` : la déconnexion n'est jamais plus lente qu'avant le
-   câblage ; un audit qui ne rend pas dans ce délai est perdu (best-effort, comme la désactivation). Tests :
+   15 s de la résolution attendue dans `REVUES_LOT3.md` : l'attente avant la révocation reste bornée à 2,5 s. Avec
+   un token push enregistré, rien ne change. Sans token (notifications refusées, espace établissement), l'attente
+   était nulle ; elle devient un aller-retour d'audit, 2,5 s au plus sur un réseau muet (revue B8 de #1221, m3).
+   Un audit qui ne rend pas dans ce délai est perdu (best-effort, comme la désactivation). Tests :
    `SessionStoreAuditTests` (ordre, parallélisme, borne commune et non somme des deux délais).
 4. **Revenus au lot 3** (D4) — **Adoptée** : totaux serveur (`fn_mes_revenus_connect`), paiements rapides,
    missions terminées, paiements déclarés, Stripe et IBAN natifs ; factures, bulletins et avances en renvoi web ;

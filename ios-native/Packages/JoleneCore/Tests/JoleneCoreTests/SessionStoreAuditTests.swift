@@ -89,6 +89,26 @@ private struct AuthAuditLocal: AuthPort, LocalSignOutPort {
     func signOutLocally() async { base.journal.noter("auth.signOutLocally") }
 }
 
+/// Rôle soignant dont le PREMIER appel seul attend la barrière (noté `role.1`, `role.2`…) : une première connexion
+/// reste en résolution pendant qu'une seconde aboutit.
+private struct RolePremierAppelRetenu: RolePort {
+    private actor Rang {
+        private var valeur = 0
+        func suivant() -> Int { valeur += 1; return valeur }
+    }
+
+    let barriere: Gate
+    let journal: JournalPush
+    private let rang = Rang()
+
+    func currentRole() async throws -> RoleResult {
+        let numero = await rang.suivant()
+        journal.noter("role.\(numero)")
+        if numero == 1 { await barriere.wait() }
+        return RoleResult(role: UserRole.soignant.rawValue)
+    }
+}
+
 /// Monde de test : contrôleur, audit espion et, au besoin, coordinateur push, reliés au même journal.
 private struct MondeAudit {
     static let soignant = AuthenticatedUser(id: "u-audit", email: "u-audit@example.invalid",
@@ -111,9 +131,11 @@ private struct MondeAudit {
     ///   - missions: `NeutralMissions()` → espace bloqué (profil incomplet) ; `MissionsHorsLigne()` → profil illisible.
     ///   - etablissement: rôle et périmètre établissement servis, espace ouvert.
     ///   - push: coordinateur push avec un token mémorisé (désactivation à la déconnexion).
+    ///   - premierRoleRetenu: la première lecture du rôle attend cette barrière, les suivantes répondent aussitôt.
     @MainActor
     init(restaure: AuthenticatedUser? = nil, connexion: Result<AuthenticatedUser, Error> = .success(MondeAudit.soignant),
          missions: MissionsPort = PushMissions(), etablissement: Bool = false, push: Bool = false,
+         premierRoleRetenu: Gate? = nil,
          suppressionLocale: Bool = false, delaiDesactivation: TimeInterval = PushCoordinator.delaiDesactivation,
          delaiAuditDeconnexion: TimeInterval = SessionStore.delaiAuditDeconnexion) {
         let journal = JournalPush()
@@ -123,10 +145,15 @@ private struct MondeAudit {
         let audit = AuditSessionEspion(journal: journal)
         self.audit = audit
         let auth = AuthAudit(restored: restaure, connexion: connexion, journal: journal, events: events)
-        let role: RolePort = etablissement
-            ? ScriptedRole(script: RoleScript([.success(RoleResult(role: "ADMIN_ETABLISSEMENT", etablissementId: "etab-1"))]),
-                           log: CallLog())
-            : NeutralRole()
+        let role: RolePort
+        if let premierRoleRetenu {
+            role = RolePremierAppelRetenu(barriere: premierRoleRetenu, journal: journal)
+        } else if etablissement {
+            role = ScriptedRole(script: RoleScript([.success(RoleResult(role: "ADMIN_ETABLISSEMENT", etablissementId: "etab-1"))]),
+                                log: CallLog())
+        } else {
+            role = NeutralRole()
+        }
         var gateways = Gateways(auth: suppressionLocale ? AuthAuditLocal(base: auth) : auth, role: role, missions: missions)
         gateways.audit = audit
         if etablissement { gateways.etablissement.session = FakeEtabSession(etablissementId: "etab-1", log: CallLog()) }
@@ -277,6 +304,28 @@ final class SessionStoreAuditTests: XCTestCase {
         await monde.store.auditEnCours?.value
         XCTAssertFalse(monde.audits.contains("audit.activite"), "identité fermée : obtenu \(monde.audits)")
         XCTAssertEqual(monde.audits, ["audit.connexion", "audit.deconnexion"])
+    }
+
+    func testConnexionSupplanteePendantLaLectureDuRoleNeJournaliseRien() async throws {
+        // Revue B8 de #1221 (m2). Une connexion dont la résolution est encore en vol est supplantée par une autre : son
+        // epoch est périmé quand elle rend la main, alors que l'état courant est déjà celui de la seconde identité. La
+        // garde d'epoch placée avant `CONNEXION` est seule à empêcher un audit — et une activité — écrits avec le jeton
+        // de la seconde identité au nom de la première connexion.
+        let barriere = Gate()
+        let monde = MondeAudit(premierRoleRetenu: barriere)
+        let premiere = Task { await monde.connecter() }
+        await waitUntil { monde.journal.entrees.contains("role.1") }
+        // Seconde connexion au niveau du contrôleur (aucun audit du store pour elle) : elle seule aboutit.
+        let seconde = await monde.controller.signIn(email: "u-audit@example.invalid", password: "fictif")
+        XCTAssertTrue(seconde.isReady)
+        await barriere.open()
+        await premiere.value
+        // La tâche d'audit de la première connexion a bien été lancée (son port d'auth avait ouvert une session) :
+        // c'est elle qui doit s'abstenir.
+        let tache = try XCTUnwrap(monde.store.auditEnCours, "tâche d'audit de la première connexion attendue")
+        await tache.value
+        XCTAssertEqual(monde.journal.entrees(prefixe: "auth.signIn").count, 2)
+        XCTAssertEqual(monde.audits, [], "connexion supplantée : ni CONNEXION ni activité, obtenu \(monde.audits)")
     }
 
     func testDeuxConnexionsDeuxLignes() async throws {
