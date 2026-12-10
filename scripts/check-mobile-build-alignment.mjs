@@ -1,8 +1,10 @@
 // Alignement des versions mobiles sur config/mobile-release.json, par plateforme (lot 6,
 // docs/mobile-swift/DECISIONS_LOT6.md) :
 //   - Android (coquille Capacitor) : versionCode et versionName de android/app/build.gradle ;
-//   - iOS (app Swift) : MARKETING_VERSION de ios-native/Config/Base.xcconfig. Le numéro de build
-//     n'est pas comparé : il est attribué à l'envoi TestFlight ;
+//   - iOS (app Swift) : MARKETING_VERSION de ios-native/Config/Base.xcconfig, et `JoleneCore.version`
+//     (ios-native/Packages/JoleneCore/Sources/JoleneCore/JoleneCore.swift), qui forme l'en-tête
+//     `X-Client-Info: jolene-ios/<version>`, l'agent des audits et la version affichée dans « Compte ».
+//     Le numéro de build n'est pas comparé : il est attribué à l'envoi TestFlight ;
 //   - coquille Capacitor iOS (ios/) : retirée au lot 7 (docs/mobile-swift/LOT7.md). Son retour sur
 //     main n'est admis que par la procédure de retour arrière écrite dans LOT7.md, qui lève ce verrou
 //     dans la même PR : des fichiers suivis par git sous ios/ sont refusés. Un résidu local non suivi
@@ -28,8 +30,13 @@ export function listerFichiersIosSuivis(root) {
   }
 }
 
-/** Rend la liste des écarts ; vide quand tout est aligné. `fichiersIosSuivis` : fichiers suivis par git sous ios/. */
-export function verifierAlignement({ config, androidGradle, baseXcconfig, fichiersIosSuivis = [] }) {
+export const JOLENE_CORE_SWIFT = 'ios-native/Packages/JoleneCore/Sources/JoleneCore/JoleneCore.swift';
+
+/**
+ * Rend la liste des écarts ; vide quand tout est aligné. `fichiersIosSuivis` : fichiers suivis par git sous ios/.
+ * `joleneCoreSwift` : texte de JoleneCore.swift ; contrôlé seulement s'il est fourni (le script le fournit toujours).
+ */
+export function verifierAlignement({ config, androidGradle, baseXcconfig, joleneCoreSwift, fichiersIosSuivis = [] }) {
   const failures = [];
   const androidBuild = Number(androidGradle.match(/\bversionCode\s+(\d+)/)?.[1]);
   const androidVersion = androidGradle.match(/\bversionName\s+"([^"]+)"/)?.[1];
@@ -42,6 +49,13 @@ export function verifierAlignement({ config, androidGradle, baseXcconfig, fichie
   const swiftVersion = baseXcconfig.match(/^MARKETING_VERSION\s*=\s*(\S+)\s*$/m)?.[1];
   if (swiftVersion !== config.ios.marketingVersion) {
     failures.push(`iOS Swift MARKETING_VERSION=${swiftVersion ?? 'absent'}, attendu ${config.ios.marketingVersion} (ios-native/Config/Base.xcconfig)`);
+  }
+  if (joleneCoreSwift !== undefined) {
+    const declarations = [...joleneCoreSwift.matchAll(/^\s*public static let version = "([^"]*)"\s*$/gm)];
+    const coreVersion = declarations.length === 1 ? declarations[0][1] : undefined;
+    if (coreVersion !== config.ios.marketingVersion) {
+      failures.push(`iOS Swift JoleneCore.version=${coreVersion ?? (declarations.length > 1 ? 'répétée' : 'absente')}, attendu ${config.ios.marketingVersion} (${JOLENE_CORE_SWIFT})`);
+    }
   }
   if (fichiersIosSuivis.length > 0) {
     const exemples = fichiersIosSuivis.slice(0, 3).join(', ');
@@ -59,6 +73,7 @@ if (process.argv[1] && realpathSync(resolve(process.argv[1])) === realpathSync(f
     config,
     androidGradle: read('android/app/build.gradle'),
     baseXcconfig: read('ios-native/Config/Base.xcconfig'),
+    joleneCoreSwift: read(JOLENE_CORE_SWIFT),
     fichiersIosSuivis,
   });
   if (fichiersIosSuivis.length === 0 && existsSync(join(root, 'ios'))) {

@@ -419,6 +419,65 @@ module IosReviewNotesTest
         rejects(/2\.1 non antérieure/) { choisir.call(publiees + [version('2.1', 'READY_FOR_DISTRIBUTION', 'v')]) }
         rejects(/sans identifiant Apple/) { choisir.call(historiques + [version('1.0.7', 'READY_FOR_DISTRIBUTION', '')]) }
       },
+      'next Swift version (2.0.1): the source is the distributed 2.0.0, an intermediate 1.x is still refused' => lambda {
+        swift = version('2.0.0', 'READY_FOR_DISTRIBUTION', 'v200d')
+        coquille = version('1.0.7', 'READY_FOR_DISTRIBUTION', 'v107')
+        publiees = historiques.first(3) + [coquille, swift] + historiques.drop(3)
+        choisir = ->(versions, marketing = '2.0.1') { N.choisir_source(versions, marketing, coquille: COQUILLE) }
+        [publiees, publiees.reverse, publiees.shuffle(random: Random.new(3))].each do |versions|
+          assert(choisir.call(versions).id == 'v200d', 'the highest distributed version below 2.0.1 is 2.0.0')
+        end
+        assert(choisir.call(publiees + [version('2.0.1', 'PREPARE_FOR_SUBMISSION', 'v201')]).id == 'v200d', 'the editable target is not a source')
+        assert(choisir.call(publiees + [version('2.0.1', 'READY_FOR_DISTRIBUTION', 'v201')], '2.0.2').id == 'v201', 'then 2.0.1 for 2.0.2')
+        assert(choisir.call(publiees + [version('2.1', 'READY_FOR_DISTRIBUTION', 'v21')], '2.10').id == 'v21', 'Gem::Version order')
+        assert(N.version_swift?('2.0.0') && N.version_swift?('2.0.1') && N.version_swift?('3') && !N.version_swift?('1.0.7') && !N.version_swift?('1.9.9') && !N.version_swift?('x'))
+        # Toujours refusés : une version intermédiaire entre la coquille et l'app Swift, une version distribuée non antérieure.
+        rejects(/est 1\.0\.8, pas 1\.0\.7, la coquille figée .*ni une version de l'app Swift \(2\.0\.0 ou plus\)/) do
+          N.choisir_source(historiques + [coquille, version('1.0.8', 'READY_FOR_DISTRIBUTION', 'v108')], '2.0.1', coquille: COQUILLE)
+        end
+        rejects(/distribuée\(s\) 2\.0\.1 non antérieure\(s\) à 2\.0\.1/) { choisir.call(publiees + [version('2.0.1', 'READY_FOR_DISTRIBUTION', 'v201')]) }
+        # Notes d'une source Swift : exactement une ligne de séparation ; la coquille n'est pas concernée.
+        composees = "#{BLOC}\n\n#{SEP}\n#{ANCIENNES}"
+        assert(N.exiger_notes_composees!(source_detail(notes: composees), '2.0.0') == true)
+        assert(N.exiger_notes_composees!(source_detail(notes: ANCIENNES), '1.0.7') == true, 'the frozen shell notes carry no separator')
+        rejects(/Notes de la version distribuée 2\.0\.0 sans la ligne de séparation unique .*\(0 trouvée\(s\)\)/) { N.exiger_notes_composees!(source_detail(notes: ANCIENNES), '2.0.0') }
+        rejects(/\(0 trouvée\(s\)\)/) { N.exiger_notes_composees!(source_detail(notes: nil), '2.0.0') }
+        rejects(/\(2 trouvée\(s\)\)/) { N.exiger_notes_composees!(source_detail(notes: "#{composees}\n#{SEP}\nautre"), '2.0.0') }
+      },
+      'next Swift version (2.0.1) end to end: 2.0.0 fiche copied, block already in front, nothing else written' => lambda {
+        swift = version('2.0.0', 'READY_FOR_DISTRIBUTION', 'v200d')
+        composees = "#{BLOC}\n\n#{SEP}\n#{ANCIENNES}"
+        events = []
+        gateway = FakeNotesGateway.new(edit: nil, detail: nil, events: events, source: swift,
+          source_detail: source_detail(notes: composees), autres: [version('1.0.7', 'READY_FOR_DISTRIBUTION', 'v107')], historiques: historiques)
+        compte = StubCompte.new(events)
+        journal = []
+        lane = notes(gateway, journal: journal, marketing: '2.0.1', compte: compte)
+        assert(lane.verifier! == :a_creer)
+        assert(compte.appels == [[SRC_NOM, SRC_MDP]], 'the 2.0.0 credentials are the ones signed in')
+        assert((events & ECRITURES).empty?, 'pre-flight writes nothing')
+        assert(journal.any? { |ligne| ligne.include?('version distribuée 2.0.0 vérifiés') }, journal.inspect)
+        assert(lane.appliquer! == :inchange, 'the copied notes already start with the block')
+        assert(gateway.created == ['2.0.1'])
+        assert(gateway.copies.length == 1 && gateway.copies.first[0..1] == [:create, 'v200'])
+        copie = gateway.copies.first[2]
+        assert(copie['demoAccountName'] == SRC_NOM && copie['notes'] == composees && copie['demoAccountRequired'] == true)
+        assert(gateway.patches.empty?, 'no notes write: block already in front')
+        # Fiche de 2.0.0 dont les notes n'ont pas été composées par la lane : arrêt au pré-vol, sans connexion ni écriture.
+        events = []
+        gateway = FakeNotesGateway.new(edit: nil, detail: nil, events: events, source: swift,
+          source_detail: source_detail(notes: ANCIENNES), historiques: historiques)
+        rejects(/Notes de la version distribuée 2\.0\.0 sans la ligne de séparation unique/) { notes(gateway, marketing: '2.0.1').verifier! }
+        assert(!events.include?(:sign_in) && (events & ECRITURES).empty?)
+        # Cible 2.0.1 déjà créée par Apple avec la fiche reprise de 2.0.0 : aucune copie, aucune lecture de la source.
+        events = []
+        cible = detail(id: 'd201', notes: composees)
+        gateway = FakeNotesGateway.new(edit: version('2.0.1', 'PREPARE_FOR_SUBMISSION', 'v201'), detail: cible, events: events, source: swift,
+          source_detail: source_detail(notes: ANCIENNES), historiques: historiques)
+        lane = notes(gateway, marketing: '2.0.1')
+        assert(lane.verifier! == :pret && lane.appliquer! == :inchange)
+        assert(gateway.copies.empty? && gateway.patches.empty? && !events.include?(:read_versions))
+      },
       'real run shape (2.0.0 build 32, seven distributed versions, real review guard): fiche copied from 1.0.7 only, then submitted' => lambda {
         guarde = lambda do
           review = IosReviewSubmissionTest::FakeGateway.new

@@ -29,7 +29,7 @@ final class SupabaseAuthGatewayTests: XCTestCase {
         XCTAssertEqual(tokenRequests.count, 1)
         let request = try XCTUnwrap(tokenRequests.first)
         XCTAssertEqual(request.query("grant_type"), "password")
-        XCTAssertEqual(request.header("X-Client-Info"), "jolene-ios/2.0.0")
+        XCTAssertEqual(request.header("X-Client-Info"), "jolene-ios/2.0.1")
         XCTAssertEqual(request.header("apikey"), TestClient.publishableKey)
         XCTAssertTrue(registry.unmatched.isEmpty, "requêtes non stubées : \(registry.unmatched.map(\.path))")
         // Relecture après mutation : la session est persistée dans le stockage injecté.

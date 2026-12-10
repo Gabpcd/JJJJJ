@@ -50,7 +50,7 @@ final class EtabAuditGatewayTests: XCTestCase {
             "p_type_ressource": "etablissement",
             "p_id_ressource": TestClient.userId,
             "p_details": ["page": "dashboard_etablissement"],
-            "p_navigateur": "jolene-ios/2.0.0",
+            "p_navigateur": "jolene-ios/2.0.1",
         ] as NSDictionary)
         XCTAssertEqual(registry.requests.count, 1)
         XCTAssertTrue(registry.unmatched.isEmpty)

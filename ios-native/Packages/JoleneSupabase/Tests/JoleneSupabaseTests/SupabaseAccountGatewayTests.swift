@@ -58,7 +58,7 @@ final class SupabaseAccountGatewayTests: XCTestCase {
         XCTAssertEqual(requete.method, "POST")
         XCTAssertEqual(requete.header("Authorization"), "Bearer \(jeton)", "Bearer de la session courante, jamais la clé publishable")
         XCTAssertEqual(requete.header("Content-Type"), "application/json")
-        XCTAssertEqual(requete.header("X-Client-Info"), "jolene-ios/2.0.0")
+        XCTAssertEqual(requete.header("X-Client-Info"), "jolene-ios/2.0.1")
         let corps = try XCTUnwrap(requete.bodyJSON as? [String: Any], "corps JSON attendu")
         XCTAssertTrue(corps.isEmpty, "corps `{}` comme le web (`body: {}`)")
         XCTAssertTrue(registry.unmatched.isEmpty)

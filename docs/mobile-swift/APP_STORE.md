@@ -23,11 +23,17 @@ la fiche en ligne n'ont pas été relues), écran d'après mise à jour (T6), re
 universels, push de production : `RECETTE_DEVICE_LOT4.md` et `RECETTE_DEVICE_LOT5.md` non remplis), réponses
 « Confidentialité de l'app » et classification non relues, taux de crash (Sentry) et de reconnexion non relevés.
 
-**Prochaine version (lecture du code, non rejouée).** Relancer avec le build 32 finit sur « déjà soumis ». Pour une
-version supérieure à 2.0.0 encore à créer, le pré-vol lit la fiche de la dernière version distribuée et exige que ce
-soit la coquille figée 1.0.7 (`ReviewNotes.choisir_source`, section « Choix de la source ») : avec 2.0.0 distribuée,
-il refuserait. Les blocs `config/ios-review-notes-2.0-*.txt` et le séparateur nomment aussi 1.0.7. À adapter par une
-PR avant la prochaine soumission.
+**Prochaine version : 2.0.1, préparée le 10/12/2026 (tests hors réseau, non rejouée chez Apple).** Relancer avec le
+build 32 finit sur « déjà soumis ». La 2.0.1 porte le correctif de journalisation des connexions de l'app Swift
+(#1221, `LOT7.md` §6) ; `config/mobile-release.json` passe à `ios.marketingVersion` 2.0.1 et `ios.minimumBuildNumber`
+33 (le build 32 est celui de la 2.0.0). Le pré-vol d'une version encore à créer lit la fiche de la dernière version
+distribuée : avant cette préparation, il exigeait la coquille figée 1.0.7 et aurait refusé la 2.0.0. Il admet
+désormais la coquille figée ou une version de l'app Swift (`ReviewNotes::PREMIERE_VERSION_SWIFT`, 2.0.0 ou plus),
+dont les notes doivent porter exactement une ligne de séparation (`ReviewNotes.exiger_notes_composees!`) : ce sont
+alors le bloc 2.0, le séparateur qui nomme 1.0.7 et les notes de 1.0.7, toujours exacts. Section « Choix de la
+source ». **Condition avant la soumission de la 2.0.1** (`LOT7.md` §6) : un run vert de `ios-swift-staging.yml` sur
+son SHA, puis la relecture dans `journaux_audit` du projet STAGING d'une ligne `CONNEXION` et d'une ligne
+`DECONNEXION` sous l'agent `jolene-ios/2.0.1`.
 
 ## Ce que fait le workflow, et ce qu'il ne fait jamais
 
@@ -40,8 +46,8 @@ informations pour la vérification le bloc du rôle vérifié du compte de démo
 
 Il ne fait **jamais** : de compilation, d'envoi de binaire, de modification des captures, de la
 description, de la confidentialité ou de la classification. Il n'écrase jamais des identifiants de
-démonstration présents : il ne copie la fiche de vérification de la version distribuée que si la 2.0.0 n'en a
-pas. Il ne part jamais seul : ni push, ni PR, ni merge, ni fin d'un autre workflow ne le déclenchent.
+démonstration présents : il ne copie la fiche de vérification de la version distribuée que si la version à
+soumettre (`ios.marketingVersion`) n'en a pas. Il ne part jamais seul : ni push, ni PR, ni merge, ni fin d'un autre workflow ne le déclenchent.
 
 **Pièces jointes de la fiche de vérification** (comportement de deliver 2.240.1, inchangé par ce workflow) : à
 chaque soumission, deliver supprime toutes les pièces jointes de la fiche (vidéo, document), faute de fichier
@@ -62,7 +68,7 @@ Lancer d'abord en `verifier` : c'est la répétition à blanc de la soumission, 
    l'arbre de `main`. Un port remis en attente ferait refuser toute soumission ; c'est voulu. Des listes vides ne
    suffisent pas : l'espace établissement doit aussi être ouvert en production (garde `etablissement`, lot 5, T14,
    #1190) ; une liste `portsEnAttenteLot5` vide ne le prouve pas.
-2. Un build a été envoyé **depuis ce `main`** par `ios-native-testflight.yml` (build 32 ou plus), **il y a
+2. Un build a été envoyé **depuis ce `main`** par `ios-native-testflight.yml` (au moins `ios.minimumBuildNumber` : 33 pour la 2.0.1), **il y a
    moins de 14 jours** (rétention de l'artefact de provenance, garde `provenance`). Notez son numéro.
 3. Le dernier run de « iOS Swift — socle natif » (`ios-swift-ci.yml`) sur le commit dont ce build est issu
    est **vert** (garde `ci-ios`). Ce workflow ne tourne sur un push de `main` que si ses chemins changent,
@@ -82,8 +88,9 @@ GitHub → Actions → « iOS Swift — soumission App Store » → *Run workflo
 
 - **Mode** : `verifier` d'abord (défaut, rien n'est soumis), puis `soumettre`.
 - **Numéro du build** : celui du build TestFlight, par exemple `32`.
-- **Confirmation** (mode `soumettre` seulement) : écrire exactement `SOUMETTRE 2.0.0 (N)` en remplaçant
-  `N` par le numéro du build (pour le build 32 : `SOUMETTRE 2.0.0 (32)`). Toute autre saisie arrête le
+- **Confirmation** (mode `soumettre` seulement) : écrire exactement `SOUMETTRE 2.0.1 (N)` en remplaçant
+  `N` par le numéro du build (pour le build 33 : `SOUMETTRE 2.0.1 (33)`). La version est
+  `ios.marketingVersion` de `config/mobile-release.json` (la 2.0.0 s'est soumise par `SOUMETTRE 2.0.0 (32)`). Toute autre saisie arrête le
   workflow. La lane la recompare elle-même avant d'écrire chez Apple.
 - **Publication** : `automatique` (mise en vente dès l'approbation) ou `manuelle` (la version attend en
   « Pending Developer Release » jusqu'au clic « Release this version »). Progressive dans les deux cas.
@@ -128,7 +135,7 @@ de démonstration et des notes. « Lots 1 à 5 clos » et « espace établisseme
 | `apple-4.2` | Dans la même source : ports `dashboard`, `mesMissions`, `presence`, `pointage` câblés ; fichiers des écrans natifs du tableau de bord, de Mes missions et du pointage présents ; onglets `tab-accueil` et `tab-missions` de `MainTabView.swift` qui montent `AccueilScreen` et `MesMissionsScreen` (pour le pointage, seuls la présence de son fichier et l'appel de `fn_scanner_code_pointage` sont contrôlés, pas son montage) ; RPC `fn_dashboard_soignant_complet` et `fn_scanner_code_pointage` appelées par le client Swift ; aucune vue web à la racine de l'app. | Ne pas soumettre : Apple refuse un site réemballé (règle 4.2). |
 | `ota` | Aucun client de mise à jour à chaud (règle 2.5.2), cherché par nom dans les sources Swift de `Jolene/` et de `Packages/*/Sources`, **et** dans les `Package.swift`, `Package.resolved` et `project.yml` de `ios-native/` ; au moins un `Package.swift` et un `Package.resolved` doivent être lus. C'est une liste de noms interdits, pas une liste de dépendances admises. | Retirer la dépendance. |
 | backend | Le dernier déploiement Supabase de production est vert et couvre le backend de `main` (`delivery-plan-backend.mjs`). | Attendre ou réparer `deploy-supabase`. |
-| `build` | Dans App Store Connect : un seul build `N`, `VALID`, non expiré, `usesNonExemptEncryption = false`, version `2.0.0`, plateforme iOS ; version supérieure à 1.0.7, build supérieur à 24. | Attendre la fin du traitement, ou envoyer un nouveau build. |
+| `build` | Dans App Store Connect : un seul build `N`, `VALID`, non expiré, `usesNonExemptEncryption = false`, version `ios.marketingVersion` (2.0.1 depuis le 10/12/2026), plateforme iOS ; version supérieure à 1.0.7, build supérieur à 24. | Attendre la fin du traitement, ou envoyer un nouveau build. |
 | compte de démonstration et notes | Lane `preflight_review_native` dans les gardes (les deux modes), puis de nouveau dans la lane de soumission, avant la garde « revue en cours » (`fastlane/ios_review_notes.rb`) : version modifiable `2.0.0`, ou aucune ; fiche lue (celle de la version distribuée si la 2.0.0 n'a pas d'identifiants) ; identifiants présents ; connexion à Supabase de production réussie, sur le rôle soignant ou établissement ; notes composées en 3 900 unités UTF-16 au plus. Détail : section « Notes pour la revue et compte de démonstration ». | Voir « Si le verrou refuse », dans cette section. |
 | revue en cours | Dans la lane (`fastlane/ios_review_submission.rb`) : version supérieure à la version en vente ; une soumission encore « en attente de revue » pour un build plus ancien est annulée puis remplacée ; une revue commencée (`IN_REVIEW`) n'est jamais interrompue. | Lire le message : la revue en cours est préservée. |
 
@@ -298,9 +305,9 @@ vente (`ReviewNotes::SOUMISES`, ci-dessus). Il se connecte en revanche avant la 
 revue (`WAITING_FOR_REVIEW`, état modifiable, contrôlé en entier), quand aucun relecteur n'est encore connecté :
 le risque se limite à ces runs.
 
-**Reprise de la fiche de vérification.** Si la 2.0.0 (retrouvée ou tout juste créée) n'a pas de fiche, ou n'a pas
-d'identifiants de démonstration (nom ou mot de passe vide), la lane la complète depuis la dernière version
-distribuée avant la 2.0.0, qui doit être la coquille Capacitor figée : aujourd'hui 1.0.7.
+**Reprise de la fiche de vérification.** Si la version à soumettre (retrouvée ou tout juste créée) n'a pas de fiche,
+ou n'a pas d'identifiants de démonstration (nom ou mot de passe vide), la lane la complète depuis la dernière version
+distribuée avant elle : la coquille Capacitor figée 1.0.7 pour la 2.0.0, la 2.0.0 pour la 2.0.1.
 
 **Choix de la source** (`ReviewNotes.choisir_source`). Apple laisse `appVersionState = READY_FOR_DISTRIBUTION` sur
 **toutes** les versions déjà publiées, pas seulement sur celle en vente : le premier run `verifier` réel (27/11/2026)
@@ -311,10 +318,15 @@ suppose donc aucune unicité et :
 - refuse si une version distribuée n'est pas antérieure à la 2.0.0 ;
 - prend la version distribuée de plus haut numéro (comparaison `Gem::Version`, donc 1.0.10 > 1.0.7) ;
 - refuse si deux versions portent ce même numéro maximal ;
-- **verrou** : refuse si cette version n'est pas exactement la coquille figée, `COQUILLE_IOS_FIGEE.marketingVersion`
+- **verrou** : refuse si cette version n'est ni exactement la coquille figée, `COQUILLE_IOS_FIGEE.marketingVersion`
   de `scripts/mobile/release-config.mjs` (source unique, lue côté Ruby par `ReviewNotes.lire_coquille_figee!`,
-  qui refuse toute autre forme de la déclaration). C'est la version dont les notes décrivent l'app précédente, et
-  que le séparateur nomme.
+  qui refuse toute autre forme de la déclaration), ni une version de l'app Swift (`PREMIERE_VERSION_SWIFT`, 2.0.0
+  ou plus). La coquille est la version dont les notes décrivent l'app précédente, et que le séparateur nomme ; une
+  version intermédiaire (1.0.8 à 1.x) reste refusée ;
+- **notes d'une source Swift** (`exiger_notes_composees!`, 10/12/2026) : ses notes doivent porter exactement une
+  ligne de séparation, signe qu'elles ont été composées par cette lane (bloc 2.0, séparateur, notes de 1.0.7) ;
+  sinon refus avant toute connexion, car le séparateur nommerait 1.0.7 devant des notes qui ne sont pas les
+  siennes.
 
 Puis la lane copie :
 

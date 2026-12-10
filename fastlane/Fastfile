@@ -41,7 +41,7 @@ platform :ios do
   # captures, confidentialité, classification) reste celle d'App Store Connect ; les « Nouveautés » fr-FR
   # viennent de config/mobile-release-notes-ios.txt ; le champ « notes » des informations pour la
   # vérification reçoit en tête le bloc config/ios-review-notes-2.0-<rôle>.txt du rôle vérifié du compte de
-  # démonstration, et ces informations ne sont copiées de la version distribuée que si la 2.0.0 n'a pas
+  # démonstration, et ces informations ne sont copiées de la version distribuée que si la version à soumettre n'a pas
   # d'identifiants (fastlane/ios_review_notes.rb). Les pièces jointes de la fiche sont supprimées à la soumission
   # (comportement de fastlane 2.240.1, APP_STORE.md). Publication progressive sur sept jours (APP_STORE.md).
   desc 'Submit an existing TestFlight build of the Swift app to App Review with a phased release'
@@ -78,7 +78,7 @@ platform :ios do
     )
     result = begin
       # Notes pour la revue : jamais `app_review_information` (deliver y remettrait demoAccountRequired à faux) ;
-      # champ `notes` écrit, fiche copiée de la version distribuée seulement si la 2.0.0 n'a pas d'identifiants,
+      # champ `notes` écrit, fiche copiée de la version distribuée seulement si la version à soumettre n'a pas d'identifiants,
       # compte de démonstration connecté à la production au pré-vol (docs/mobile-swift/APP_STORE.md).
       notes = review_notes(app, marketing)
       # Pré-vol des notes (sans écriture chez Apple), gardes de la revue en cours, écriture des notes, soumission.

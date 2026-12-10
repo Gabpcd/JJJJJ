@@ -38,7 +38,7 @@ final class SupabaseAuditGatewayTests: XCTestCase {
         XCTAssertEqual(deconnexion, .enregistre)
         XCTAssertEqual(try corps("/rest/v1/rpc/fn_audit_connexion") as NSDictionary, ["p_action": "DECONNEXION"] as NSDictionary)
         let requete = try XCTUnwrap(registry.requests.first)
-        XCTAssertEqual(requete.header("X-Client-Info"), "jolene-ios/2.0.0")
+        XCTAssertEqual(requete.header("X-Client-Info"), "jolene-ios/2.0.1")
         XCTAssertTrue(registry.unmatched.isEmpty)
     }
 
@@ -51,9 +51,9 @@ final class SupabaseAuditGatewayTests: XCTestCase {
             registry.add("POST", "/rest/v1/rpc/fn_audit_connexion", respond: .json(200, #"{"success":true}"#))
             if action == "CONNEXION" { _ = try await gateway().connexion() } else { _ = try await gateway().deconnexion() }
             let requete = try XCTUnwrap(registry.requests(to: "/rest/v1/rpc/fn_audit_connexion").first, action)
-            XCTAssertEqual(requete.header("User-Agent"), "jolene-ios/2.0.0", action)
+            XCTAssertEqual(requete.header("User-Agent"), "jolene-ios/2.0.1", action)
             XCTAssertEqual(requete.header("User-Agent"), SupabaseAuditGateway.navigateur, action)
-            XCTAssertEqual(requete.header("X-Client-Info"), "jolene-ios/2.0.0", "\(action) : en-tête client inchangé")
+            XCTAssertEqual(requete.header("X-Client-Info"), "jolene-ios/2.0.1", "\(action) : en-tête client inchangé")
             XCTAssertEqual(registry.requests.count, 1, action)
         }
     }
@@ -162,7 +162,7 @@ final class SupabaseAuditGatewayTests: XCTestCase {
         XCTAssertEqual(corps["p_action"] as? String, "MISSION_ASSIGNATION")
         XCTAssertEqual(corps["p_type_ressource"] as? String, "mission")
         XCTAssertEqual(corps["p_id_ressource"] as? String, missionId, "uuid normalisé en minuscules")
-        XCTAssertEqual(corps["p_navigateur"] as? String, "jolene-ios/2.0.0")
+        XCTAssertEqual(corps["p_navigateur"] as? String, "jolene-ios/2.0.1")
         XCTAssertEqual(corps["p_details"] as? [String: String],
                        ["intitule": "Remplacement IDE nuit", "debut": "2026-12-01T19:00:00+00:00"])
     }

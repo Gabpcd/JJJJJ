@@ -28,7 +28,7 @@ final class SupabaseFlagsGatewayTests: XCTestCase {
         XCTAssertEqual(corps["p_cle"] as? String, "ios_natif_missions_actif")
         XCTAssertEqual(corps["p_defaut"] as? Bool, true)
         XCTAssertEqual(corps.count, 2)
-        XCTAssertEqual(requete.header("X-Client-Info"), "jolene-ios/2.0.0")
+        XCTAssertEqual(requete.header("X-Client-Info"), "jolene-ios/2.0.1")
 
         registry.reset()
         registry.add("POST", chemin, respond: .json(200, "true"))

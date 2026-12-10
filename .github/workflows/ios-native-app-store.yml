@@ -24,7 +24,7 @@ on:
         type: string
         required: true
       confirmation:
-        description: 'Mode soumettre seulement : écrire exactement SOUMETTRE 2.0.0 (N), N étant le numéro du build.'
+        description: 'Mode soumettre seulement : écrire exactement SOUMETTRE 2.0.1 (N), N étant le numéro du build.'
         type: string
         required: false
       publication:

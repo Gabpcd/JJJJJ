@@ -50,7 +50,7 @@ final class SupabaseEtabSessionGatewayTests: XCTestCase {
         XCTAssertEqual(requete.method, "POST")
         XCTAssertEqual(String(data: try XCTUnwrap(requete.body), encoding: .utf8), #"{"p_etablissement_id":null}"#,
                        "D2 : le périmètre est mon_etablissement_id(), jamais le candidat client")
-        XCTAssertEqual(requete.header("X-Client-Info"), "jolene-ios/2.0.0")
+        XCTAssertEqual(requete.header("X-Client-Info"), "jolene-ios/2.0.1")
         XCTAssertEqual(registry.requests.count, 1, "une seule requête, aucun renvoi")
         XCTAssertTrue(registry.unmatched.isEmpty)
     }

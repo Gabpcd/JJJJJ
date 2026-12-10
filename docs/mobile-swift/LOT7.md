@@ -186,8 +186,8 @@ système.
 Correctif (app Swift seule, aucune migration, PR #1221) : `SessionStore` journalise `CONNEXION`
 après une connexion explicite, puis l'activité d'un soignant servi, et `DECONNEXION` avant la
 révocation ; l'appel porte `User-Agent: jolene-ios/<version>`. La mesure ne commence qu'avec la
-première version de l'App Store qui embarque ce correctif : les sessions ouvertes sous 2.0.0 restent
-sans ligne.
+première version de l'App Store qui embarque ce correctif, la 2.0.1 (préparée le 10/12/2026) : les sessions
+ouvertes sous 2.0.0 restent sans ligne.
 
 État de la preuve (« livré ≠ mergé ») : tests unitaires et mutations seulement. Aucune écriture
 réelle n'a été observée, et un échec serait silencieux (toute erreur d'audit est avalée par
