@@ -40,6 +40,7 @@ import { finaliserTeleversementPreuveEtablissement } from '@/lib/etablissementPr
 import { toast } from 'sonner';
 import SignatureCanvas from '@/components/SignatureCanvas';
 import { buildContratServiceTexte, CONTRAT_SERVICE_VERSION, hashContratTexte } from '@/constantes/contratServiceEtablissement';
+import { libelleSignatureContrat } from '@/lib/contratEtablissement';
 
 /* ─── Markdown léger (repris de FinaliserInscriptionEtab) ─────────────────── */
 function renderMarkdown(texte: string) {
@@ -152,6 +153,8 @@ export default function ActiverEtablissement() {
 
   // Étape actuellement dépliée (1 = contrat, 2 = vérif, 3 = paiement)
   const [etapeOuverte, setEtapeOuverte] = useState<1 | 2 | 3 | null>(null);
+  // Version de la signature active (lecture RLS css_select), pas celle du modèle courant.
+  const [versionSignee, setVersionSignee] = useState<string | null>(null);
 
   const recharger = useCallback(async () => {
     if (!etablissementId) return;
@@ -168,6 +171,19 @@ export default function ActiverEtablissement() {
       setPrenom(d.representant_prenom || '');
       setEmailInput(d.email_contact || '');
       setJourPaie(d.jour_paie_habituel != null ? String(d.jour_paie_habituel) : '');
+      if (d.contrat_service_signe) {
+        const { data: signature } = await supabase
+          .from('contrats_service_signatures')
+          .select('version')
+          .eq('etablissement_id', etablissementId)
+          .is('revoked_at', null)
+          .order('signed_at', { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        setVersionSignee(signature?.version ?? null);
+      } else {
+        setVersionSignee(null);
+      }
     }
   }, [etablissementId]);
 
@@ -597,7 +613,7 @@ export default function ActiverEtablissement() {
                 <div className="flex-1">
                   <p className="text-sm font-medium text-foreground">Contrat de service signé</p>
                   <p className="text-xs text-muted-foreground">
-                    Version {CONTRAT_SERVICE_VERSION} — signé le {etab?.contrat_service_signe_le ? new Date(etab.contrat_service_signe_le).toLocaleDateString('fr-FR') : 'aujourd\'hui'}
+                    {libelleSignatureContrat(versionSignee, etab?.contrat_service_signe_le)}
                   </p>
                 </div>
               </div>

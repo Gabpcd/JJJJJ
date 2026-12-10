@@ -93,6 +93,20 @@ sur le site comme dans l'app. Corrigés le 10 décembre 2026 (B9, migration
 par un déclencheur serveur (`trg_notifier_depot_contrat_travail`, sans mise à jour de l'app), la relance
 passe par `fn_admin_notifier_relance_facture` ; aucun client n'insère plus dans `notifications`.
 
+### Inventaire : front de la 1.0.9 (26) face au contrat de service v1.0.1 (10/12/2026)
+
+| Parcours | Appel de la 1.0.9 | Changement serveur | Effet sur la 1.0.9 | Classement |
+|---|---|---|---|---|
+| Établissement : signature du contrat de service (`ActiverEtablissement`) | `fn_signer_contrat_service` avec `p_version: 'v1.0'` (tag `mobile-native-source-android-26`) | migration `20261210200000_contrat_service_v101_assiette_commission` : seule `v1.0.1` est acceptée ; `v1.0` reçoit `CONTRAT_VERSION_PERIMEE` | signature **refusée** ; l'écran affiche tel quel « Cette version du contrat n'est plus proposée. Rechargez la page ; depuis l'application Android, signez le contrat sur jolene.app. » Aucune ligne de signature créée ; l'image de signature, envoyée avant l'appel, reste dans le stockage comme à tout refus | refusé, contournement sur le site |
+
+Décision du 10/12/2026 : le refus est volontaire. Accepter `v1.0` lierait la preuve à l'empreinte du
+texte du 14/07 alors que la 1.0.9 affiche celui du 04/08 (dérive corrigée par cette migration), et
+ferait d'un établissement réel le premier signataire du § 4.3 que la v1.0.1 corrige. Aucune OTA ne
+peut porter le correctif : le diff touche `supabase/` (condition 2 ci-dessus). La signature reste
+possible sur jolene.app ; les autres parcours de l'app ne dépendent que du drapeau
+`contrat_service_signe`, inchangé. Suite : Android 1.0.10, qui embarquera le texte v1.0.1. Détail :
+`docs/recettes/2026-12-10-contrat-service-v101.md`.
+
 ## 3. Les trois options
 
 Les coûts sont des estimations de Claude, en effort de réalisation et en charge récurrente, pas en
