@@ -72,6 +72,6 @@ describe('contrat de service établissement — texte, version et empreinte', ()
     // L'ancienne version reçoit un refus explicite, compréhensible à l'écran.
     expect(corps, fichier).toContain("IF p_version = 'v1.0' THEN");
     expect(corps, fichier).toContain("'code', 'CONTRAT_VERSION_PERIMEE'");
-    expect(corps, fichier).toContain("Cette version du contrat n''est plus proposée : rechargez la page ou mettez à jour l''application.");
+    expect(corps, fichier).toContain("Cette version du contrat n''est plus proposée. Rechargez la page ; depuis l''application Android, signez le contrat sur jolene.app.");
   });
 });

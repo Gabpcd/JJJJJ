@@ -36,13 +36,15 @@ BEGIN
      OR NOT public.fn_a_permission_etablissement('profil_etab', v_etab_id) THEN
     RETURN jsonb_build_object('success', false, 'error', 'Accès refusé');
   END IF;
-  -- Texte v1.0 retiré le 10/12/2026 (migration 20261210200000) : un écran
-  -- ou une application encore chargé avec l'ancien texte doit être rechargé.
+  -- Texte v1.0 retiré le 10/12/2026 (migration 20261210200000). Une page web
+  -- ancienne doit être rechargée ; l'application Android 1.0.9 (26) embarque
+  -- l'ancien texte sans mise à jour possible : signature sur le site
+  -- (docs/mobile-swift/DECISION_ANDROID.md, docs/recettes/2026-12-10-contrat-service-v101.md).
   IF p_version = 'v1.0' THEN
     RETURN jsonb_build_object(
       'success', false,
       'code', 'CONTRAT_VERSION_PERIMEE',
-      'error', 'Cette version du contrat n''est plus proposée : rechargez la page ou mettez à jour l''application.'
+      'error', 'Cette version du contrat n''est plus proposée. Rechargez la page ; depuis l''application Android, signez le contrat sur jolene.app.'
     );
   END IF;
   IF p_version IS DISTINCT FROM 'v1.0.1' THEN
