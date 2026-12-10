@@ -230,6 +230,27 @@ BEGIN
         WHERE signature=r.signature AND categorie='SERVICE_ONLY_REVOQUE' AND definition_md5=r.nouveau_corps;
       IF NOT FOUND THEN RAISE EXCEPTION 'F1 inventaire : registre historique non préparé'; END IF;
     END LOOP;
+    -- Successeur de dec_calculer_commission (20261210210000 : estimation des
+    -- missions non terminées, branche ELSIF ajoutée seule) : le corps rejoué
+    -- par les blocs historiques est reconstruit exactement en retirant cette
+    -- branche, puis restauré avec le reste par l'annulation JF174.
+    SELECT * INTO v_proc FROM pg_proc WHERE oid='public.dec_calculer_commission()'::regprocedure;
+    IF md5(v_proc.prosrc)='aec58df68a96484f75f5509c5e7cecc0' THEN
+      IF strpos(v_proc.prosrc,E'    ELSIF NEW.statut IN (''OUVERTE''')=0
+        OR strpos(v_proc.prosrc,E'    END IF;\n    RETURN NEW;')=0
+      THEN RAISE EXCEPTION 'F1 inventaire : successeur commission illisible'; END IF;
+      v_previous:=left(v_proc.prosrc,strpos(v_proc.prosrc,E'    ELSIF NEW.statut IN (''OUVERTE''')-1)
+        ||substr(v_proc.prosrc,strpos(v_proc.prosrc,E'    END IF;\n    RETURN NEW;'));
+      IF md5(v_previous) IS DISTINCT FROM '2767aab47df4d531744cd751a4faed95'
+      THEN RAISE EXCEPTION 'F1 inventaire : prédécesseur commission non reconstruit'; END IF;
+      EXECUTE replace(pg_get_functiondef(v_proc.oid),v_proc.prosrc,v_previous);
+      IF md5(pg_get_functiondef(v_proc.oid)) IS DISTINCT FROM '4c0238a79c1e54e0b17ad55f89e35104'
+      THEN RAISE EXCEPTION 'F1 inventaire : définition commission historique inexacte'; END IF;
+      UPDATE private.security_definer_inventory SET definition_md5='2767aab47df4d531744cd751a4faed95'
+        WHERE signature='dec_calculer_commission()' AND categorie='SERVICE_ONLY_REVOQUE'
+          AND definition_md5='aec58df68a96484f75f5509c5e7cecc0';
+      IF NOT FOUND THEN RAISE EXCEPTION 'F1 inventaire : registre commission non préparé'; END IF;
+    END IF;
     PERFORM pg_temp.f1_inventory_test();
     RAISE EXCEPTION 'F1_INVENTAIRE_SUCCESSEUR_ANNULATION' USING ERRCODE='JF174';
   EXCEPTION WHEN SQLSTATE 'JF174' THEN

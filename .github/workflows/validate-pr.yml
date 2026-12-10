@@ -202,6 +202,9 @@ jobs:
       - name: Notifications (B9) — plus aucune écriture directe des clients, déclencheur et RPC serveur, câblage sans réseau
         run: node --test tests/node/notifications-ecritures-serveur-b9.node.mjs
 
+      - name: Commission d'une mission non terminée (B9) — sans plafond générique, escrow et lignes stockées, sans réseau
+        run: node --test tests/node/commission-plafond.node.mjs
+
       - name: Isolation du draft contrat SQL sans réseau
         run: node --test tests/node/contrat-v11-sql-proof.node.mjs
 
@@ -1104,6 +1107,13 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE notifications_ecritures_b9_banc'
           PGDATABASE=notifications_ecritures_b9_banc node --test tests/postgres/notifications-ecritures-serveur-b9.pg17.mjs
+      - name: Commission d'une mission non terminée (B9) — plafond générique reproduit puis retiré sur le schéma du dépôt (base dédiée)
+        # Migration 20261210210000, même dump épinglé que l'étape précédente (commit déjà récupéré) : commission calculée
+        # sur 25 €/h, escrow périmé et litige salarié reproduits sur les corps LIVE ; lignes non terminées recalculées sans
+        # notification ni blocage ; parcours, escrow et litige conformes après.
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE commission_plafond_banc'
+          PGDATABASE=commission_plafond_banc node --test tests/postgres/commission-plafond.pg17.mjs
       - name: Alignement staging — résolution des alias du catalogue
         run: node --test tests/postgres/align-staging-catalogue.pg17.mjs
       - name: Factures — émission atomique et reprise email PostgreSQL 17 isolé

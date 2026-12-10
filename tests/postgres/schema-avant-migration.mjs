@@ -57,6 +57,17 @@ export const DUMP_AVANT_B9_ECRITURES_NOTIFICATIONS = Object.freeze({
   sha256: 'de34f19e07433e19b85dd1afdd9194d147c04f0e043376faf1192b2ea375f235',
 });
 
+/**
+ * Dump avant la migration 20261210210000 (commission d'une mission non terminée sans plafond générique) : même
+ * re-baseline du 28/11/2026 (#1209), toujours le dump de main au 10/12/2026 ; ses corps des trois fonctions redéfinies
+ * sont ceux relus en production le 10/12/2026.
+ */
+export const DUMP_AVANT_COMMISSION_PLAFOND = Object.freeze({
+  commit: '39bc9e6b1b31ea5d046ce68a8939eb566d9f288c',
+  blob: 'f97e3b543b31d2011ec103d53e854e264f887690',
+  sha256: 'de34f19e07433e19b85dd1afdd9194d147c04f0e043376faf1192b2ea375f235',
+});
+
 const git = args => execFileSync('git', args, { cwd: RACINE, encoding: 'utf8', maxBuffer: 1 << 28,
   stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' } });
 
