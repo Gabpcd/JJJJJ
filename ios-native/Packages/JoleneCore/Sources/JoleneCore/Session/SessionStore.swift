@@ -33,8 +33,10 @@ import Combine
 ///   (`.ready`), `AuditPort.activite()` (`fn_maj_activite_soignant()`), dans une tâche **non attendue**
 ///   (`auditEnCours`) : la connexion n'en dépend jamais. La tâche part au retour du contrôleur, donc après la lecture
 ///   du rôle et du profil (le web, lui, journalise juste après `signInWithPassword`). Jamais d'activité pour un
-///   établissement (correction 12). Toute connexion par mot de passe passe par ici, y compris celle du compte rapide
-///   (`RootView.suivre`, issue `.connexion`), que le web ne journalise pas : écart assumé, c'est une connexion ;
+///   établissement (correction 12). Toute connexion faite pour ouvrir une session passe par ici, y compris celle du
+///   compte rapide (`RootView.suivre`, issue `.connexion`), que le web ne journalise pas : écart assumé, c'est une
+///   connexion. La vérification de l'ancien mot de passe d'un changement de mot de passe
+///   (`SupabaseMotDePasseGateway`) appelle le SDK hors du store et n'écrit rien, comme le web ;
 /// - restauration, revalidation, identité ouverte par l'inscription (`ouvrirIdentiteInscription`), session reçue du
 ///   SDK : rien, comme le web ;
 /// - `signOut` avec une identité ouverte (espace prêt ou bloqué : JWT présent) → `AuditPort.deconnexion()`

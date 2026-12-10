@@ -193,14 +193,18 @@ embarque le correctif** : un run de `ios-swift-staging.yml` sur son SHA, puis la
 `journaux_audit` du projet STAGING. `StagingConnexionTests` se connecte par l'écran de connexion,
 relance l'app (session restaurée) et se déconnecte : chaque exécution du test doit laisser, pour
 l'identité de test, une ligne `CONNEXION` (une seule : la restauration n'en écrit pas) et une ligne
-`DECONNEXION`, toutes deux sous l'agent `jolene-ios/…`.
+`DECONNEXION`, toutes deux sous l'agent `jolene-ios/…`. Préalable à contrôler avant de conclure du
+run : l'identité de test doit porter `app_metadata.role`. Le rôle que le test affiche vient de
+`fn_get_my_role`, à qui une ligne `soignants` suffit, alors que `fn_audit_connexion` passe par
+`mon_role()` ; sans ce champ aucune ligne n'est écrite (limite ci-dessus), et son absence ne dirait
+rien du câblage.
 
 Portée de l'activité : comme sur le web, `fn_maj_activite_soignant()` ne part qu'à la connexion par
 mot de passe. Une app native garde sa session bien plus longtemps qu'un navigateur : un soignant
 dont la session est restaurée sans nouvelle connexion sort du compteur à 7 jours
 (`fn_compteur_soignants_disponibles`) et du récapitulatif à 30 jours (`fn_email_recap_hebdo`), sauf
-changement de statut d'une de ses missions (`dec_mettre_a_jour_fiabilite`). Cet effet n'est donc
-corrigé qu'en partie (§8).
+quand une de ses missions passe à `TERMINEE` (`dec_mettre_a_jour_fiabilite`, seul autre écrivain de
+cette colonne dans le schéma versionné). Cet effet n'est donc corrigé qu'en partie (§8).
 
 ## 7. Vérifications du lot
 

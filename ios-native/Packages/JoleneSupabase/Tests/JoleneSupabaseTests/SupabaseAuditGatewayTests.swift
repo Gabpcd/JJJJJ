@@ -5,7 +5,7 @@ import XCTest
 @testable import JoleneSupabase
 
 /// Audit du lot 1 (décision 5) : connexion / déconnexion par `fn_audit_connexion` et activité
-/// par `fn_maj_activite_soignant`, comme `AuthContext.tsx` l.186-198 ; assignation par
+/// par `fn_maj_activite_soignant`, comme `connexion()` et `deconnexion()` d'`AuthContext.tsx` ; assignation par
 /// `fn_ecrire_audit_safe` comme `DetailMissionSoignant.tsx` l.824-836. Best-effort : un
 /// `{success:false}` n'est pas une erreur ; un refus de contrat (PGRST202) n'est jamais renvoyé.
 final class SupabaseAuditGatewayTests: XCTestCase {
