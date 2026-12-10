@@ -1,4 +1,4 @@
-export const CONTRAT_SERVICE_VERSION = 'v1.0';
+export const CONTRAT_SERVICE_VERSION = 'v1.0.1';
 
 export interface EtablissementContratInfo {
   nom?: string | null;
@@ -83,9 +83,9 @@ Le présent contrat a pour objet de définir les conditions dans lesquelles Jole
 
 4.2 Le taux de commission applicable est exprimé hors taxes et correspond à celui défini sur le profil Établissement au moment de l'assignation de la mission. Le taux standard est de 15 % HT. Il peut être négocié individuellement ou au niveau du groupe de santé d'appartenance.
 
-4.3 La commission est calculée sur le montant brut total de la mission (heures travaillées multipliées par le taux horaire, majorations incluses). La TVA au taux en vigueur s'y ajoute ; au taux de 20 %, la commission standard de 15 % HT représente 18 % TTC. Elle est due exclusivement par l'Établissement à Jolene et ne réduit jamais la rémunération du Soignant.
+4.3 La commission est calculée sur la base financière validée dans la Plateforme : honoraires HT pour une mission libérale, ou rémunération brute contractuelle pour une mission salariée, majorations et indemnités incluses lorsqu'elles entrent dans cette base. Les heures retenues pour cette base sont, pauses exclues, le plus élevé du total des heures prévues et du total des heures pointées, sauf lorsque la résolution d'un litige fixe les heures. La TVA au taux en vigueur s'y ajoute ; au taux de 20 %, la commission standard de 15 % HT représente 18 % TTC. Elle est due exclusivement par l'Établissement à Jolene et ne réduit jamais la rémunération du Soignant.
 
-4.4 La commission est figée au moment de l'assignation de la mission et ne peut être modifiée a posteriori sauf renégociation explicite.
+4.4 Le taux de commission est figé au moment de l'assignation de la mission et ne peut être modifié a posteriori sauf renégociation explicite. Le montant de la commission n'est pas figé à l'assignation : il résulte de l'application de ce taux à la base définie à l'article 4.3.
 
 4.5 Jolene émet une facture de commission à l'Établissement selon une fréquence mensuelle ou hebdomadaire selon les modalités de la mission. Cette facture est payable à 30 jours date d'émission.
 
@@ -172,14 +172,18 @@ Le présent contrat est signé électroniquement par l'Établissement via la pla
 ---
 
 **Version du contrat** : ${CONTRAT_SERVICE_VERSION}
-**Dernière mise à jour** : 29 avril 2026
+**Dernière mise à jour** : 10 décembre 2026
 `.trim();
 }
 
 export const CONTRAT_SERVICE_TEXTE = buildContratServiceTexte({});
-// Empreinte du modèle v1.0 avec champs établissement neutres. Le backend la
-// combine aux données légales relues en base pour produire l'empreinte signée.
-export const CONTRAT_SERVICE_TEMPLATE_FINGERPRINT = '11202a832970b69fcccbcdb95f079cd3d2d4b7bfbf4dc39d64ff961100c547f8';
+// Empreinte (sha256 de CONTRAT_SERVICE_TEXTE) du modèle avec champs
+// établissement neutres. Le backend (fn_signer_contrat_service) la combine aux
+// données légales relues en base pour produire l'empreinte signée : toute
+// modification du texte change cette empreinte, la version et la migration de
+// la RPC. Gardé par contratServiceEtablissement.test.ts (texte ↔ empreinte ↔
+// dernière définition SQL).
+export const CONTRAT_SERVICE_TEMPLATE_FINGERPRINT = '87ab7c149d255be2f22df2bd6137bd833585bf42d148a9f7dac6dc42bd411464';
 
 export async function hashContratTexte(texte: string): Promise<string> {
   const encoder = new TextEncoder();

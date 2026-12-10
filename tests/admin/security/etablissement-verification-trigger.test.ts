@@ -120,4 +120,30 @@ describe('établissement — remplacement sûr des sources de vérification', ()
       "WHEN NOT v_source_changee\n              AND OLD.statut_verification = 'VERIFIE' THEN 'EN_COURS'",
     );
   });
+
+  it('contrat v1.0.1 : la redéfinition conserve la preuve active, les droits et l’empreinte serveur', () => {
+    const v101 = readFileSync(
+      'supabase/migrations/20261210200000_contrat_service_v101_assiette_commission.sql',
+      'utf8',
+    );
+    const debut = v101.indexOf('CREATE OR REPLACE FUNCTION public.fn_signer_contrat_service(');
+    const fin = v101.indexOf('\n$signer_contrat_v101$;', debut);
+    expect(debut).toBeGreaterThanOrEqual(0);
+    expect(fin).toBeGreaterThan(debut);
+    const signer = v101.slice(debut, fin);
+
+    expect(signer).toContain('SECURITY DEFINER');
+    expect(signer).toContain("SET search_path TO 'pg_catalog', 'public', 'storage', 'extensions'");
+    expect(signer).toContain('RETURNING signed_at INTO v_signature_le');
+    expect(signer).toContain('contrat_service_signe_le = v_signature_le');
+    expect(signer).toContain('WHERE etablissement_id = v_etab_id AND revoked_at IS NULL');
+    expect(signer).not.toContain("set_config('app.internal_operation'");
+    // Le hash envoyé par le navigateur reste ignoré : l'empreinte est calculée en base.
+    expect(signer.split('p_contenu_hash').length - 1).toBe(1);
+    expect(signer).not.toContain("'v1.0',");
+    expect(v101).toMatch(/REVOKE ALL ON FUNCTION public\.fn_signer_contrat_service\(text, text, text, text, text\) FROM PUBLIC, anon;/);
+    expect(v101).toMatch(/GRANT EXECUTE ON FUNCTION public\.fn_signer_contrat_service\(text, text, text, text, text\) TO authenticated, service_role;/);
+    expect(v101).toContain("WHERE i.signature = 'fn_signer_contrat_service(text,text,text,text,text)'");
+    expect(v101).not.toMatch(/^\s*(BEGIN|COMMIT);/mi);
+  });
 });
