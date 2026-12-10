@@ -4,8 +4,9 @@ import { MemoryRouter } from 'react-router-dom';
 import PageConfidentialite from './PageConfidentialite';
 
 /**
- * Article 5 de la politique de confidentialité : la conservation des pièces du soignant doit dire ce que fait le
+ * Article 5 de la politique de confidentialité : la conservation des pièces du Soignant doit dire ce que fait le
  * serveur à la suppression du compte (docs/CONFORMITE.md §6.7, migrations 20261128140000 et 20261128140100).
+ * La ligne est bornée au Soignant : la suppression d'un compte établissement n'efface pas ses pièces (§6.6).
  */
 function lignesArticle5(): string[] {
   render(
@@ -20,14 +21,14 @@ function lignesArticle5(): string[] {
     .map((ligne) => Array.from(ligne.querySelectorAll('th, td'), (c) => c.textContent?.trim()).join(' | '));
 }
 
-it('décrit les pièces du soignant comme le serveur les traite : effacées à la suppression, trace gardée cinq ans', () => {
+it('décrit les pièces du Soignant comme le serveur les traite : effacées à la suppression, trace gardée cinq ans', () => {
   const lignes = lignesArticle5();
 
   expect(lignes).toContain(
-    'Documents professionnels (copies et informations lues sur le document) | Pendant la durée du compte | Effacés à la suppression du compte',
+    'Documents professionnels du Soignant (copies et informations lues sur le document, hors trace ci-dessous) | Pendant la durée du compte | Effacés à la suppression du compte',
   );
   expect(lignes).toContain(
-    'Trace de la vérification (type de document, date, résultat, sans copie) | Pendant la durée du compte | 5 ans',
+    'Trace de la vérification de ces documents (type de document, dates, résultat et qualification vérifiée, sans copie) | Pendant la durée du compte | 5 ans',
   );
   // Les deux lignes se suivent, juste après les données d'identification.
   const rang = lignes.findIndex((l) => l.startsWith('Documents professionnels'));
@@ -42,6 +43,17 @@ it("ne promet plus une conservation calée sur la validité de la pièce ni un a
   expect(lignes.some((l) => l.includes('Durée de validité'))).toBe(false);
   expect(lignes).not.toContain('Documents professionnels | Durée de validité | 5 ans');
   expect(lignes.filter((l) => l.startsWith('Documents professionnels'))).toHaveLength(1);
+});
+
+it("ne promet l'effacement que pour les pièces du Soignant, et pas pour ce que la trace garde", () => {
+  const lignes = lignesArticle5();
+  const pieces = lignes.find((l) => l.startsWith('Documents professionnels')) ?? '';
+  const trace = lignes.find((l) => l.startsWith('Trace de la vérification')) ?? '';
+
+  expect(pieces).toContain('du Soignant');
+  expect(pieces).toContain('hors trace ci-dessous');
+  expect(trace).toContain('de ces documents');
+  expect(trace).toContain('dates, résultat et qualification vérifiée');
 });
 
 it('garde les autres lignes du tableau et date la mise à jour', () => {

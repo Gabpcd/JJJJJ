@@ -16,8 +16,9 @@
 - Les CGV (art. 2), elles, décrivent le calcul : « majorations et indemnités incluses ».
 - Second écart, plus petit : le contrat parle d'heures « travaillées », le serveur retient le plus
   élevé du prévu et du pointé.
-- Aucune surface ne contredit à la fois le contrat et le calcul : **aucun texte n'est aligné** par
-  la PR qui apporte cette note.
+- Aucun texte ne contredit à la fois le contrat et le calcul : **aucun texte n'est aligné** par
+  la PR qui apporte cette note. Un montant, lui, est en dessous des deux : l'estimation des frais
+  avant publication d'une mission salariée, qui n'inclut ni majorations ni indemnités (§7).
 
 ## 2. Les textes
 
@@ -114,8 +115,9 @@ commentaire, qui montre que l'assiette est voulue dans le code :
 - `net_a_payer` = `total_brut` en libéral ; `total_brut` + IFM + ICP en salarié, soit
   `total_brut` × 1,21.
 - Commission HT = `net_a_payer` × taux ÷ 100, arrondie au centime. TVA : 20 %.
-- Taux : celui figé à l'assignation (`taux_commission_fige`), à défaut le taux négocié de
-  l'établissement, à défaut le paramètre `commission_defaut_pct` (15).
+- Taux, en résumé : celui figé à l'assignation (`taux_commission_fige`), à défaut le taux négocié
+  de l'établissement, à défaut le paramètre `commission_defaut_pct` (15). La cascade exacte est
+  dans `dec_calculer_commission` et `fn_calculer_financier_mission`.
 - Heures : le plus élevé du total des créneaux prévus et du total des créneaux pointés, pauses
   exclues (`GREATEST(…)` dans `fn_calculer_financier_mission`), ou les heures fixées par la
   résolution d'un litige.
@@ -190,21 +192,35 @@ n'aurait été alignée que si elle contredisait les deux.
 | Détail financier d'une mission salariée (`DecompositionFinanciere.tsx`) | « {taux}% HT × {montant} brut total (base + IFM + ICP) » | écart (indemnités) | oui |
 | Détail financier d'une mission libérale (`DecompositionFinanciere.tsx`) | « {taux}% HT × {montant} honoraires bruts » | oui | oui |
 | Facture de commission en PDF (`facture-commission-pdf.ts`) | « super brut (base + IFM + ICP) » ; « honoraires bruts » | écart (indemnités, salarié) | oui |
+| CGV art. 8.2, mission réalisée hors plateforme (`PageCGV.tsx`) | « 15 % HT des montants versés au Professionnel » | écart (indemnités, salarié) | oui |
 | Argumentaire interne (`AdminSales.tsx`) | taux seulement | sans objet | sans objet |
 | Application iOS | aucun texte sur l'assiette | sans objet | sans objet |
 
 Les surfaces en « écart » avec le contrat disent toutes la même chose que le serveur : les modifier
 reviendrait à choisir le contrat contre le calcul, ce que la délégation exclut.
 
-**Estimation avant publication.** Le formulaire de mission (`FormulaireMission.tsx`,
-`EncartCommissionDegressif.tsx`) et le récapitulatif (`mission/ModalRecapMission.tsx`) estiment,
-pour une mission salariée, des frais égaux au taux appliqué à « taux horaire × durée », sans IFM,
-ICP ni majorations. L'estimation suit donc la parenthèse du contrat et sous-estime la commission
-facturée (dans l'exemple du §4 : 30,00 € annoncés, 36,30 € calculés). Elle est présentée comme
-indicative (« Estimation indicative. Le bulletin employeur fera foi et ajoutera les charges,
-majorations CCN, IFM 10 % et ICP 10 % applicables au CDD. »), mais cette mention parle du
-bulletin, pas des frais de Jolene. Elle s'accorde avec le contrat : elle n'est pas modifiée ; elle
-devra suivre la décision du §8.
+**Estimation avant publication : un montant en dessous des deux.** Le formulaire de mission
+(`FormulaireMission.tsx`, `EncartCommissionDegressif.tsx`) et le récapitulatif
+(`mission/ModalRecapMission.tsx`) estiment, pour une mission salariée, des frais égaux au taux
+appliqué à « taux horaire × durée », sans majorations, IFM ni ICP.
+
+- Sans majoration, l'estimation donne le montant de la parenthèse du § 4.3 et reste en dessous du
+  calcul (dans l'exemple du §4 : 30,00 € annoncés, 36,30 € calculés).
+- Avec une majoration de nuit, de dimanche ou de jour férié, elle est en dessous **du contrat et
+  du calcul** : les deux incluent les majorations. Même mission avec 4 heures de nuit majorées de
+  25 % : brut 220,00 € ; estimation 30,00 € ; 33,00 € selon la parenthèse du contrat ; 39,93 €
+  calculés (15 % de 266,20 €).
+
+Les textes qui entourent ce montant ne contredisent ni l'un ni l'autre : la base est affichée
+(« Base brute estimée (taux × durée) »), et la mention « Estimation indicative. Le bulletin
+employeur fera foi et ajoutera les charges, majorations CCN, IFM 10 % et ICP 10 % applicables au
+CDD. » parle du bulletin, pas des frais de Jolene. En libéral, le récapitulatif inclut déjà les
+majorations (« Honoraires estimés HT, majorations incluses »).
+
+Ce montant n'est pas corrigé par la PR qui apporte cette note : c'est un calcul affiché sur un
+écran établissement, pas un texte, et sa formule complète dépend de la décision du §8. Y inclure
+les majorations ne dépend en revanche d'aucune décision (contrat et calcul sont d'accord) : à
+faire dans une PR à part, avec la recette de l'écran aux deux tailles.
 
 ## 8. Décision à prendre
 
@@ -217,15 +233,16 @@ Trois voies. Aucune n'est engagée.
    (notification, préavis de 30 jours, acceptation). Les estimations avant publication sont alors
    à corriger pour inclure les indemnités.
 2. **Mettre le calcul en accord avec la parenthèse du contrat.** Appliquer le taux à
-   `total_brut` en salarié. Baisse de la commission salariée de 17,4 % (1 − 1 ÷ 1,21) ; touche les
-   triggers financiers, la facture de commission, le détail financier, les CGV. Catégorie B9
-   (paiements).
-3. **Ne rien changer.** L'écart reste : un établissement peut opposer la parenthèse du § 4.3 à une
-   facture de mission salariée.
+   `total_brut` en salarié. La commission salariée baisserait de 17,4 % (1 − 1 ÷ 1,21) ; seraient
+   touchés les triggers financiers, la facture de commission, le détail financier et les CGV.
+   Catégorie B9 (paiements).
+3. **Ne rien changer.** L'écart resterait. La portée de la parenthèse du § 4.3 face à une facture
+   de mission salariée est une question de droit, à poser à un conseil.
 
-**Recommandation de Claude** : la voie 1, après avis d'un conseil sur la rédaction du § 4.3 et sur
-le traitement des contrats déjà acceptés. Le calcul est celui que décrivent les CGV, la facture et
-le détail financier ; c'est le contrat qui est resté en arrière. Tant que la décision n'est pas
+**Recommandation de Claude** (une proposition, pas une décision) : la voie 1, après avis d'un
+conseil sur la rédaction du § 4.3 et sur le traitement des contrats déjà acceptés. Motif : le
+calcul est celui que décrivent les CGV, la facture et le détail financier ; le contrat serait le
+seul texte à mettre à jour. Tant que la décision n'est pas
 prise, ne pas écrire de nouveau texte qui reprenne la parenthèse du § 4.3 ni la formule « base
 + IFM + ICP » sur une page publique : « sur la base financière validée de la mission » reste la
 formulation compatible avec les deux.
