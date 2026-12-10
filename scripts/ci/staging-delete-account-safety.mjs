@@ -12,6 +12,8 @@ const LIMIT = 2 * 1024 * 1024;
 const digest = value => createHash('sha256').update(value).digest('hex');
 const fail = code => { throw new Error(`DELETE_ACCOUNT_SAFETY_${code}`); };
 const validSha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value);
+const SAFETY_CODE = /^DELETE_ACCOUNT_SAFETY_[A-Z_]+$/;
+export const isSafetyCode = error => error instanceof Error && SAFETY_CODE.test(error.message);
 
 export function sourceFromGit(env = process.env, cwd = process.cwd()) {
   const git = args => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 15_000,
@@ -21,15 +23,18 @@ export function sourceFromGit(env = process.env, cwd = process.cwd()) {
     const sha = git(['rev-parse', 'HEAD']).trim();
     if (!validSha(env.JOLENE_E2E_EXPECTED_SHA) || sha !== env.JOLENE_E2E_EXPECTED_SHA) fail('SHA');
     const read = path => git(['show', `${sha}:${path}`]);
-    return { sha, manifest: JSON.parse(read(`${FIXTURE}safe-v55.json`)), query: read(`${FIXTURE}catalogue.sql`),
+    return { sha, manifest: JSON.parse(read(`${FIXTURE}safe-v56.json`)), query: read(`${FIXTURE}catalogue.sql`),
       files: new Map(FILES.map(path => [path, read(path)])) };
   } catch { fail('COMMITTED_SOURCE'); }
 }
 
+// Version 56 depuis le 9 décembre 2026 : seul le numéro a changé (paquet ezbr, chemin
+// d'entrée, réglages, source des quatre fichiers et catalogue identiques à la v55 revue),
+// constat du diagnostic d'admission de la PR #1216. Toute autre dérive reste refusée.
 export function checkSource(source) {
   const m = source.manifest;
   if (!validSha(source.sha) || m?.schemaVersion !== 1 || m.projectRef !== PROJECT
-    || m.edge?.slug !== 'delete-account' || m.edge.version !== 55 || m.edge.status !== 'ACTIVE'
+    || m.edge?.slug !== 'delete-account' || m.edge.version !== 56 || m.edge.status !== 'ACTIVE'
     || m.edge.verify_jwt !== false || m.edge.import_map !== false || m.edge.import_map_path !== null
     || !isDeepStrictEqual(Object.keys(m.files ?? {}).sort(), FILES.slice().sort())
     || !(source.files instanceof Map) || source.files.size !== FILES.length
@@ -127,14 +132,64 @@ export function createDeletionSafetyGate({ env = process.env, source = sourceFro
         ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
       if (!response.ok) fail('HTTP');
       return await readResponse(response, files);
-    } catch { fail('READ_REFUSED'); }
+    } catch (error) {
+      // Codes fixes de cette garde (HTTP, BODY_FORMAT, SIZE…) conservés ; toute autre
+      // erreur (réseau, délai, message tiers) reste READ_REFUSED.
+      if (isSafetyCode(error)) throw error;
+      fail('READ_REFUSED');
+    }
   }
-  return async function verify() {
-    checkMetadata(await request('/functions'), source.manifest.edge);
-    checkBody(await request('/functions/delete-account/body', undefined, true), source);
-    const rows = await request('/database/query', { query: source.query, read_only: true });
+  const checkCatalogue = rows => {
     if (!Array.isArray(rows) || rows.length !== 1
       || !acceptedCatalogues(source.manifest).some(catalogue => isDeepStrictEqual(rows[0]?.catalogue, catalogue))) fail('RPC_DRIFT');
-    checkMetadata(await request('/functions'), source.manifest.edge);
   };
+  async function verify() {
+    checkMetadata(await request('/functions'), source.manifest.edge);
+    checkBody(await request('/functions/delete-account/body', undefined, true), source);
+    checkCatalogue(await request('/database/query', { query: source.query, read_only: true }));
+    checkMetadata(await request('/functions'), source.manifest.edge);
+  }
+  // Diagnostic de l'admission seulement, jamais une autorisation : mêmes lectures,
+  // chaque contrôle mené jusqu'au bout. Publie les seuls champs épinglés qui ont
+  // changé (valeurs de déploiement simples) et un code fixe par contrôle.
+  verify.diagnose = async function diagnose() {
+    const code = error => (isSafetyCode(error) ? error.message.slice('DELETE_ACCOUNT_SAFETY_'.length) : 'UNKNOWN');
+    const report = {};
+    try {
+      const rows = await request('/functions');
+      const matching = Array.isArray(rows) ? rows.filter(row => row?.slug === 'delete-account') : [];
+      if (matching.length !== 1) report.metadata = 'METADATA';
+      else {
+        const expected = source.manifest.edge;
+        report.metadata = Object.fromEntries(Object.keys(expected)
+          .filter(key => !isDeepStrictEqual(matching[0][key] ?? null, expected[key]))
+          .map(key => [key, publicValue(key, matching[0][key])]));
+      }
+    } catch (error) { report.metadata = code(error); }
+    try { checkBody(await request('/functions/delete-account/body', undefined, true), source); report.body = 'OK'; }
+    catch (error) { report.body = code(error); }
+    try { checkCatalogue(await request('/database/query', { query: source.query, read_only: true })); report.catalogue = 'OK'; }
+    catch (error) { report.catalogue = code(error); }
+    return report;
+  };
+  return verify;
+}
+
+// Valeur de métadonnée publiable, par clé épinglée : forme attendue de chaque champ de
+// déploiement. Toute autre forme, ou une clé inconnue, est masquée.
+const PUBLIC_FORMS = {
+  id: value => typeof value === 'string' && /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(value),
+  slug: value => typeof value === 'string' && /^[a-z0-9-]{1,64}$/.test(value),
+  version: value => Number.isInteger(value) && value >= 0,
+  ezbr_sha256: value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value),
+  status: value => typeof value === 'string' && /^[A-Z_]{1,32}$/.test(value),
+  verify_jwt: value => typeof value === 'boolean',
+  import_map: value => typeof value === 'boolean',
+  import_map_path: value => value === null || (typeof value === 'string' && /^[A-Za-z0-9_./-]{1,200}$/.test(value)),
+  entrypoint_path: value => typeof value === 'string' && value.length <= 300
+    && /^file:\/\/\/tmp\/user_fn_[A-Za-z0-9_-]+\/source\/[A-Za-z0-9_./-]+$/.test(value),
+};
+export function publicValue(key, value) {
+  const normalised = value === undefined ? null : value;
+  return Object.hasOwn(PUBLIC_FORMS, key) && PUBLIC_FORMS[key](normalised) ? normalised : '<non publiable>';
 }

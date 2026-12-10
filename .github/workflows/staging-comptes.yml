@@ -51,7 +51,7 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Garde de suppression et canari PSC — transports fictifs sans réseau
-        run: node --test tests/node/staging-delete-account-safety.node.mjs
+        run: node --test tests/node/staging-delete-account-safety.node.mjs tests/node/staging-delete-account-admission.node.mjs
       - name: Résoudre les accès du staging uniquement
         run: node scripts/ci/prepare-staging-api-env.mjs
         env:
@@ -66,6 +66,17 @@ jobs:
           VITE_SENTRY_DSN: ''
           VITE_TURNSTILE_SITE_KEY: ''
           VITE_ENV: test
+      # Même garde que chaque suppression du parcours, lancée seule : son code fixe
+      # et, après un refus, son diagnostic (champs épinglés changés, code du source
+      # et du catalogue ; jamais un message ni une réponse) disent ce qui refuse.
+      # N'arrête pas le parcours, qui reste l'étape décisive du job.
+      - name: Admission de la suppression staging — code fixe de la garde
+        continue-on-error: true
+        run: node scripts/ci/staging-delete-account-admission.mjs
+        env:
+          JOLENE_E2E_EXPECTED_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          STAGING_SUPABASE_ACCESS_TOKEN: ${{ secrets.STAGING_SUPABASE_ACCESS_TOKEN }}
+          STAGING_SUPABASE_PROJECT_REF: ${{ secrets.STAGING_SUPABASE_PROJECT_REF }}
       - name: Parcours de comptes jetables via les services existants du staging
         run: node scripts/ci/run-playwright-public.mjs --phase staging-comptes -- test --config=e2e/playwright.staging-comptes.config.ts
         env:
