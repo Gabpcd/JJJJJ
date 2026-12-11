@@ -49,7 +49,9 @@ test('moteur psql : seule la dernière instruction est relue (JSON), arrêt sur 
   assert.deepEqual(await m.executer('BEGIN; SET LOCAL a = 1; COMMIT; SELECT true AS ok;'), [{ ok: true }]);
   const script = appels[0].input;
   assert.ok(script.startsWith('\\o /dev/null\n'), script);
-  assert.ok(script.includes("\\o\nSELECT coalesce(json_agg(l5_banc_ligne), '[]') FROM (SELECT true AS ok) l5_banc_ligne;"), script);
+  assert.ok(script.includes("\\o\nSELECT coalesce(jsonb_agg(l5_banc_ligne), '[]'::jsonb) FROM (SELECT true AS ok) l5_banc_ligne;"), script);
+  // #1230 : json_agg rendait un document sur plusieurs lignes dès deux lignes (« ,\n »), mal relu ; jamais plus.
+  assert.ok(!/\bjson_agg\(l5_banc_ligne\)/.test(script), 'jsonb_agg : document sur une seule ligne');
   // Une colonne nommée comme un alias court ne masque jamais la ligne : alias réservé (job PostgreSQL 17 de #1187).
   await m.executer('SELECT 1 AS r;');
   assert.ok(appels.at(-1).input.includes('FROM (SELECT 1 AS r) l5_banc_ligne;'), appels.at(-1).input);
