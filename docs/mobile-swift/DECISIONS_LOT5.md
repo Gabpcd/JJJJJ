@@ -915,11 +915,14 @@ partie de la tête d'assemblage de la vague D ; aucune exécution contre le STAG
    du run, alors supprimé). **Constat** : l'environnement `native-staging-auth` n'exige aujourd'hui aucune approbation
    (règle de branche `main` seulement) ; le « go B9 » de T13 est donc le geste de lancer le workflow, pas une
    approbation imposée par GitHub. Ajouter un relecteur obligatoire à l'environnement est recommandé.
-   **Piège constaté le 11/12/2026** : pendant un run de ce workflow, qui tient le verrou
-   `jolene-supabase-staging-writes`, le job « Migrations + sécurité SQL » des PR reste en file, et le contrôle
-   « Attendre le schéma staging du commit exact » expire au bout de 900 s (vu sur #1230). Remède : relancer le run en
-   échec une fois le verrou libéré. Le job du parcours a aussi attendu un runner macOS 2 h 30 pendant qu'une série iOS
-   de PR tournait.
+   **Piège constaté le 11/12/2026 (heures UTC)** : sur #1230, le contrôle « Attendre le schéma staging du commit
+   exact » (job 149798539594, run 48730549846) a expiré à 06:58 : « Schéma staging non confirmé […] après 900 s. Le
+   job « Migrations + sécurité SQL (transaction annulée) » n'a pas réussi. Dernier état observé : […] pending ». Que
+   le run 48728515033 de ce workflow tenait alors le verrou `jolene-supabase-staging-writes` est une déduction, pas un
+   constat : même groupe de concurrence, et le job SQL (créé à 06:43) n'a démarré qu'à 07:00:50, juste après la fin
+   de ce run (07:00:20). Remède : relancer le run en échec une fois le verrou libéré. Par ailleurs, le job du parcours
+   du run 48738992332 a attendu environ 2 h 34 avant de démarrer (politique terminée à 07:45, parcours démarré à
+   10:19) ; cause non établie : runner macOS occupé par une série iOS de PR, ou verrou de concurrence.
 8. **Reports et abandons** (décisions prises, non rediscutées) : l'étape (f) du blueprint (membre E2
    `POINTAGE_ONLY`) est reportée après la soumission aux stores ; les critères « 14 jours de bêta » et « crash-free »
    sont abandonnés (D1 de `DECISIONS_LOT6.md`, sur `main`).

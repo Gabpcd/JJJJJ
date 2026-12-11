@@ -11,8 +11,8 @@ distribuée. Heures UTC.
 
 | Étape | Constat | Preuve |
 |---|---|---|
-| CI iOS du commit source | `c4a848244` : tentative 1 en échec sur deux tests d'interface instables sans lien avec le diff (`DemoEvaluationsScoreTests.testEvaluationsStatistiquesDeLaFixturePuisSignalement` sur iPad portrait, `DemoPointageQRTests.testQRDetecteDeuxFoisNEnvoieQuUnScan` sur iPhone) ; tentative 2 (jobs en échec relancés) verte le 11/12/2026 à 06:25 | run `ios-swift-ci.yml` 48646599681 |
-| Build | 2.0.1 (33) envoyé sur TestFlight (test interne) depuis `c4a848244`, traité `VALID` le 11/12/2026 à 06:42 | run `ios-native-testflight.yml` 48728263624 |
+| CI iOS du commit source | `c4a848244` : tentative 1 en échec sur deux tests d'interface (`DemoEvaluationsScoreTests.testEvaluationsStatistiquesDeLaFixturePuisSignalement` sur iPad portrait, `DemoPointageQRTests.testQRDetecteDeuxFoisNEnvoieQuUnScan` sur iPhone), jugés instables : le diff iOS de #1229 ne change que des chaînes de version, les mêmes tests sont verts sur les autres formats de la tentative 1, et ils passent à la tentative 2 ; tentative 2 (jobs en échec relancés) verte, run terminé le 11/12/2026 à 06:24 | run `ios-swift-ci.yml` 48646599681 |
+| Build | 2.0.1 (33) envoyé sur TestFlight (test interne) depuis `c4a848244`, constat `VALID` le 11/12/2026 à 06:39 (journal du job « Traitement App Store Connect ») | run `ios-native-testflight.yml` 48728263624 |
 | Parcours STAGING du lot 5 | lancé tel quel (avant #1230) sur `c4a848244` : vert | run `ios-swift-lot5-staging.yml` 48728515033 |
 | Répétition | mode `verifier` vert | run 48730468041 |
 | Preuve de journalisation | condition de `LOT7.md` §6 tenue : run vert le 11/12/2026 à 10:51 sur `21f58f1da` (sources de l'app identiques à `c4a848244`) ; « Journal de session d'E1 conforme : 2 CONNEXION et 1 DECONNEXION sous jolene-ios/2.0.1, aucune ligne de session sous un autre agent. » Limite : STAGING, build de simulateur du schéma `Jolene-Staging`, pas le binaire de l'App Store ni la production | run `ios-swift-lot5-staging.yml` 48738992332 |
