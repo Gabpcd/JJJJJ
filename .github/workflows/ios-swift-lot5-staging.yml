@@ -10,8 +10,11 @@ name: iOS Swift — lot 5 STAGING (espace établissement)
 #   3. cohorte D5 préparée (E1 propriétaire legacy, S1, M1 + candidature, M2 contrat SIGNE_COMPLET et code actif) ;
 #   4. XCUITest phase 1 (StagingEtabParcoursTests) : connexion, missions, acceptation, contrat signé, code de pointage ;
 #   5. scans d'arrivée puis de départ de M2 sous le JWT de S1, attente de la fin du créneau planifié ;
-#   6. XCUITest phase 2 : validation notée de la présence ;
-#   7. relectures en base (candidature ACCEPTEE, présence validée, aucune ligne d'escrow) ;
+#   6. XCUITest phase 2 : validation notée de la présence, puis déconnexion par l'onglet Compte ;
+#   7. relectures en base (candidature ACCEPTEE, présence validée, aucune ligne d'escrow) et journal de session d'E1
+#      (journaux_audit, lecture seule, borné au run) : au moins une CONNEXION et exactement une DECONNEXION sous
+#      l'agent jolene-ios/<version> (JoleneCore.version du SHA relu), aucune sous un autre agent. C'est la preuve de
+#      journalisation exigée avant une soumission App Store (docs/mobile-swift/LOT7.md §6) ;
 #   8. nettoyage de la cohorte, même en cas d'échec, compte final des objets marqués exigé à 0 ;
 #   9. résumé : tests échoués nommés, bilan de chaque phase, artefact xcresult (seulement si le nettoyage a réussi :
 #      les comptes du run, dont le mot de passe saisi par le test, sont alors supprimés).
@@ -268,7 +271,7 @@ jobs:
           STAGING_SUPABASE_PROJECT_REF: ${{ secrets.STAGING_SUPABASE_PROJECT_REF }}
           LOT5_STAGING_ECRITURE: COHORTE_D5
         run: node scripts/mobile/staging-lot5-fixture.mjs scanner
-      - name: XCUITest phase 2 — validation notée de la présence
+      - name: XCUITest phase 2 — validation notée de la présence, puis déconnexion
         id: phase2
         if: steps.scanner.outcome == 'success'
         timeout-minutes: 20
@@ -322,7 +325,7 @@ jobs:
           ' || true
           rm -f "$RUNNER_TEMP/$PHASE.private.log"
           echo "xcodebuild test-without-building ($PHASE) : code $code"
-      - name: Relectures en base (candidature ACCEPTEE, présence validée, aucune ligne d'escrow)
+      - name: Relectures en base (candidature ACCEPTEE, présence validée, aucune ligne d'escrow, journal de session d'E1 sous jolene-ios)
         id: verifier
         if: steps.phase2.outputs.code == '0'
         env:
@@ -365,7 +368,7 @@ jobs:
                 + (echoues.length ? ` — échoués : ${[...new Set(echoues)].join(", ")}` : ""));
               if (!(code === "0" && s.result === "Passed" && total === attendus && passed === total && failed === 0 && skipped === 0)) ok = false;
             }
-            lignes.push(`- scans de S1 : ${e.ISSUE_SCANNER || "—"} ; relectures en base : ${e.ISSUE_VERIFIER || "—"} ; nettoyage (0 objet marqué) : ${e.ISSUE_NETTOYER || "—"}`);
+            lignes.push(`- scans de S1 : ${e.ISSUE_SCANNER || "—"} ; relectures en base et journal de session d E1 (CONNEXION et DECONNEXION sous jolene-ios/<version>, comptes dans le journal de l étape) : ${e.ISSUE_VERIFIER || "—"} ; nettoyage (0 objet marqué) : ${e.ISSUE_NETTOYER || "—"}`);
             lignes.push(`- étiquette du run : ${e.LOT5_RUN_ID}` + (e.ISSUE_NETTOYER === "success" ? "" : ` — reprise : relancer ce workflow avec nettoyer_run=${e.LOT5_RUN_ID}`));
             if (e.ISSUE_SCANNER !== "success" || e.ISSUE_VERIFIER !== "success" || e.ISSUE_NETTOYER !== "success") ok = false;
             lignes.push("- périmètre : rien en production ; aucun SMS ni e-mail ; preuves = assertions XCUITest et relectures SQL, aucune capture");

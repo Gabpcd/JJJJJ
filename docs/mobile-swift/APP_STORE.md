@@ -31,9 +31,16 @@ distribuée : avant cette préparation, il exigeait la coquille figée 1.0.7 et 
 désormais la coquille figée ou une version de l'app Swift (`ReviewNotes::PREMIERE_VERSION_SWIFT`, 2.0.0 ou plus),
 dont les notes doivent porter exactement une ligne de séparation (`ReviewNotes.exiger_notes_composees!`) : ce sont
 alors le bloc 2.0, le séparateur qui nomme 1.0.7 et les notes de 1.0.7, toujours exacts. Section « Choix de la
-source ». **Condition avant la soumission de la 2.0.1** (`LOT7.md` §6) : un run vert de `ios-swift-staging.yml` sur
-son SHA, puis la relecture dans `journaux_audit` du projet STAGING d'une ligne `CONNEXION` et d'une ligne
-`DECONNEXION` sous l'agent `jolene-ios/2.0.1`.
+source ». **Condition avant la soumission de la 2.0.1** (`LOT7.md` §6) : un run vert de
+`ios-swift-lot5-staging.yml` sur un commit de `main` dont les sources de l'app (`ios-native/` hors
+`ios-native/JoleneUITests/`) sont identiques à celles du commit source du build soumis. Son étape « Relectures en
+base » relit `journaux_audit` du projet STAGING pour le compte établissement du run. Elle exige au moins une ligne
+`CONNEXION` et exactement une ligne `DECONNEXION` sous l'agent `jolene-ios/<version du commit>`, soit
+`jolene-ios/2.0.1`, et aucune sous un autre agent. Lancement :
+`gh workflow run ios-swift-lot5-staging.yml --ref main -f reviewed_sha=<sha de main>`. La condition d'origine (un run
+de `ios-swift-staging.yml` puis une relecture manuelle) n'est pas tenable : ce workflow n'a jamais été lancé, ses
+variables de dépôt et le secret de sa cohorte n'existent pas, et il ne relit pas `journaux_audit`. Ce document ne
+rapporte aucun run de preuve.
 
 ## Ce que fait le workflow, et ce qu'il ne fait jamais
 

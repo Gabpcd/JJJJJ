@@ -12,9 +12,19 @@ import {
   NON_SUPPRIMABLES, sqlResidus, lireResidus, debutIntitule, controlerSessionEtablissement, choisirCleApp, messageServeur, decrireTemoinSansSession,
   prouverRefusTauxMinimum, chargeRefusTaux, intituleRefusTaux, messageTauxMinimum, CLE_TAUX_MINIMUM,
   lireManifesteLectures, requetesLectures, decrireLectureRefusee, CHEMIN_LECTURES, LECTURES_RPC_ADMISES,
+  sqlJournalSession, validerJournalSession, classerAgent, lireVersionAgentIos, versionAgentIosDuDepot, AGENT_IOS,
+  DECONNEXIONS_ATTENDUES, CONNEXIONS_MINIMUM,
 } from '../../scripts/mobile/staging-lot5-fixture.mjs';
 
 const ZERO = Object.fromEntries(COMPTES.map(c => [c, 0]));
+/** Version de l'agent relue dans le dépôt (JoleneCore.version), jamais codée en dur. */
+const VERSION_IOS = versionAgentIosDuDepot();
+const AGENT = `${AGENT_IOS}/${VERSION_IOS}`;
+/** Journal de session conforme : deux connexions explicites (une par phase, build non signé), une déconnexion. */
+const JOURNAL_CONFORME = [
+  { action: 'CONNEXION', agent: AGENT, lignes_session: 2 },
+  { action: 'DECONNEXION', agent: AGENT, lignes_session: 1 },
+];
 const RELU_CONFORME = {
   candidature_statut: 'ACCEPTEE', candidature_traitee: true, m1_statut: 'ASSIGNEE', m1_assignee_s1: true, m1_contrats: 1,
   m2_contrat_statut: 'SIGNE_COMPLET', presence_validee: true, presence_valide_le: true, m2_notations: 1, escrow: 0,
@@ -37,6 +47,8 @@ function banc(t, surcharge = {}) {
     // Plancher du taux (suivi de #1188) : annonce, valeur, verrou serveur (`present` | `absent`), fuite comptée.
     annonceTaux: true, minimumTaux: 12.31, verrouTaux: 'present', fuiteTaux: 0, creationsTaux: [],
     horloge: new Date('2026-11-24T10:00:00.000Z'),
+    // Journal de session d'E1 (`journaux_audit`, compté par action et par agent).
+    journal: JOURNAL_CONFORME.map(l => ({ ...l })),
   };
   // Recherche par étiquette : ce que le STAGING simulé contient pour le run, sans mot de passe.
   b.recherche = () => {
@@ -66,6 +78,7 @@ function banc(t, surcharge = {}) {
       if (sql.includes('FROM public.candidatures') && sql.includes('SELECT id, statut')) return rep(b.candidature ? [b.candidature] : []);
       if (sql.includes('AS arrivee')) return rep(b.presence ? [b.presence] : []);
       if (sql.includes('AS candidature_statut')) return rep([b.relu]);
+      if (sql.includes('AS lignes_session')) return rep(b.journal);
       if (sql.includes('AS auth;')) { b.recherches += 1; return rep([b.recherche()]); }
       if (sql.includes('AS residus;')) return rep([{ residus: { ...Object.fromEntries(Object.keys(NON_SUPPRIMABLES).map(t => [t, []])), ...b.residus } }]);
       if (sql.includes('AS n FROM public.missions WHERE intitule')) return rep([{ n: b.fuiteTaux }]);
@@ -235,7 +248,9 @@ test('cycle complet : préparer → scanner → vérifier → nettoyer, secrets 
   assert.ok(b.horloge.getTime() >= new Date(manif.m2.fin).getTime(), 'attente de la fin du créneau planifié');
   assert.equal(JSON.parse(readFileSync(b.env.LOT5_XCUITEST_JSON, 'utf8')).presenceId, '1c7b3a6f-2d3e-4f40-8b9c-8d7e6f5a4b3c');
 
-  assert.deepEqual(await b.run('verifier'), { conforme: true });
+  assert.deepEqual(await b.run('verifier'), { conforme: true, connexions: 2, deconnexions: 1, agent: AGENT });
+  assert.ok(b.logs.includes(`Journal de session d'E1 conforme : 2 CONNEXION et 1 DECONNEXION sous ${AGENT}, `
+    + 'aucune ligne de session sous un autre agent.'), 'comptes et version d agent publiés');
   const etat = await b.run('nettoyer');
   assert.equal(etat.total, 0);
   assert.equal(b.users.size, 0, 'comptes Auth supprimés');
@@ -315,6 +330,106 @@ test('relectures : chaque écart est nommé ; un compte illisible n est jamais u
   assert.equal(totalMarques(ZERO), 0);
   assert.throws(() => totalMarques({ ...ZERO, missions: undefined }), /illisible \(missions\)/);
   assert.throws(() => totalMarques({ ...ZERO, missions: '0' }), /illisible/);
+});
+
+// Preuve de journalisation de l'app iOS (docs/mobile-swift/LOT7.md §6) : journal de session d'E1 relu par `verifier`.
+test('journal de session : conforme avec une ou deux connexions, une déconnexion, sous l agent de la version du dépôt', () => {
+  assert.match(VERSION_IOS, /^[0-9]+(\.[0-9]+){1,3}$/, 'version lue dans JoleneCore.swift');
+  assert.deepEqual(validerJournalSession(JOURNAL_CONFORME, VERSION_IOS), { ecarts: [], connexions: 2, deconnexions: 1 });
+  // Phase 2 restaurée (build signé) : une seule connexion explicite, toujours conforme.
+  assert.deepEqual(validerJournalSession([{ ...JOURNAL_CONFORME[0], lignes_session: 1 }, JOURNAL_CONFORME[1]], VERSION_IOS).ecarts, []);
+  // Complément séparé admis ; jamais un autre chiffre de version.
+  assert.equal(classerAgent(`${AGENT} (iPhone)`, VERSION_IOS).attendu, true);
+  assert.equal(classerAgent(`${AGENT}0`, VERSION_IOS).attendu, false);
+  assert.equal(classerAgent(`${AGENT}.1`, VERSION_IOS).attendu, false);
+  assert.equal(CONNEXIONS_MINIMUM, 1);
+  assert.equal(DECONNEXIONS_ATTENDUES, 1);
+});
+
+test('journal de session : chaque écart fait échouer verifier, nommé, sans adresse, identifiant ni agent système recopié', async t => {
+  const autreVersion = VERSION_IOS.replace(/[0-9]+$/, d => String(Number(d) + 1));
+  const cas = [
+    ['aucune CONNEXION', [JOURNAL_CONFORME[1]],
+      [new RegExp(`CONNEXION sous ${AGENT.replaceAll('.', '\\.')} : attendu au moins 1, relu 0`)]],
+    ['DECONNEXION absente', [JOURNAL_CONFORME[0]],
+      [new RegExp(`DECONNEXION sous ${AGENT.replaceAll('.', '\\.')} : attendu exactement 1, relu 0 \\(déconnexion non journalisée`)]],
+    ['DECONNEXION en double', [JOURNAL_CONFORME[0], { ...JOURNAL_CONFORME[1], lignes_session: 2 }],
+      [/DECONNEXION sous jolene-ios\/[0-9.]+ : attendu exactement 1, relu 2/]],
+    ['agent système (CFNetwork) sur la connexion', [JOURNAL_CONFORME[1],
+      { action: 'CONNEXION', agent: 'Jolene/25 CFNetwork/3826.500.111 Darwin/25.0.0', lignes_session: 2 }],
+    [/CONNEXION sous jolene-ios\/[0-9.]+ : attendu au moins 1, relu 0/,
+      /2 ligne\(s\) CONNEXION sous un autre agent que jolene-ios \(agent système, non recopié\) : attendu 0/]],
+    ['agent absent sur la déconnexion', [JOURNAL_CONFORME[0], { action: 'DECONNEXION', agent: null, lignes_session: 1 }],
+      [/DECONNEXION sous jolene-ios\/[0-9.]+ : attendu exactement 1, relu 0/, /1 ligne\(s\) DECONNEXION sous agent absent/]],
+    ['version d agent différente', JOURNAL_CONFORME.map(l => ({ ...l, agent: `${AGENT_IOS}/${autreVersion}` })),
+      [/CONNEXION sous jolene-ios\/[0-9.]+ : attendu au moins 1, relu 0/,
+        new RegExp(`2 ligne\\(s\\) CONNEXION sous version d'agent jolene-ios/${autreVersion.replaceAll('.', '\\.')} : attendu 0`),
+        new RegExp(`1 ligne\\(s\\) DECONNEXION sous version d'agent jolene-ios/${autreVersion.replaceAll('.', '\\.')}`)]],
+    ['journal vide', [], [/CONNEXION sous .* relu 0/, /DECONNEXION sous .* relu 0/]],
+    ['compte illisible', [{ action: 'CONNEXION', agent: AGENT, lignes_session: '2' }, JOURNAL_CONFORME[1]], [/illisible/]],
+  ];
+  for (const [nom, journal, motifs] of cas) {
+    const b = banc(t);
+    await b.run('preparer');
+    await b.run('scanner');
+    const manif = JSON.parse(readFileSync(b.env.LOT5_MANIFEST, 'utf8'));
+    b.journal = journal;
+    await assert.rejects(b.run('verifier'), e => {
+      assert.match(e.message, /^Relectures L5 non conformes :/, nom);
+      for (const motif of motifs) assert.match(e.message, motif, nom);
+      assert.match(e.message, /journal de session d'E1 : /, nom);
+      for (const prive of [manif.etablissement.id, manif.etablissement.email, manif.soignant.id, 'CFNetwork', 'Darwin']) {
+        assert.ok(!e.message.includes(prive), `${nom} : rien de privé ni d agent système dans le message`);
+      }
+      return true;
+    }, nom);
+    assert.ok(!b.logs.some(l => l.startsWith('Journal de session d\'E1 conforme')), `${nom} : aucun succès publié`);
+  }
+});
+
+test('journal de session : SQL en lecture seule, borné à E1 et au run ; version lue dans le dépôt, recoupée', () => {
+  const m = manifeste('node-1', new Date('2026-11-24T10:00:00.000Z'));
+  const sql = sqlJournalSession(m);
+  assert.ok(sql.includes(`acteur_id = '${m.etablissement.id}'::uuid`), 'acteur : E1 du run');
+  assert.ok(sql.includes("cree_le >= '2026-11-24T10:00:00.000Z'::timestamptz"), 'borné à la préparation du run');
+  assert.ok(sql.includes("action IN ('CONNEXION', 'DECONNEXION')"));
+  assert.ok(sql.includes('FROM public.journaux_audit'));
+  assert.doesNotMatch(sql, /\b(DELETE|UPDATE|INSERT|TRUNCATE|ALTER|DROP)\b/i, 'journaux_audit est immuable : lecture seule');
+  assert.throws(() => sqlJournalSession({ ...m, preparedAt: 'pas une date' }), /preparedAt illisible/);
+  assert.throws(() => sqlJournalSession({ ...m, etablissement: { id: "x' OR true --" } }), /Identifiant L5 invalide/);
+
+  const coeur = v => `public enum JoleneCore {\n    public static let version = "${v}"\n}\n`;
+  assert.equal(lireVersionAgentIos({ joleneCoreSwift: coeur('2.3.4'), baseXcconfig: 'MARKETING_VERSION = 2.3.4\n' }), '2.3.4');
+  assert.throws(() => lireVersionAgentIos({ joleneCoreSwift: coeur('2.3.4'), baseXcconfig: 'MARKETING_VERSION = 2.3.5\n' }),
+    /différente de MARKETING_VERSION 2\.3\.5/);
+  assert.throws(() => lireVersionAgentIos({ joleneCoreSwift: coeur('2.3.4') + coeur('2.3.4'), baseXcconfig: 'MARKETING_VERSION = 2.3.4' }),
+    /répétée/);
+  assert.throws(() => lireVersionAgentIos({ joleneCoreSwift: '', baseXcconfig: '' }), /illisible/);
+  // Même source que la garde d'alignement : JoleneCore.version = MARKETING_VERSION du dépôt.
+  const lire = f => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8');
+  assert.equal(VERSION_IOS, lire('ios-native/Config/Base.xcconfig').match(/^MARKETING_VERSION\s*=\s*(\S+)\s*$/m)[1]);
+  assert.ok(lire('ios-native/Packages/JoleneSupabase/Sources/JoleneSupabase/JoleneSupabase.swift')
+    .includes(`clientInfo = "${AGENT_IOS}/\\(JoleneCore.version)"`), 'agent de l app : jolene-ios/<JoleneCore.version>');
+});
+
+test('journal de session : la phase 2 du XCUITest se déconnecte une fois, et le workflow annonce la relecture', () => {
+  const lire = f => readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8');
+  const swift = lire('ios-native/JoleneUITests/StagingEtabParcoursTests.swift');
+  const phase2 = swift.slice(swift.indexOf('func testPhase2'), swift.indexOf('// MARK: Étapes'));
+  assert.ok(phase2.includes('seDeconnecter()'), 'la phase 2 se termine par la déconnexion');
+  assert.ok(phase2.indexOf('seDeconnecter()') > phase2.indexOf('« Validée »'), 'après la validation relue de la présence');
+  const phase1 = swift.slice(swift.indexOf('func testPhase1'), swift.indexOf('func testPhase2'));
+  assert.ok(!phase1.includes('seDeconnecter()') && !phase1.includes('logout-button'), 'aucune déconnexion en phase 1');
+  assert.equal(swift.match(/tap\("logout-button"\)/g)?.length, DECONNEXIONS_ATTENDUES, 'un seul toucher de déconnexion');
+  assert.equal(swift.match(/seDeconnecter\(\)/g)?.length, 1 + DECONNEXIONS_ATTENDUES, 'une définition, un appel');
+  const etape = swift.slice(swift.indexOf('private func seDeconnecter'));
+  for (const attendu of ['toucherOnglet("tab-etab-compte"', 'element("login-scroll")', 'element("login-error").exists']) {
+    assert.ok(etape.includes(attendu), attendu);
+  }
+  const workflow = lire('.github/workflows/ios-swift-lot5-staging.yml');
+  assert.match(workflow, /- name: Relectures en base \([^)\n]*journal de session[^)\n]*\)\n\s+id: verifier/,
+    'intitulé de l étape de relecture');
+  assert.match(workflow, /journal de session/i);
 });
 
 test('SQL : contexte service, verrou consultatif, aucun contournement de déclencheur, audits conservés', () => {

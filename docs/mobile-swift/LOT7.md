@@ -191,16 +191,42 @@ ouvertes sous 2.0.0 restent sans ligne.
 
 État de la preuve (« livré ≠ mergé ») : tests unitaires et mutations seulement. Aucune écriture
 réelle n'a été observée, et un échec serait silencieux (toute erreur d'audit est avalée par
-construction, côté app comme côté serveur). **Condition avant la soumission de la version qui
-embarque le correctif** : un run de `ios-swift-staging.yml` sur son SHA, puis la relecture dans
-`journaux_audit` du projet STAGING. `StagingConnexionTests` se connecte par l'écran de connexion,
-relance l'app (session restaurée) et se déconnecte : chaque exécution du test doit laisser, pour
-l'identité de test, une ligne `CONNEXION` (une seule : la restauration n'en écrit pas) et une ligne
-`DECONNEXION`, toutes deux sous l'agent `jolene-ios/…`. Préalable à contrôler avant de conclure du
-run : l'identité de test doit porter `app_metadata.role`. Le rôle que le test affiche vient de
-`fn_get_my_role`, à qui une ligne `soignants` suffit, alors que `fn_audit_connexion` passe par
-`mon_role()` ; sans ce champ aucune ligne n'est écrite (limite ci-dessus), et son absence ne dirait
-rien du câblage.
+construction, côté app comme côté serveur).
+
+**Condition avant la soumission de la version qui embarque le correctif** : un run vert de
+`ios-swift-lot5-staging.yml` (parcours établissement STAGING du lot 5) sur un commit de `main` dont
+les sources de l'app (`ios-native/` hors `ios-native/JoleneUITests/`) sont identiques à celles du
+commit source du build soumis. Vérification de l'identité :
+`git diff --quiet <commit du build> <commit du run> -- ios-native ':(exclude)ios-native/JoleneUITests'`
+doit réussir (aucune différence).
+
+- Ce que le run prouve. Le XCUITest `StagingEtabParcoursTests` se connecte par l'écran de connexion
+  en phase 1, de nouveau en phase 2 sauf session restaurée, et se déconnecte une fois par l'onglet
+  Compte à la fin de la phase 2. L'étape « Relectures en base » (`staging-lot5-fixture.mjs
+  verifier`) relit ensuite `journaux_audit` pour le compte établissement du run, borné au run, et
+  échoue nettement sauf si elle trouve au moins une ligne `CONNEXION` et exactement une ligne
+  `DECONNEXION` sous l'agent `jolene-ios/<version>` et aucune ligne de session sous un autre agent.
+  La version est lue dans `JoleneCore.version` du commit du run, recoupée avec `MARKETING_VERSION`.
+  Le journal de l'étape publie les deux comptes et la version d'agent, rien d'autre.
+- Nombre de connexions. Le build de simulateur non signé du workflow garde la session en mémoire
+  du processus (DECISIONS_LOT5.md, parcours n° 4 et 5) : en pratique la phase 2 se reconnecte et le
+  run attend deux `CONNEXION`. Le test admet aussi une session restaurée, qui n'en écrit pas ; le
+  minimum exigé est donc une.
+- Préalable couvert. La cohorte du lot 5 pose `app_metadata.role` sur le compte établissement
+  (`staging-lot5-fixture.mjs preparer`), ce qu'exige `fn_audit_connexion` (`mon_role()`, limite
+  ci-dessus). Le banc PostgreSQL 17 de `validate-pr` rejoue `fn_audit_connexion` sous le JWT de ce
+  compte avec l'en-tête de l'app, puis la même relecture. Cela prouve le SQL, pas l'app.
+- Rien n'est encore prouvé. Ce document ne rapporte aucun run de ce parcours avec la déconnexion,
+  et aucune ligne observée.
+
+Condition d'origine abandonnée : elle demandait un run de `ios-swift-staging.yml` et la relecture
+manuelle de `journaux_audit`. Ce workflow n'est pas exécutable en l'état. Il n'a jamais été lancé,
+les variables de dépôt qu'il lit (`JOLENE_NATIVE_AUTH_REVIEWED_SHA`,
+`JOLENE_NATIVE_STAGING_PUBLISHABLE_KEY`) et le secret de sa cohorte n'existent pas, et il ne relit
+pas `journaux_audit`.
+
+Mode d'emploi du run de preuve (sur `main` seulement, SHA relu égal au SHA dispatché) :
+`gh workflow run ios-swift-lot5-staging.yml --ref main -f reviewed_sha=<sha de main>`.
 
 Portée de l'activité : comme sur le web, `fn_maj_activite_soignant()` ne part qu'à la connexion par
 mot de passe. Une app native garde sa session bien plus longtemps qu'un navigateur : un soignant
