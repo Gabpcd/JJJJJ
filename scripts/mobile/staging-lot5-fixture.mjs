@@ -22,7 +22,10 @@
  *   - `scanner`   : entre les deux phases du XCUITest, code relu inchangé (empreinte comparée à celle de la préparation),
  *                   scans d'arrivée puis de départ sous le JWT de S1 (125 s d'écart, anti-rejeu serveur), attente de la
  *                   fin du créneau planifié, identifiant de la présence ajouté à l'entrée privée ;
- *   - `verifier`  : relectures en base après le parcours (candidature ACCEPTEE, présence validée, aucune ligne d'escrow…) ;
+ *   - `verifier`  : relectures en base après le parcours (candidature ACCEPTEE, présence validée, aucune ligne d'escrow…),
+ *                   puis journal de session d'E1 (`journaux_audit`, borné au run, lecture seule) : au moins une
+ *                   `CONNEXION` et exactement une `DECONNEXION` écrites par l'app sous l'agent `jolene-ios/<version>`,
+ *                   aucune sous un autre agent (preuve de journalisation de l'app iOS, `docs/mobile-swift/LOT7.md` §6) ;
  *   - `nettoyer`  : suppression de la cohorte du manifeste (une transaction, dépendances inconnues refusées), comptes
  *                   Auth supprimés, compte final des objets marqués exigé à 0 ; à lancer même si le parcours échoue ;
  *   - `nettoyer_run` : reprise SANS manifeste (le runner hébergé l'efface avec lui) : la cohorte d'un run passé est
@@ -48,6 +51,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { JOLENE_CORE_SWIFT } from '../check-mobile-build-alignment.mjs';
 
 export const STAGING_REF = 'mejpriaetwgtcstbgfid';
 export const PRODUCTION_REF = 'flripxtsyegjshnhzjkz';
@@ -319,6 +323,119 @@ export function sqlVerifier(m) {
   (SELECT count(*)::integer FROM public.email_queue WHERE destinataire_id = ANY(${ids(m)})) AS emails_cohorte,
   (SELECT count(*)::integer FROM public.preferences_notifications WHERE utilisateur_id = ANY(${ids(m)})
      AND (canal_email IS DISTINCT FROM false OR canal_sms IS DISTINCT FROM false OR canal_push IS DISTINCT FROM false)) AS canaux_ouverts;`;
+}
+
+// MARK: - Journal de session (preuve de journalisation de l'app iOS)
+
+/** Préfixe de l'agent des audits de session de l'app (`JoleneSupabase.clientInfo` = `jolene-ios/<JoleneCore.version>`). */
+export const AGENT_IOS = 'jolene-ios';
+/**
+ * Déconnexions explicites du XCUITest (`StagingEtabParcoursTests`, fin de la phase 2) : une seule, par « Se déconnecter »
+ * de l'onglet Compte. `SessionStore.signOut` écrit `DECONNEXION` avant la révocation, une fois par déconnexion.
+ */
+export const DECONNEXIONS_ATTENDUES = 1;
+/**
+ * Connexions explicites : au moins une. La phase 1 se connecte toujours par l'écran de connexion ; la phase 2 se
+ * reconnecte, sauf si l'app a restauré la session (branche « session restaurée » du test, qui n'écrit pas de
+ * `CONNEXION`). Le test ne fixe pas cette branche : le build de simulateur non signé du workflow garde la session en
+ * mémoire du processus (deux connexions attendues en pratique), un build signé la restaurerait (une seule). Le nombre
+ * exact ne se déduit donc pas de la seule lecture du test : il est publié, jamais supposé.
+ */
+export const CONNEXIONS_MINIMUM = 1;
+
+/**
+ * Version de l'agent iOS, lue là où l'app la prend (`JoleneCore.version`, même lecture que
+ * `scripts/check-mobile-build-alignment.mjs`) et recoupée avec `MARKETING_VERSION` de `ios-native/Config/Base.xcconfig`.
+ * Jamais codée en dur : la preuve porte sur la version du commit dont le binaire du run a été construit.
+ */
+export function lireVersionAgentIos({ joleneCoreSwift, baseXcconfig }) {
+  const declarations = [...String(joleneCoreSwift ?? '').matchAll(/^\s*public static let version = "([^"]*)"\s*$/gm)];
+  const version = declarations.length === 1 ? declarations[0][1] : undefined;
+  if (!version || !/^[0-9]+(\.[0-9]+){1,3}$/.test(version)) {
+    throw new Error(`Version de l'agent iOS illisible dans ${JOLENE_CORE_SWIFT} (${declarations.length > 1 ? 'répétée' : 'absente ou mal formée'}) : `
+      + 'journal de session non vérifiable.');
+  }
+  const marketing = String(baseXcconfig ?? '').match(/^MARKETING_VERSION\s*=\s*(\S+)\s*$/m)?.[1];
+  if (marketing !== version) {
+    throw new Error(`Version de l'agent iOS ${version} différente de MARKETING_VERSION ${marketing ?? 'absente'} `
+      + '(ios-native/Config/Base.xcconfig) : journal de session non vérifiable.');
+  }
+  return version;
+}
+
+/** Version relue dans le dépôt (checkout du SHA relu, celui dont le workflow construit le binaire). */
+export function versionAgentIosDuDepot(racine = new URL('../../', import.meta.url)) {
+  const lire = chemin => readFileSync(new URL(chemin, racine), 'utf8');
+  return lireVersionAgentIos({ joleneCoreSwift: lire(JOLENE_CORE_SWIFT), baseXcconfig: lire('ios-native/Config/Base.xcconfig') });
+}
+
+/**
+ * Lignes `CONNEXION` / `DECONNEXION` d'E1 depuis la préparation du run, comptées par action et par agent
+ * (`navigateur_acteur`, écrit par `fn_audit_connexion` depuis l'en-tête `User-Agent`). Lecture seule : `journaux_audit`
+ * est immuable, aucune de ces lignes n'est jamais supprimée. E1 est créé par le run (`acteur_id` neuf) ; la borne sur
+ * `cree_le` écarte en plus toute ligne antérieure à la préparation.
+ */
+export function sqlJournalSession(m) {
+  const depuis = new Date(m?.preparedAt ?? '');
+  if (Number.isNaN(depuis.getTime())) throw new Error('Manifeste L5 : preparedAt illisible, journal de session non borné.');
+  return `SELECT action, navigateur_acteur AS agent, count(*)::integer AS lignes_session
+FROM public.journaux_audit
+WHERE acteur_id = ${uuid(m.etablissement.id)} AND action IN ('CONNEXION', 'DECONNEXION')
+  AND cree_le >= ${q(depuis.toISOString())}::timestamptz
+GROUP BY action, navigateur_acteur
+ORDER BY action, navigateur_acteur;`;
+}
+
+const echapperRegex = v => v.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * Classe un agent sans jamais le recopier, hormis la version d'un agent `jolene-ios/<version>` (journaux publics : seuls
+ * des comptes et des versions d'agent sont écrits). Agent attendu : celui de la version relue dans le dépôt, suivi ou non
+ * d'un complément séparé, jamais d'un autre caractère de version (`2.0.1` n'accepte pas `2.0.10`).
+ */
+export function classerAgent(agent, version) {
+  if (typeof agent !== 'string' || agent === '') return { attendu: false, libelle: 'agent absent' };
+  if (new RegExp(`^${AGENT_IOS}/${echapperRegex(version)}(?![0-9A-Za-z.+_-])`).test(agent)) return { attendu: true };
+  const autre = agent.match(/^jolene-ios\/([0-9][0-9A-Za-z.+_-]{0,23})/)?.[1];
+  if (autre) return { attendu: false, libelle: `version d'agent ${AGENT_IOS}/${autre}` };
+  return { attendu: false, libelle: `un autre agent que ${AGENT_IOS} (agent système, non recopié)` };
+}
+
+/**
+ * Assertions du journal de session ; rend les écarts (vides si conforme) et les comptes sous l'agent attendu.
+ * Échecs nommés : aucune `CONNEXION`, `DECONNEXION` absente ou en nombre différent, toute ligne sous un autre agent
+ * (agent CFNetwork du système : l'en-tête `User-Agent` n'a pas été posé ; autre version : binaire d'un autre commit).
+ */
+export function validerJournalSession(lignes, version, {
+  connexionsMinimum = CONNEXIONS_MINIMUM, deconnexionsAttendues = DECONNEXIONS_ATTENDUES } = {}) {
+  const agent = `${AGENT_IOS}/${version}`;
+  if (!Array.isArray(lignes)) return { ecarts: ['journal de session illisible : aucune ligne relue'], connexions: 0, deconnexions: 0 };
+  const ecarts = [];
+  const comptes = { CONNEXION: 0, DECONNEXION: 0 };
+  const autres = new Map();
+  for (const l of lignes) {
+    const n = l?.lignes_session;
+    if (!['CONNEXION', 'DECONNEXION'].includes(l?.action) || !Number.isInteger(n) || n < 1) {
+      ecarts.push('journal de session illisible : ligne de compte inattendue (aucun zéro supposé)');
+      continue;
+    }
+    const classe = classerAgent(l.agent, version);
+    if (classe.attendu) comptes[l.action] += n;
+    else {
+      const cle = `${l.action} sous ${classe.libelle}`;
+      autres.set(cle, (autres.get(cle) ?? 0) + n);
+    }
+  }
+  if (comptes.CONNEXION < connexionsMinimum) {
+    ecarts.push(`CONNEXION sous ${agent} : attendu au moins ${connexionsMinimum}, relu ${comptes.CONNEXION} `
+      + '(connexion explicite non journalisée par l app)');
+  }
+  if (comptes.DECONNEXION !== deconnexionsAttendues) {
+    ecarts.push(`DECONNEXION sous ${agent} : attendu exactement ${deconnexionsAttendues}, relu ${comptes.DECONNEXION}`
+      + (comptes.DECONNEXION === 0 ? ' (déconnexion non journalisée par l app)' : ''));
+  }
+  for (const [libelle, n] of autres) ecarts.push(`${n} ligne(s) ${libelle} : attendu 0 (seul ${agent} est admis)`);
+  return { ecarts, connexions: comptes.CONNEXION, deconnexions: comptes.DECONNEXION };
 }
 
 /**
@@ -968,7 +1085,7 @@ export function validerRelectures(r) {
 
 export async function executer({ action, env = process.env, fetchImpl = fetch, log = console.log,
   attendre = ms => new Promise(r => setTimeout(r, ms)), maintenant = () => new Date(),
-  genererMotDePasse = () => `Aa1!${randomBytes(36).toString('base64url')}`, lecturesTexte = null } = {}) {
+  genererMotDePasse = () => `Aa1!${randomBytes(36).toString('base64url')}`, lecturesTexte = null, versionAgentIos = null } = {}) {
   if (!ACTIONS.includes(action)) throw new Error(`Action L5 inconnue (attendu : ${ACTIONS.join(', ')}).`);
   verifierProjet(env); // verrou : avant tout appel réseau
   if (!env.STAGING_SUPABASE_ACCESS_TOKEN) throw new Error('STAGING_SUPABASE_ACCESS_TOKEN requis.');
@@ -1250,11 +1367,18 @@ export async function executer({ action, env = process.env, fetchImpl = fetch, l
   }
 
   if (action === 'verifier') {
+    // Version relue avant toute requête : un dépôt illisible n'envoie rien.
+    const version = versionAgentIos ?? versionAgentIosDuDepot();
     const [relu] = await sql(sqlVerifier(doc));
     const ecarts = validerRelectures(relu);
+    // Journal de session d'E1, lecture seule (`journaux_audit` est immuable : rien n'y est nettoyé).
+    const journal = validerJournalSession(await sql(sqlJournalSession(doc)), version);
+    ecarts.push(...journal.ecarts.map(e => `journal de session d'E1 : ${e}`));
     if (ecarts.length) throw new Error(`Relectures L5 non conformes :\n- ${ecarts.join('\n- ')}`);
     log('Relectures L5 conformes : candidature ACCEPTEE, M1 assignée, présence validée et notée, aucune ligne d escrow.');
-    return { conforme: true };
+    log(`Journal de session d'E1 conforme : ${journal.connexions} CONNEXION et ${journal.deconnexions} DECONNEXION sous `
+      + `${AGENT_IOS}/${version}, aucune ligne de session sous un autre agent.`);
+    return { conforme: true, connexions: journal.connexions, deconnexions: journal.deconnexions, agent: `${AGENT_IOS}/${version}` };
   }
 
   // nettoyer : SQL d'abord (idempotent), puis comptes Auth, puis compte final exigé à 0.

@@ -34,6 +34,7 @@ import {
   manifeste, sqlPreparer, sqlCode, sqlCandidature, sqlPresence, sqlVerifier, sqlNettoyer, sqlCompter, sqlResidus,
   sqlRetrouverRun, cibleDepuisRecherche, lireResidus, totalMarques, GRAPHE_NETTOYAGE, lireGraphe, KIND,
   controlerSessionEtablissement, chargeRefusTaux, messageTauxMinimum, sqlCompterRefusTaux, CLE_TAUX_MINIMUM,
+  sqlJournalSession, validerJournalSession, versionAgentIosDuDepot, AGENT_IOS,
 } from './staging-lot5-fixture.mjs';
 
 /** Littéral SQL d'un argument nommé (charge JSON du natif) : `NULL`, nombre, booléen, texte, ou `jsonb`. */
@@ -117,9 +118,9 @@ GRANT USAGE ON SCHEMA auth, extensions, public, private TO anon, authenticated, 
 export const REQUIS = {
   tables: ['etablissements', 'soignants', 'missions', 'mission_creneaux', 'candidatures', 'contrats_mission', 'presences',
     'scans_pointage', 'notifications', 'preferences_notifications', 'documents_soignants', 'paiements_escrow',
-    'escrow_release_queue', 'notations_missions', 'email_queue', 'membres_etablissement'],
+    'escrow_release_queue', 'notations_missions', 'email_queue', 'membres_etablissement', 'journaux_audit'],
   fonctions: ['fn_test_update_mission', 'fn_blocage_publication_etab', 'fn_postuler_mission', 'fn_scanner_code_pointage',
-    'fn_geler_mission_a_assignation', 'dec_proteger_mission_soignant'],
+    'fn_geler_mission_a_assignation', 'dec_proteger_mission_soignant', 'fn_audit_connexion', 'mon_role'],
 };
 
 /** Instruction sans ses commentaires de tête. */
@@ -347,6 +348,27 @@ export async function parcours(executer, { journal = () => {}, maintenant = new 
   for (const cle of ['escrow', 'escrow_file', 'emails_cohorte', 'canaux_ouverts']) {
     if (relu?.[cle] !== 0) throw new Error(`Banc L5 : relecture ${cle} = ${relu?.[cle]}, attendu 0.`);
   }
+  // Journal de session (preuve de journalisation de l'app iOS, LOT7.md §6) : `fn_audit_connexion` appelée sous le JWT
+  // d'E1 avec l'en-tête `User-Agent` que pose l'app (`request.headers`, comme PostgREST), une connexion puis une
+  // déconnexion ; journal relu par le SQL EXACT du script et validé par la même fonction. Les lignes restent
+  // (`journaux_audit` est immuable) ; l'acteur est l'E1 de ce banc, neuf à chaque parcours.
+  const version = versionAgentIosDuDepot();
+  const [audit] = await pas('journal de session d E1 (fn_audit_connexion sous JWT, en-tête User-Agent de l app)',
+    `${commeUtilisateur(m.etablissement.id)}
+  SELECT set_config('request.headers', '{"user-agent":"${AGENT_IOS}/${version}"}', false);
+  SELECT public.fn_audit_connexion('CONNEXION')::text AS connexion, public.fn_audit_connexion('DECONNEXION')::text AS deconnexion;`);
+  await pas('fin du rôle authenticated (journal de session)', `${FIN_UTILISATEUR}
+SELECT set_config('request.headers', '', false);`);
+  for (const cle of ['connexion', 'deconnexion']) {
+    if (JSON.parse(audit?.[cle] ?? 'null')?.success !== true) {
+      throw new Error(`Banc L5 : fn_audit_connexion (${cle}) non écrite : ${audit?.[cle] ?? 'aucune réponse'}.`);
+    }
+  }
+  const relecture = validerJournalSession(await pas('journal de session relu (sqlJournalSession)', sqlJournalSession(m)), version);
+  if (relecture.ecarts.length || relecture.connexions !== 1) {
+    throw new Error(`Banc L5 : journal de session non conforme (${relecture.connexions} connexion(s)) : ${relecture.ecarts.join(' ; ')}.`);
+  }
+  journal(`journal de session : 1 CONNEXION et 1 DECONNEXION sous ${AGENT_IOS}/${version}, relues par sqlJournalSession`);
   const residus = lireResidus((await pas('résidus non supprimables (sqlResidus)', sqlResidus(m)))[0]);
   if (residus.length) throw new Error(`Banc L5 : résidus inattendus ${JSON.stringify(residus)}.`);
   const [nettoye] = await pas('nettoyage (sqlNettoyer)', sqlNettoyer(m));
@@ -433,7 +455,11 @@ export function moteurPsql({ spawn, env = process.env }) {
     const script = `\\o /dev/null\n${instructions.join('\n')}\n\\o\n`
       // Alias de ligne réservé : un alias court (`r`) serait masqué par une colonne du même nom (« … AS r »), et
       // json_agg agrégerait alors la colonne au lieu de la ligne (job PostgreSQL 17 de #1187, 25/11/2026).
-      + (lisible ? `SELECT coalesce(json_agg(l5_banc_ligne), '[]') FROM (${derniere.replace(/;\s*$/, '')}) l5_banc_ligne;\n` : `${derniere}\n`);
+      // jsonb_agg, jamais json_agg : json_agg sépare les éléments par « ,\n » ; dès deux lignes, la sortie de psql tient
+      // sur plusieurs lignes et la dernière ligne lue n'est plus un document JSON (job PostgreSQL 17 de #1230,
+      // 11/12/2026, journal de session : une ligne par action et par agent). Le texte d'un jsonb tient sur une ligne.
+      // Même forme que la Management API du vrai script : un tableau d'objets, un par ligne.
+      + (lisible ? `SELECT coalesce(jsonb_agg(l5_banc_ligne), '[]'::jsonb) FROM (${derniere.replace(/;\s*$/, '')}) l5_banc_ligne;\n` : `${derniere}\n`);
     const r = lancer(script);
     if (r.status !== 0) throw new Error((r.stderr || r.error?.message || 'psql en échec').trim().split('\n').filter(l => /ERROR|ERREUR/.test(l)).join(' ') || r.stderr);
     return lisible ? JSON.parse(r.stdout.trim().split('\n').at(-1) || '[]') : [];

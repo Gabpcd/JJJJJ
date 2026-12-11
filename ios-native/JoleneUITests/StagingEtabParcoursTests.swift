@@ -32,9 +32,14 @@ private struct CohorteLot5Staging: Sendable {
 ///   service à la préparation, et le QR du plein écran décodé (`CIDetector`) égal au code affiché — jamais le code
 ///   en clair dans un message ou une pièce jointe ;
 /// - phase 2 (après les deux scans et la fin du créneau planifié) : présence de S1 sur M2 validée avec une note de 4,
-///   annoncée après relecture puis relue « Validée ».
-/// Les relectures en base (candidature ACCEPTEE, `presences.valide_par_etablissement`, aucune ligne d'escrow) et le
-/// nettoyage sont faits par le job (`staging-lot5-fixture.mjs verifier` puis `nettoyer`).
+///   annoncée après relecture puis relue « Validée » ; puis déconnexion par l'onglet Compte, retour à l'écran de
+///   connexion sans message d'erreur (preuve de journalisation, `docs/mobile-swift/LOT7.md` §6).
+/// Connexions explicites : la phase 1 passe toujours par l'écran de connexion ; la phase 2 aussi, sauf session restaurée
+/// (aucune `CONNEXION` écrite alors). Une seule déconnexion, en fin de phase 2.
+/// Les relectures en base (candidature ACCEPTEE, `presences.valide_par_etablissement`, aucune ligne d'escrow, journal de
+/// session d'E1 dans `journaux_audit` : au moins une `CONNEXION` et une seule `DECONNEXION` sous `jolene-ios/<version>`,
+/// aucune sous un autre agent) et le nettoyage sont faits par le job (`staging-lot5-fixture.mjs verifier` puis
+/// `nettoyer`).
 final class StagingEtabParcoursTests: JoleneUITestCase {
     /// Lue dans `setUpWithError` (crochet XCTest non isolé, thread principal), comme `proofPrefix` du socle.
     nonisolated(unsafe) private var cohorte: CohorteLot5Staging!
@@ -187,6 +192,9 @@ final class StagingEtabParcoursTests: JoleneUITestCase {
         tap("etab-presences-tab-validees")
         let statut = element("etab-presence-statut-\(presence)")
         require("La présence est relue « Validée »", timeout: 45) { statut.exists && statut.label == "Validée" }
+
+        // Preuve de journalisation de l'app (docs/mobile-swift/LOT7.md §6) : déconnexion explicite, une seule.
+        seDeconnecter()
     }
 
     // MARK: Étapes
@@ -335,6 +343,30 @@ final class StagingEtabParcoursTests: JoleneUITestCase {
             XCTFail("Espace STAGING refusé : écran \(ecran) (« \(element(ecran).label) »)")
             return
         }
+    }
+
+    /// Déconnexion par l'onglet Compte, puis retour à l'écran de connexion sans message d'erreur (modèle :
+    /// `StagingConnexionTests`, étape 5 ; chemin de `DemoEtabCompteTests`). L'onglet monte `EtabCompteScreen`, ou
+    /// `RenvoiWebEtabScreen` si son drapeau `ios_natif_etab_compte_actif` est coupé : les deux portent `logout-button`
+    /// et appellent `SessionStore.signOut`, qui écrit `DECONNEXION` (`fn_audit_connexion`, agent `jolene-ios/<version>`)
+    /// avant la révocation. Un seul toucher : `staging-lot5-fixture.mjs verifier` exige exactement une `DECONNEXION`
+    /// (`DECONNEXIONS_ATTENDUES`) et au moins une `CONNEXION` dans `journaux_audit`.
+    private func seDeconnecter() {
+        toucherOnglet("tab-etab-compte", label: "Compte")
+        let compte = element("etab-compte-screen")
+        let renvoi = element("etab-renvoi-web")
+        let deconnexion = element("logout-button")
+        require("L'onglet Compte offre la déconnexion", timeout: 30) {
+            (self.containerVisible(compte) || self.containerVisible(renvoi)) && deconnexion.exists
+        }
+        if !visible(deconnexion), containerVisible(compte) { scrollTo(deconnexion, in: compte) }
+        tap("logout-button")
+        require("La déconnexion ramène à l'écran de connexion", timeout: 30) {
+            self.containerVisible(self.element("login-scroll")) && self.element("login-email").exists
+        }
+        XCTAssertFalse(tabBarExists, "plus aucun onglet établissement après la déconnexion")
+        XCTAssertFalse(element("etab-compte-screen").exists, "aucun écran établissement conservé")
+        XCTAssertFalse(element("login-error").exists, "déconnexion sans message d'erreur")
     }
 
     private func ouvrirMissions(filtre: String, carte id: String) {
