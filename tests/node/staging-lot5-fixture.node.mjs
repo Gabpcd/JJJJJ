@@ -407,7 +407,11 @@ test('journal de session : E1 est créé par le run avec l identifiant du manife
   const fetchBrut = autre.fetchImpl;
   autre.fetchImpl = async (url, opts) => {
     const r = await fetchBrut(url, opts);
-    if (url.endsWith('/auth/v1/admin/users') && opts.method === 'POST') return { ...r, json: async () => ({ id: '0b6a2f5e-1c2d-4e3f-9a8b-7c6d5e4f3a2b' }) };
+    // Vraie réponse simulée, seul l'identifiant change : l'étiquette du run reste juste, seule la garde sur l'id refuse.
+    if (url.endsWith('/auth/v1/admin/users') && opts.method === 'POST') {
+      const corps = await r.json();
+      return { ...r, json: async () => ({ ...corps, id: '0b6a2f5e-1c2d-4e3f-9a8b-7c6d5e4f3a2b' }) };
+    }
     return r;
   };
   await assert.rejects(executer({ action: 'preparer', env: autre.env, fetchImpl: autre.fetchImpl, log: () => {} }), /créée non confirmée/);
