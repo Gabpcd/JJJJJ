@@ -203,21 +203,36 @@ doit réussir (aucune différence).
 - Ce que le run prouve. Le XCUITest `StagingEtabParcoursTests` se connecte par l'écran de connexion
   en phase 1, de nouveau en phase 2 sauf session restaurée, et se déconnecte une fois par l'onglet
   Compte à la fin de la phase 2. L'étape « Relectures en base » (`staging-lot5-fixture.mjs
-  verifier`) relit ensuite `journaux_audit` pour le compte établissement du run, borné au run, et
+  verifier`) relit ensuite `journaux_audit` pour le compte établissement du run, et
   échoue nettement sauf si elle trouve au moins une ligne `CONNEXION` et exactement une ligne
   `DECONNEXION` sous l'agent `jolene-ios/<version>` et aucune ligne de session sous un autre agent.
   La version est lue dans `JoleneCore.version` du commit du run, recoupée avec `MARKETING_VERSION`.
   Le journal de l'étape publie les deux comptes et la version d'agent, rien d'autre.
-- Nombre de connexions. Le build de simulateur non signé du workflow garde la session en mémoire
-  du processus (DECISIONS_LOT5.md, parcours n° 4 et 5) : en pratique la phase 2 se reconnecte et le
-  run attend deux `CONNEXION`. Le test admet aussi une session restaurée, qui n'en écrit pas ; le
-  minimum exigé est donc une.
+- Bornage au run. La relecture filtre sur l'identifiant du compte établissement, créé par le run avec
+  un identifiant neuf : aucune de ses lignes ne peut précéder le run. Il n'y a pas de borne de temps,
+  qui comparerait l'horloge de la base à celle du runner.
+- Nombre de connexions. Le script exige au moins une `CONNEXION`, pas deux. En pratique, deux
+  lignes sont attendues : le build de simulateur non signé du workflow garde la session en mémoire
+  du processus (DECISIONS_LOT5.md, parcours n° 4 et 5), donc la phase 2 se reconnecte. Le test admet
+  aussi une session restaurée, qui n'écrit pas de `CONNEXION`. Le nombre relu est publié par l'étape.
+- Échec sur une ligne manquante. L'audit de session est best-effort côté app : la déconnexion
+  n'attend son audit que 2,5 s, et tout échec est avalé. Une lenteur ponctuelle du STAGING peut donc
+  faire manquer une ligne sans défaut de l'app. Sur un échec « non journalisée par l'app », relancer
+  le run une fois avant de conclure ; le message d'échec le rappelle.
 - Préalable couvert. La cohorte du lot 5 pose `app_metadata.role` sur le compte établissement
   (`staging-lot5-fixture.mjs preparer`), ce qu'exige `fn_audit_connexion` (`mon_role()`, limite
   ci-dessus). Le banc PostgreSQL 17 de `validate-pr` rejoue `fn_audit_connexion` sous le JWT de ce
   compte avec l'en-tête de l'app, puis la même relecture. Cela prouve le SQL, pas l'app.
-- Rien n'est encore prouvé. Ce document ne rapporte aucun run de ce parcours avec la déconnexion,
-  et aucune ligne observée.
+- Condition tenue le 11/12/2026 pour la 2.0.1 (heures UTC). Run 48738992332 de
+  `ios-swift-lot5-staging.yml` sur `21f58f1da`, vert à 10:51. Ligne du journal de l'étape :
+  « Journal de session d'E1 conforme : 2 CONNEXION et 1 DECONNEXION sous jolene-ios/2.0.1, aucune
+  ligne de session sous un autre agent. » Le build soumis (2.0.1, build 33) vient de `c4a848244` ;
+  `git diff --quiet c4a848244 21f58f1da -- ios-native ':(exclude)ios-native/JoleneUITests'` rend 0.
+  Deux `CONNEXION` : la phase 2 s'est reconnectée, comme attendu.
+- Limite de cette preuve. Elle porte sur le STAGING, avec un build de simulateur du schéma
+  `Jolene-Staging`, pas sur le binaire de l'App Store ni en production. Reste à relire, après la
+  mise en vente de la 2.0.1, la première ligne de production sous `jolene-ios/2.0.1` dans
+  `journaux_audit`.
 
 Condition d'origine abandonnée : elle demandait un run de `ios-swift-staging.yml` et la relecture
 manuelle de `journaux_audit`. Ce workflow n'est pas exécutable en l'état. Il n'a jamais été lancé,

@@ -891,9 +891,13 @@ partie de la tête d'assemblage de la vague D ; aucune exécution contre le STAG
    identifiants ; le code n'apparaît jamais en clair dans un message. Exclu de l'éclat socle de `ios-swift-ci.yml`.
    Ajout du 11/12/2026 (preuve de journalisation, `LOT7.md` §6) : la phase 2 se termine par la déconnexion
    d'E1 par l'onglet Compte, avec retour à l'écran de connexion sans message d'erreur. Les relectures du point 6
-   portent en plus sur le journal de session d'E1 dans `journaux_audit` (lecture seule, bornée au run) : au moins
-   une `CONNEXION`, exactement une `DECONNEXION`, toutes sous `jolene-ios/<version>`, aucune sous un autre agent.
-   À la date de l'ajout, aucun run ne l'a exercé.
+   portent en plus sur le journal de session d'E1 dans `journaux_audit` (lecture seule, bornée au run par
+   l'identifiant d'E1, créé par le run ; pas de borne de temps) : au moins une `CONNEXION`, exactement une
+   `DECONNEXION`, toutes sous `jolene-ios/<version>`, aucune sous un autre agent. Audit best-effort côté app : sur
+   une ligne manquante, relancer le run une fois avant de conclure. Exercé le 11/12/2026 : run 48738992332 sur
+   `21f58f1da`, vert à 10:51 UTC, 2 `CONNEXION` et 1 `DECONNEXION` sous `jolene-ios/2.0.1`, aucune ligne sous un
+   autre agent (`LOT7.md` §6). Avant #1230, le parcours sans déconnexion avait tourné vert sur `c4a848244`
+   (run 48728515033).
 6. **Relectures et nettoyage** : candidature `ACCEPTEE` et `traite_le`, M1 `ASSIGNEE` à S1, contrat créé pour M1,
    contrat de M2 `SIGNE_COMPLET`, `presences.valide_par_etablissement` et `valide_le`, une note
    `ETAB_VERS_SOIGNANT`, aucune ligne `paiements_escrow` ni `escrow_release_queue` pour M1 et M2, aucune notification
@@ -911,6 +915,14 @@ partie de la tête d'assemblage de la vague D ; aucune exécution contre le STAG
    du run, alors supprimé). **Constat** : l'environnement `native-staging-auth` n'exige aujourd'hui aucune approbation
    (règle de branche `main` seulement) ; le « go B9 » de T13 est donc le geste de lancer le workflow, pas une
    approbation imposée par GitHub. Ajouter un relecteur obligatoire à l'environnement est recommandé.
+   **Piège constaté le 11/12/2026 (heures UTC)** : sur #1230, le contrôle « Attendre le schéma staging du commit
+   exact » (job 149798539594, run 48730549846) a expiré à 06:58 : « Schéma staging non confirmé […] après 900 s. Le
+   job « Migrations + sécurité SQL (transaction annulée) » n'a pas réussi. Dernier état observé : […] pending ». Que
+   le run 48728515033 de ce workflow tenait alors le verrou `jolene-supabase-staging-writes` est une déduction, pas un
+   constat : même groupe de concurrence, et le job SQL (créé à 06:43) n'a démarré qu'à 07:00:50, juste après la fin
+   de ce run (07:00:20). Remède : relancer le run en échec une fois le verrou libéré. Par ailleurs, le job du parcours
+   du run 48738992332 a attendu environ 2 h 34 avant de démarrer (politique terminée à 07:45, parcours démarré à
+   10:19) ; cause non établie : runner macOS occupé par une série iOS de PR, ou verrou de concurrence.
 8. **Reports et abandons** (décisions prises, non rediscutées) : l'étape (f) du blueprint (membre E2
    `POINTAGE_ONLY`) est reportée après la soumission aux stores ; les critères « 14 jours de bêta » et « crash-free »
    sont abandonnés (D1 de `DECISIONS_LOT6.md`, sur `main`).

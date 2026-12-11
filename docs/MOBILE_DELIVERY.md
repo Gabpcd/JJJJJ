@@ -99,7 +99,10 @@ Aucune OTA n'a été publiée à ce jour (aucune release `mobile-ota-N`) : la co
 embarque le build web de sa version Google Play (`webDir: 'dist'`, pas de `server.url`), son
 front est celui de son commit source. La 1.0.9 (`versionCode` 26), publiée sur Google Play le
 10/12/2026, exécute le front de `546828adb` (tags `mobile-native-source-android-26` et
-`mobile-native-android-26`) ; la 1.0.10 (`versionCode` 27) est préparée le 10/12/2026. Le
+`mobile-native-android-26`) ; la 1.0.10 (`versionCode` 27), préparée le 10/12/2026, est envoyée à
+Google Play le 10/12/2026 à 22:26 UTC (run `mobile-delivery` 48660944123) ; état publié sur la piste production
+(`RELEASE_LIFECYCLE_STATE_PUBLISHED`) relu le 11/12/2026 à 06:29 UTC (run `mobile-store-status` 48728694119),
+date de publication par Google non connue. Le
 planificateur refuse toute OTA depuis `mobile-native-android-26` dès le premier commit de `main` qui
 suit la 1.0.9 (#1213, 08/12/2026, qui touche `.github/`) ; il la refusait déjà depuis
 `mobile-native-android-25` dès #1185 (25/11/2026). Conditions exactes et inventaires de

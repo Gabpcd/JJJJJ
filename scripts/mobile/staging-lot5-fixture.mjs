@@ -370,18 +370,18 @@ export function versionAgentIosDuDepot(racine = new URL('../../', import.meta.ur
 }
 
 /**
- * Lignes `CONNEXION` / `DECONNEXION` d'E1 depuis la préparation du run, comptées par action et par agent
- * (`navigateur_acteur`, écrit par `fn_audit_connexion` depuis l'en-tête `User-Agent`). Lecture seule : `journaux_audit`
- * est immuable, aucune de ces lignes n'est jamais supprimée. E1 est créé par le run (`acteur_id` neuf) ; la borne sur
- * `cree_le` écarte en plus toute ligne antérieure à la préparation.
+ * Lignes `CONNEXION` / `DECONNEXION` d'E1, comptées par action et par agent (`navigateur_acteur`, écrit par
+ * `fn_audit_connexion` depuis l'en-tête `User-Agent`). Lecture seule : `journaux_audit` est immuable, aucune de ces
+ * lignes n'est jamais supprimée.
+ * Bornage au run par l'acteur seul : E1 est créé par le run (`preparer` pose `auth.users.id = manifeste.etablissement.id`,
+ * un `randomUUID()` neuf, et exige que l'API d'administration confirme la création de cet identifiant ; un identifiant
+ * déjà pris serait refusé). Aucune ligne d'E1 ne peut donc précéder le run. Pas de borne sur `cree_le` : elle
+ * comparerait l'horloge de la base à celle du runner (`preparedAt`), sans rien borner de plus (revue fraîche de #1230, n° 2).
  */
 export function sqlJournalSession(m) {
-  const depuis = new Date(m?.preparedAt ?? '');
-  if (Number.isNaN(depuis.getTime())) throw new Error('Manifeste L5 : preparedAt illisible, journal de session non borné.');
   return `SELECT action, navigateur_acteur AS agent, count(*)::integer AS lignes_session
 FROM public.journaux_audit
 WHERE acteur_id = ${uuid(m.etablissement.id)} AND action IN ('CONNEXION', 'DECONNEXION')
-  AND cree_le >= ${q(depuis.toISOString())}::timestamptz
 GROUP BY action, navigateur_acteur
 ORDER BY action, navigateur_acteur;`;
 }
@@ -400,6 +400,15 @@ export function classerAgent(agent, version) {
   if (autre) return { attendu: false, libelle: `version d'agent ${AGENT_IOS}/${autre}` };
   return { attendu: false, libelle: `un autre agent que ${AGENT_IOS} (agent système, non recopié)` };
 }
+
+/**
+ * Consigne jointe à une ligne manquante (revue fraîche de #1230, n° 3) : l'audit de session est best-effort côté app,
+ * borné à 2,5 s pour la déconnexion (`SessionStore.delaiAuditDeconnexion`), au délai de résolution pour la connexion
+ * (tâche non attendue), et son échec est avalé (`try?`). Une lenteur ponctuelle du STAGING suffit à perdre une ligne
+ * sans défaut de l'app.
+ */
+export const RELANCER_UNE_FOIS = 'audit best-effort borné côté app (2,5 s pour la déconnexion), échec avalé : '
+  + 'relancer le run une fois avant de conclure à un défaut de l app';
 
 /**
  * Assertions du journal de session ; rend les écarts (vides si conforme) et les comptes sous l'agent attendu.
@@ -428,11 +437,11 @@ export function validerJournalSession(lignes, version, {
   }
   if (comptes.CONNEXION < connexionsMinimum) {
     ecarts.push(`CONNEXION sous ${agent} : attendu au moins ${connexionsMinimum}, relu ${comptes.CONNEXION} `
-      + '(connexion explicite non journalisée par l app)');
+      + `(connexion explicite non journalisée par l app ; ${RELANCER_UNE_FOIS})`);
   }
   if (comptes.DECONNEXION !== deconnexionsAttendues) {
     ecarts.push(`DECONNEXION sous ${agent} : attendu exactement ${deconnexionsAttendues}, relu ${comptes.DECONNEXION}`
-      + (comptes.DECONNEXION === 0 ? ' (déconnexion non journalisée par l app)' : ''));
+      + (comptes.DECONNEXION === 0 ? ` (déconnexion non journalisée par l app ; ${RELANCER_UNE_FOIS})` : ''));
   }
   for (const [libelle, n] of autres) ecarts.push(`${n} ligne(s) ${libelle} : attendu 0 (seul ${agent} est admis)`);
   return { ecarts, connexions: comptes.CONNEXION, deconnexions: comptes.DECONNEXION };

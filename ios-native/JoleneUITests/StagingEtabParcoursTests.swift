@@ -359,7 +359,17 @@ final class StagingEtabParcoursTests: JoleneUITestCase {
         require("L'onglet Compte offre la déconnexion", timeout: 30) {
             (self.containerVisible(compte) || self.containerVisible(renvoi)) && deconnexion.exists
         }
-        if !visible(deconnexion), containerVisible(compte) { scrollTo(deconnexion, in: compte) }
+        // Bouton hors écran (petit iPhone, iPad paysage, grande taille de texte) : défilement dans l'écran réellement
+        // monté. `RenvoiWebEtabScreen` n'identifie que son conteneur ; on défile dans sa vue de défilement, à défaut
+        // dans le conteneur lui-même (revue fraîche de #1230, n° 6).
+        if !visible(deconnexion) {
+            if containerVisible(compte) {
+                scrollTo(deconnexion, in: compte)
+            } else if containerVisible(renvoi) {
+                let defilement = renvoi.scrollViews.firstMatch
+                scrollTo(deconnexion, in: containerVisible(defilement) ? defilement : renvoi)
+            }
+        }
         tap("logout-button")
         require("La déconnexion ramène à l'écran de connexion", timeout: 30) {
             self.containerVisible(self.element("login-scroll")) && self.element("login-email").exists
