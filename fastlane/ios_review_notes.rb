@@ -55,7 +55,8 @@ module IosReviewSubmission
     end
 
     # Toutes les versions iOS, tous états, toutes pages : la source de la copie (ReviewNotes.choisir_source) et la
-    # 2.0.0 déjà soumise, en revue ou en vente (ReviewNotes.etat_hors_edition), s'y lisent.
+    # version configurée (`ios.marketingVersion`) déjà soumise, en revue ou en vente (ReviewNotes.etat_hors_edition),
+    # s'y lisent.
     def versions_ios
       @app.get_app_store_versions(filter: { platform: 'IOS' })
     end

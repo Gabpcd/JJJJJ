@@ -350,9 +350,11 @@ test('journal de session : chaque écart fait échouer verifier, nommé, sans ad
   const autreVersion = VERSION_IOS.replace(/[0-9]+$/, d => String(Number(d) + 1));
   const cas = [
     ['aucune CONNEXION', [JOURNAL_CONFORME[1]],
-      [new RegExp(`CONNEXION sous ${AGENT.replaceAll('.', '\\.')} : attendu au moins 1, relu 0`)]],
+      [new RegExp(`CONNEXION sous ${AGENT.replaceAll('.', '\\.')} : attendu au moins 1, relu 0`), /relancer le run une fois/]],
     ['DECONNEXION absente', [JOURNAL_CONFORME[0]],
-      [new RegExp(`DECONNEXION sous ${AGENT.replaceAll('.', '\\.')} : attendu exactement 1, relu 0 \\(déconnexion non journalisée`)]],
+      [new RegExp(`DECONNEXION sous ${AGENT.replaceAll('.', '\\.')} : attendu exactement 1, relu 0 \\(déconnexion non journalisée`),
+        // Revue fraîche de #1230, n° 3 : audit best-effort borné à 2,5 s côté app, une lenteur du STAGING suffit.
+        /2,5 s pour la déconnexion\), échec avalé : relancer le run une fois avant de conclure à un défaut de l app/]],
     ['DECONNEXION en double', [JOURNAL_CONFORME[0], { ...JOURNAL_CONFORME[1], lignes_session: 2 }],
       [/DECONNEXION sous jolene-ios\/[0-9.]+ : attendu exactement 1, relu 2/]],
     ['agent système (CFNetwork) sur la connexion', [JOURNAL_CONFORME[1],
@@ -367,6 +369,12 @@ test('journal de session : chaque écart fait échouer verifier, nommé, sans ad
         new RegExp(`1 ligne\\(s\\) DECONNEXION sous version d'agent jolene-ios/${autreVersion.replaceAll('.', '\\.')}`)]],
     ['journal vide', [], [/CONNEXION sous .* relu 0/, /DECONNEXION sous .* relu 0/]],
     ['compte illisible', [{ action: 'CONNEXION', agent: AGENT, lignes_session: '2' }, JOURNAL_CONFORME[1]], [/illisible/]],
+    // Revue fraîche de #1230, n° 1 : un compte nul ou négatif n'est jamais lu comme une ligne, même ajouté à un journal
+    // conforme (sans la garde `n < 1`, ces deux cas passeraient verts).
+    ['compte nul', [...JOURNAL_CONFORME, { action: 'CONNEXION', agent: AGENT, lignes_session: 0 }],
+      [/journal de session illisible : ligne de compte inattendue \(aucun zéro supposé\)/]],
+    ['compte négatif', [...JOURNAL_CONFORME, { action: 'DECONNEXION', agent: AGENT, lignes_session: -1 }],
+      [/journal de session illisible : ligne de compte inattendue/]],
   ];
   for (const [nom, journal, motifs] of cas) {
     const b = banc(t);
@@ -387,15 +395,33 @@ test('journal de session : chaque écart fait échouer verifier, nommé, sans ad
   }
 });
 
+test('journal de session : E1 est créé par le run avec l identifiant du manifeste (bornage par l acteur seul)', async t => {
+  const b = banc(t);
+  await b.run('preparer');
+  const manif = JSON.parse(readFileSync(b.env.LOT5_MANIFEST, 'utf8'));
+  const post = b.appels.find(a => a.url.endsWith('/auth/v1/admin/users') && a.corps?.app_metadata?.role === 'ETABLISSEMENT');
+  assert.equal(post.corps.id, manif.etablissement.id, 'auth.users.id imposé par le run');
+  assert.ok(sqlJournalSession(manif).includes(`acteur_id = '${manif.etablissement.id}'::uuid`));
+  // Une création non confirmée pour cet identifiant arrête la préparation : aucun compte préexistant n'est repris.
+  const autre = banc(t);
+  const fetchBrut = autre.fetchImpl;
+  autre.fetchImpl = async (url, opts) => {
+    const r = await fetchBrut(url, opts);
+    if (url.endsWith('/auth/v1/admin/users') && opts.method === 'POST') return { ...r, json: async () => ({ id: '0b6a2f5e-1c2d-4e3f-9a8b-7c6d5e4f3a2b' }) };
+    return r;
+  };
+  await assert.rejects(executer({ action: 'preparer', env: autre.env, fetchImpl: autre.fetchImpl, log: () => {} }), /créée non confirmée/);
+});
+
 test('journal de session : SQL en lecture seule, borné à E1 et au run ; version lue dans le dépôt, recoupée', () => {
   const m = manifeste('node-1', new Date('2026-11-24T10:00:00.000Z'));
   const sql = sqlJournalSession(m);
   assert.ok(sql.includes(`acteur_id = '${m.etablissement.id}'::uuid`), 'acteur : E1 du run');
-  assert.ok(sql.includes("cree_le >= '2026-11-24T10:00:00.000Z'::timestamptz"), 'borné à la préparation du run');
+  // Revue fraîche de #1230, n° 2 : bornage par l'acteur seul (E1 créé par le run), jamais par l'horloge du runner.
+  assert.doesNotMatch(sql, /cree_le|preparedAt|timestamptz/, 'aucune borne de temps comparée à l horloge du runner');
   assert.ok(sql.includes("action IN ('CONNEXION', 'DECONNEXION')"));
   assert.ok(sql.includes('FROM public.journaux_audit'));
   assert.doesNotMatch(sql, /\b(DELETE|UPDATE|INSERT|TRUNCATE|ALTER|DROP)\b/i, 'journaux_audit est immuable : lecture seule');
-  assert.throws(() => sqlJournalSession({ ...m, preparedAt: 'pas une date' }), /preparedAt illisible/);
   assert.throws(() => sqlJournalSession({ ...m, etablissement: { id: "x' OR true --" } }), /Identifiant L5 invalide/);
 
   const coeur = v => `public enum JoleneCore {\n    public static let version = "${v}"\n}\n`;

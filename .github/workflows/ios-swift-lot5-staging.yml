@@ -12,9 +12,11 @@ name: iOS Swift — lot 5 STAGING (espace établissement)
 #   5. scans d'arrivée puis de départ de M2 sous le JWT de S1, attente de la fin du créneau planifié ;
 #   6. XCUITest phase 2 : validation notée de la présence, puis déconnexion par l'onglet Compte ;
 #   7. relectures en base (candidature ACCEPTEE, présence validée, aucune ligne d'escrow) et journal de session d'E1
-#      (journaux_audit, lecture seule, borné au run) : au moins une CONNEXION et exactement une DECONNEXION sous
+#      (journaux_audit, lecture seule, borné au run par l'identifiant d'E1, créé par le run) : au moins une
+#      CONNEXION et exactement une DECONNEXION sous
 #      l'agent jolene-ios/<version> (JoleneCore.version du SHA relu), aucune sous un autre agent. C'est la preuve de
-#      journalisation exigée avant une soumission App Store (docs/mobile-swift/LOT7.md §6) ;
+#      journalisation exigée avant une soumission App Store (docs/mobile-swift/LOT7.md §6). Audit best-effort côté
+#      app (déconnexion bornée à 2,5 s) : sur une ligne manquante, relancer le run une fois avant de conclure ;
 #   8. nettoyage de la cohorte, même en cas d'échec, compte final des objets marqués exigé à 0 ;
 #   9. résumé : tests échoués nommés, bilan de chaque phase, artefact xcresult (seulement si le nettoyage a réussi :
 #      les comptes du run, dont le mot de passe saisi par le test, sont alors supprimés).

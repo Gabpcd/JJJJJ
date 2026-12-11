@@ -891,9 +891,10 @@ partie de la tête d'assemblage de la vague D ; aucune exécution contre le STAG
    identifiants ; le code n'apparaît jamais en clair dans un message. Exclu de l'éclat socle de `ios-swift-ci.yml`.
    Ajout du 11/12/2026 (preuve de journalisation, `LOT7.md` §6) : la phase 2 se termine par la déconnexion
    d'E1 par l'onglet Compte, avec retour à l'écran de connexion sans message d'erreur. Les relectures du point 6
-   portent en plus sur le journal de session d'E1 dans `journaux_audit` (lecture seule, bornée au run) : au moins
-   une `CONNEXION`, exactement une `DECONNEXION`, toutes sous `jolene-ios/<version>`, aucune sous un autre agent.
-   À la date de l'ajout, aucun run ne l'a exercé.
+   portent en plus sur le journal de session d'E1 dans `journaux_audit` (lecture seule, bornée au run par
+   l'identifiant d'E1, créé par le run ; pas de borne de temps) : au moins une `CONNEXION`, exactement une
+   `DECONNEXION`, toutes sous `jolene-ios/<version>`, aucune sous un autre agent. Audit best-effort côté app : sur
+   une ligne manquante, relancer le run une fois avant de conclure. À la date de l'ajout, aucun run ne l'a exercé.
 6. **Relectures et nettoyage** : candidature `ACCEPTEE` et `traite_le`, M1 `ASSIGNEE` à S1, contrat créé pour M1,
    contrat de M2 `SIGNE_COMPLET`, `presences.valide_par_etablissement` et `valide_le`, une note
    `ETAB_VERS_SOIGNANT`, aucune ligne `paiements_escrow` ni `escrow_release_queue` pour M1 et M2, aucune notification

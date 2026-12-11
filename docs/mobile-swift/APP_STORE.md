@@ -36,7 +36,9 @@ source ». **Condition avant la soumission de la 2.0.1** (`LOT7.md` §6) : un ru
 `ios-native/JoleneUITests/`) sont identiques à celles du commit source du build soumis. Son étape « Relectures en
 base » relit `journaux_audit` du projet STAGING pour le compte établissement du run. Elle exige au moins une ligne
 `CONNEXION` et exactement une ligne `DECONNEXION` sous l'agent `jolene-ios/<version du commit>`, soit
-`jolene-ios/2.0.1`, et aucune sous un autre agent. Lancement :
+`jolene-ios/2.0.1`, et aucune sous un autre agent. L'audit de session est best-effort côté app (déconnexion bornée à
+2,5 s, échec avalé) : sur un échec « non journalisée par l'app », relancer le run une fois avant de conclure à un
+défaut de l'app. Lancement :
 `gh workflow run ios-swift-lot5-staging.yml --ref main -f reviewed_sha=<sha de main>`. La condition d'origine (un run
 de `ios-swift-staging.yml` puis une relecture manuelle) n'est pas tenable : ce workflow n'a jamais été lancé, ses
 variables de dépôt et le secret de sa cohorte n'existent pas, et il ne relit pas `journaux_audit`. Ce document ne
@@ -143,7 +145,7 @@ de démonstration et des notes. « Lots 1 à 5 clos » et « espace établisseme
 | `ota` | Aucun client de mise à jour à chaud (règle 2.5.2), cherché par nom dans les sources Swift de `Jolene/` et de `Packages/*/Sources`, **et** dans les `Package.swift`, `Package.resolved` et `project.yml` de `ios-native/` ; au moins un `Package.swift` et un `Package.resolved` doivent être lus. C'est une liste de noms interdits, pas une liste de dépendances admises. | Retirer la dépendance. |
 | backend | Le dernier déploiement Supabase de production est vert et couvre le backend de `main` (`delivery-plan-backend.mjs`). | Attendre ou réparer `deploy-supabase`. |
 | `build` | Dans App Store Connect : un seul build `N`, `VALID`, non expiré, `usesNonExemptEncryption = false`, version `ios.marketingVersion` (2.0.1 depuis le 10/12/2026), plateforme iOS ; version supérieure à 1.0.7, build supérieur à 24. | Attendre la fin du traitement, ou envoyer un nouveau build. |
-| compte de démonstration et notes | Lane `preflight_review_native` dans les gardes (les deux modes), puis de nouveau dans la lane de soumission, avant la garde « revue en cours » (`fastlane/ios_review_notes.rb`) : version modifiable `2.0.0`, ou aucune ; fiche lue (celle de la version distribuée si la 2.0.0 n'a pas d'identifiants) ; identifiants présents ; connexion à Supabase de production réussie, sur le rôle soignant ou établissement ; notes composées en 3 900 unités UTF-16 au plus. Détail : section « Notes pour la revue et compte de démonstration ». | Voir « Si le verrou refuse », dans cette section. |
+| compte de démonstration et notes | Lane `preflight_review_native` dans les gardes (les deux modes), puis de nouveau dans la lane de soumission, avant la garde « revue en cours » (`fastlane/ios_review_notes.rb`) : version modifiable égale à `ios.marketingVersion` (la 2.0.0 distribuée, la 2.0.1 préparée), ou aucune ; fiche lue (celle de la version distribuée si la version configurée n'a pas d'identifiants) ; identifiants présents ; connexion à Supabase de production réussie, sur le rôle soignant ou établissement ; notes composées en 3 900 unités UTF-16 au plus. Détail : section « Notes pour la revue et compte de démonstration ». | Voir « Si le verrou refuse », dans cette section. |
 | revue en cours | Dans la lane (`fastlane/ios_review_submission.rb`) : version supérieure à la version en vente ; une soumission encore « en attente de revue » pour un build plus ancien est annulée puis remplacée ; une revue commencée (`IN_REVIEW`) n'est jamais interrompue. | Lire le message : la revue en cours est préservée. |
 
 ## Secrets et droits
@@ -322,7 +324,8 @@ en a compté sept, dont 1.0.7 (son journal ne donne que le nombre ; la liste exa
 suppose donc aucune unicité et :
 
 - refuse si une version distribuée a un numéro non numérique (un à trois entiers attendus) ;
-- refuse si une version distribuée n'est pas antérieure à la 2.0.0 ;
+- refuse si une version distribuée n'est pas antérieure à la version configurée (`ios.marketingVersion` : la 2.0.0 lors
+  de sa soumission, la 2.0.1 pour la version préparée) ;
 - prend la version distribuée de plus haut numéro (comparaison `Gem::Version`, donc 1.0.10 > 1.0.7) ;
 - refuse si deux versions portent ce même numéro maximal ;
 - **verrou** : refuse si cette version n'est ni exactement la coquille figée, `COQUILLE_IOS_FIGEE.marketingVersion`
