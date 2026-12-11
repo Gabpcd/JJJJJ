@@ -223,8 +223,16 @@ doit réussir (aucune différence).
   (`staging-lot5-fixture.mjs preparer`), ce qu'exige `fn_audit_connexion` (`mon_role()`, limite
   ci-dessus). Le banc PostgreSQL 17 de `validate-pr` rejoue `fn_audit_connexion` sous le JWT de ce
   compte avec l'en-tête de l'app, puis la même relecture. Cela prouve le SQL, pas l'app.
-- Rien n'est encore prouvé. Ce document ne rapporte aucun run de ce parcours avec la déconnexion,
-  et aucune ligne observée.
+- Condition tenue le 11/12/2026 pour la 2.0.1 (heures UTC). Run 48738992332 de
+  `ios-swift-lot5-staging.yml` sur `21f58f1da`, vert à 10:51. Ligne du journal de l'étape :
+  « Journal de session d'E1 conforme : 2 CONNEXION et 1 DECONNEXION sous jolene-ios/2.0.1, aucune
+  ligne de session sous un autre agent. » Le build soumis (2.0.1, build 33) vient de `c4a848244` ;
+  `git diff --quiet c4a848244 21f58f1da -- ios-native ':(exclude)ios-native/JoleneUITests'` rend 0.
+  Deux `CONNEXION` : la phase 2 s'est reconnectée, comme attendu.
+- Limite de cette preuve. Elle porte sur le STAGING, avec un build de simulateur du schéma
+  `Jolene-Staging`, pas sur le binaire de l'App Store ni en production. Reste à relire, après la
+  mise en vente de la 2.0.1, la première ligne de production sous `jolene-ios/2.0.1` dans
+  `journaux_audit`.
 
 Condition d'origine abandonnée : elle demandait un run de `ios-swift-staging.yml` et la relecture
 manuelle de `journaux_audit`. Ce workflow n'est pas exécutable en l'état. Il n'a jamais été lancé,

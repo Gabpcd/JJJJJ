@@ -4,6 +4,24 @@ Workflow : `.github/workflows/ios-native-app-store.yml` (« iOS Swift — soumis
 Gardes : `scripts/mobile/ios-native-app-store.mjs`, testées par `tests/node/ios-native-app-store.node.mjs`
 (job `validate-pr`, étape « Gardes de la soumission App Store »). Décisions : `DECISIONS_LOT6.md`.
 
+## État au 11/12/2026 : 2.0.1 (33) soumise à la revue d'Apple, en attente de revue
+
+Soumise n'est pas publiée : la 2.0.0 (32) reste la version en vente tant que la 2.0.1 n'est pas approuvée puis
+distribuée. Heures UTC.
+
+| Étape | Constat | Preuve |
+|---|---|---|
+| CI iOS du commit source | `c4a848244` : tentative 1 en échec sur deux tests d'interface instables sans lien avec le diff (`DemoEvaluationsScoreTests.testEvaluationsStatistiquesDeLaFixturePuisSignalement` sur iPad portrait, `DemoPointageQRTests.testQRDetecteDeuxFoisNEnvoieQuUnScan` sur iPhone) ; tentative 2 (jobs en échec relancés) verte le 11/12/2026 à 06:25 | run `ios-swift-ci.yml` 48646599681 |
+| Build | 2.0.1 (33) envoyé sur TestFlight (test interne) depuis `c4a848244`, traité `VALID` le 11/12/2026 à 06:42 | run `ios-native-testflight.yml` 48728263624 |
+| Parcours STAGING du lot 5 | lancé tel quel (avant #1230) sur `c4a848244` : vert | run `ios-swift-lot5-staging.yml` 48728515033 |
+| Répétition | mode `verifier` vert | run 48730468041 |
+| Preuve de journalisation | condition de `LOT7.md` §6 tenue : run vert le 11/12/2026 à 10:51 sur `21f58f1da` (sources de l'app identiques à `c4a848244`) ; « Journal de session d'E1 conforme : 2 CONNEXION et 1 DECONNEXION sous jolene-ios/2.0.1, aucune ligne de session sous un autre agent. » Limite : STAGING, build de simulateur du schéma `Jolene-Staging`, pas le binaire de l'App Store ni la production | run `ios-swift-lot5-staging.yml` 48738992332 |
+| Soumission | mode `soumettre`, publication automatique après approbation, progressive sur sept jours ; soumise à la revue le 11/12/2026 à 13:11 ; tag `mobile-native-ios-33` posé sur `c4a848244` | run `ios-native-app-store.yml` 48768289616 |
+| Revue | `WAITING_FOR_REVIEW` relu le 11/12/2026 à 13:13 | run `mobile-store-status.yml` 48789856726 |
+
+Reste ouvert : relire la première ligne de production sous `jolene-ios/2.0.1` dans `journaux_audit` après la mise
+en vente (`LOT7.md` §6).
+
 ## État au 28/11/2026 : 2.0.0 (32) en vente, publication progressive en cours
 
 | Étape | Constat | Preuve |
@@ -23,7 +41,7 @@ la fiche en ligne n'ont pas été relues), écran d'après mise à jour (T6), re
 universels, push de production : `RECETTE_DEVICE_LOT4.md` et `RECETTE_DEVICE_LOT5.md` non remplis), réponses
 « Confidentialité de l'app » et classification non relues, taux de crash (Sentry) et de reconnexion non relevés.
 
-**Prochaine version : 2.0.1, préparée le 10/12/2026 (tests hors réseau, non rejouée chez Apple).** Relancer avec le
+**Version suivante : 2.0.1, préparée le 10/12/2026, soumise le 11/12/2026 (section précédente).** Relancer avec le
 build 32 finit sur « déjà soumis ». La 2.0.1 porte le correctif de journalisation des connexions de l'app Swift
 (#1221, `LOT7.md` §6) ; `config/mobile-release.json` passe à `ios.marketingVersion` 2.0.1 et `ios.minimumBuildNumber`
 33 (le build 32 est celui de la 2.0.0). Le pré-vol d'une version encore à créer lit la fiche de la dernière version
@@ -31,7 +49,8 @@ distribuée : avant cette préparation, il exigeait la coquille figée 1.0.7 et 
 désormais la coquille figée ou une version de l'app Swift (`ReviewNotes::PREMIERE_VERSION_SWIFT`, 2.0.0 ou plus),
 dont les notes doivent porter exactement une ligne de séparation (`ReviewNotes.exiger_notes_composees!`) : ce sont
 alors le bloc 2.0, le séparateur qui nomme 1.0.7 et les notes de 1.0.7, toujours exacts. Section « Choix de la
-source ». **Condition avant la soumission de la 2.0.1** (`LOT7.md` §6) : un run vert de
+source ». **Condition avant la soumission de la 2.0.1** (`LOT7.md` §6), tenue le 11/12/2026 (run 48738992332, section
+précédente) : un run vert de
 `ios-swift-lot5-staging.yml` sur un commit de `main` dont les sources de l'app (`ios-native/` hors
 `ios-native/JoleneUITests/`) sont identiques à celles du commit source du build soumis. Son étape « Relectures en
 base » relit `journaux_audit` du projet STAGING pour le compte établissement du run. Elle exige au moins une ligne
@@ -41,8 +60,7 @@ base » relit `journaux_audit` du projet STAGING pour le compte établissement d
 défaut de l'app. Lancement :
 `gh workflow run ios-swift-lot5-staging.yml --ref main -f reviewed_sha=<sha de main>`. La condition d'origine (un run
 de `ios-swift-staging.yml` puis une relecture manuelle) n'est pas tenable : ce workflow n'a jamais été lancé, ses
-variables de dépôt et le secret de sa cohorte n'existent pas, et il ne relit pas `journaux_audit`. Ce document ne
-rapporte aucun run de preuve.
+variables de dépôt et le secret de sa cohorte n'existent pas, et il ne relit pas `journaux_audit`.
 
 ## Ce que fait le workflow, et ce qu'il ne fait jamais
 

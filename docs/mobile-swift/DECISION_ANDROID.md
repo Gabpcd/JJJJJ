@@ -122,7 +122,8 @@ migration), et ferait d'un établissement réel le premier signataire du § 4.3 
 signatures existantes en production sont toutes en `v1.0`, ni modifiées ni révoquées. Aucune OTA ne
 peut porter le correctif : le diff touche `supabase/` (condition 2 ci-dessus). Les autres parcours de
 l'app ne dépendent que du drapeau `contrat_service_signe`, inchangé. Suite : Android 1.0.10 (27),
-préparée le 10/12/2026, qui embarque le front de `main` (texte et version v1.0.1, estimation des frais,
+préparée le 10/12/2026, envoyée à Google Play le 10/12/2026 à 22:26 UTC (run `mobile-delivery` 48660944123) et
+publiée (état relu le 11/12/2026 à 06:29 UTC, run `mobile-store-status` 48728694119), qui embarque le front de `main` (texte et version v1.0.1, estimation des frais,
 badge de majorations, politique de confidentialité). Détail : `docs/recettes/2026-12-10-contrat-service-v101.md`.
 
 ## 3. Les trois options
@@ -192,11 +193,11 @@ Android de resynchronisation dès qu'une évolution du front doit atteindre les 
 premier est la 1.0.9 (26), préparée le 08/12/2026 : elle embarque le front de `main` et rétablit
 la notification dans l'application de l'alerte du pool d'urgence pour les soignants que le déclencheur
 de mise en urgence n'avait pas atteints, dégradée sur la 1.0.8 (inventaire du §2). Le
-second est la 1.0.10 (27), préparée le 10/12/2026 : la signature du contrat de service, refusée à la
+second est la 1.0.10 (27), préparée le 10/12/2026, envoyée le 10/12 et publiée le 11/12/2026 : la signature du contrat de service, refusée à la
 1.0.9 depuis le passage du serveur à la v1.0.1, y redevient possible (inventaire du §2).
 
 Seuil 4 du §5 à relire par la fondatrice : deux versions Google Play en décembre 2026 (1.0.9 envoyée le
-08/12, 1.0.10 préparée le 10/12). La seconde est imposée par un refus serveur volontaire plus que par les
+08/12, 1.0.10 envoyée le 10/12 et publiée le 11/12). La seconde est imposée par un refus serveur volontaire plus que par les
 seules évolutions du front ; c'est la lecture de Claude, qui ne rouvre pas la décision seule.
 
 Conséquences : interdiction maintenue d'ajouter un plugin natif Android sans décision écrite ; gardes
