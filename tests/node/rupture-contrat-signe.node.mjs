@@ -185,6 +185,34 @@ test('« Mes DPAE » : contrat signé puis annulé ou rompu listé sans doublon 
   assert.match(page, /const nbEnAttente = dpae\.filter\(\(d\) => !d\.dpae_effectuee\)\.length;/);
 });
 
+test('suite staging DPAE (CDDU, VACATION) : compte d\'appels au helper aligné sur les corps installés par ce lot', () => {
+  // tests/security/dpae-contrats-cddu-vacation.test.sql ne tourne que sur le staging et fige, par fonction, le
+  // nombre d'appels à public.fn_type_contrat_salarie(. Ce test relit ce compte dans les corps que le lot installe
+  // (et dans le dump pour les deux fonctions qu'il ne touche pas) : un écart se voit ici, sans le staging.
+  const staging = read('tests/security/dpae-contrats-cddu-vacation.test.sql');
+  const HELPER = 'public.fn_type_contrat_salarie(';
+  const attendu = signature => {
+    const ligne = staging.match(new RegExp(
+      `\\('${signature.replace(/[()]/g, '\\$&')}', ARRAY\\[[^\\]]*\\]::text\\[\\], (?:true|false), (?:NULL|'[A-Z_]+'), (\\d)\\)`));
+    assert.ok(ligne, `suite staging : ligne absente pour ${signature}`);
+    return Number(ligne[1]);
+  };
+  const appels = corpsFonction => corpsFonction.split(HELPER).length - 1;
+  const pointage = read(`supabase/migrations/${POINTAGE}`);
+  const rupture = read(`supabase/migrations/${RUPTURE}`);
+  const mesDpae = read(`supabase/migrations/${MES_DPAE}`);
+  assert.match(staging, /\/ length\('public\.fn_type_contrat_salarie\('\) = f\.appels_helper\n/);
+  assert.equal(appels(corps(mesDpae, 'CREATE OR REPLACE FUNCTION public.fn_mes_dpae(', '$fn_mes_dpae_rompu$')),
+    attendu('fn_mes_dpae()'), 'fn_mes_dpae');
+  assert.equal(appels(corps(pointage, 'CREATE OR REPLACE FUNCTION public.fn_pointer_arrivee(', '$fn_pointer_arrivee_titulaire$')),
+    attendu('fn_pointer_arrivee(uuid,numeric,numeric,numeric,text,text,text)'), 'fn_pointer_arrivee');
+  assert.equal(appels(corps(rupture, 'CREATE OR REPLACE FUNCTION public.fn_annuler_candidature_soignant(', '$fn_annuler_candidature_rupture$')),
+    attendu('fn_annuler_candidature_soignant(uuid,text,text,text)'), 'fn_annuler_candidature_soignant');
+  assert.equal(appels(corpsDump('fn_rappel_dpae_quotidien')), attendu('fn_rappel_dpae_quotidien()'), 'fn_rappel_dpae_quotidien');
+  assert.equal(appels(corpsDump('dec_email_contrat_signe_complet')), attendu('dec_email_contrat_signe_complet()'),
+    'dec_email_contrat_signe_complet');
+});
+
 test('câblage : validate-pr (node, suite staging, banc PostgreSQL 17)', () => {
   const ci = read('.github/workflows/validate-pr.yml');
   assert.match(ci, /node --test tests\/node\/rupture-contrat-signe\.node\.mjs/);
