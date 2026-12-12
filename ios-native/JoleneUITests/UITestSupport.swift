@@ -542,9 +542,43 @@ class JoleneUITestCase: XCTestCase {
     /// Libellés distincts des onglets présents, dans l'ordre d'affichage. Sur iPad chaque
     /// bouton apparaît deux fois (imbriqué) dans l'arbre d'accessibilité : on compte les
     /// libellés, pas les nœuds.
+    ///
+    /// Lus dans UN instantané (`libellesOngletsInstantane`), comme `lireBarreOnglets`. Run 48646599681 (main
+    /// `c4a848244`), tentative 1, UI — iphone, `DemoPointageQRTests.testQRDetecteDeuxFoisNEnvoieQuUnScan` : pendant
+    /// l'attente de la session (`toucherSeConnecter`, condition `tabBarExists`), `allElementsBoundByIndex` a compté six
+    /// boutons dans la barre, puis la barre n'en exposait plus que cinq quand `.label` a résolu l'élément d'index 5 :
+    /// échec XCTest « No matches found for Element at index 5 », que l'attente ne peut pas rattraper. Instantané
+    /// impossible : repli sur la lecture par index d'avant (jamais une liste vide qui ferait passer « aucune barre »).
     var tabLabels: [String] {
         var seen = Set<String>()
-        return tabButtons.allElementsBoundByIndex.map(\.label).filter { seen.insert($0).inserted }
+        let libelles = libellesOngletsInstantane() ?? tabButtons.allElementsBoundByIndex.map(\.label)
+        return libelles.filter { seen.insert($0).inserted }
+    }
+
+    /// Libellés des boutons d'onglet, dans l'ordre de l'arbre, lus dans UN instantané de l'app avec la règle de
+    /// `tabButtons` : les boutons de la première `TabBar` s'il y en a une, sinon les boutons dont l'identifiant est l'un
+    /// de `tabSymbols` (clés ou symboles). `nil` si l'instantané est impossible.
+    private func libellesOngletsInstantane() -> [String]? {
+        guard let racine = try? app.snapshot() else { return nil }
+        func premiereBarre(_ element: XCUIElementSnapshot) -> XCUIElementSnapshot? {
+            if element.elementType == .tabBar { return element }
+            for enfant in element.children {
+                if let barre = premiereBarre(enfant) { return barre }
+            }
+            return nil
+        }
+        var libelles: [String] = []
+        func relever(_ element: XCUIElementSnapshot, retenu: (XCUIElementSnapshot) -> Bool) {
+            if element.elementType == .button, retenu(element) { libelles.append(element.label) }
+            element.children.forEach { relever($0, retenu: retenu) }
+        }
+        if let barre = premiereBarre(racine) {
+            barre.children.forEach { relever($0) { _ in true } }
+        } else {
+            let identifiants = Set(Self.tabSymbols.keys).union(Self.tabSymbols.values)
+            relever(racine) { identifiants.contains($0.identifier) }
+        }
+        return libelles
     }
 
     /// Vrai dès qu'au moins un onglet est exposé (barre basse ou barre haute).
