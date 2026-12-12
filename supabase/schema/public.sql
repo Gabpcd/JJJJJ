@@ -1641,6 +1641,35 @@ CREATE OR REPLACE FUNCTION "public"."dec_contestation_48h"() RETURNS "trigger"
 ALTER FUNCTION "public"."dec_contestation_48h"() OWNER TO "postgres";
 
 
+CREATE OR REPLACE FUNCTION "public"."dec_contrat_rupture_terminale"() RETURNS "trigger"
+    LANGUAGE "plpgsql"
+    SET "search_path" TO 'public'
+    AS $$
+BEGIN
+  IF OLD.statut IN ('RUPTURE_SOIGNANT', 'RUPTURE_ETAB') THEN
+    IF NEW.statut = 'ANNULE' THEN
+      -- Annulation ultérieure de la mission : la rupture, plus précise, est conservée.
+      NEW.statut := OLD.statut;
+    END IF;
+    -- Terminal sans exception : une nouvelle attribution crée un nouveau contrat (fn_finaliser_attribution_mission).
+    IF NEW.statut IS DISTINCT FROM OLD.statut
+       OR NEW.signature_soignant IS DISTINCT FROM OLD.signature_soignant
+       OR NEW.signature_etablissement IS DISTINCT FROM OLD.signature_etablissement THEN
+      RAISE EXCEPTION 'Ce contrat ne peut plus être signé.' USING ERRCODE = 'check_violation';
+    END IF;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+
+ALTER FUNCTION "public"."dec_contrat_rupture_terminale"() OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."dec_contrat_rupture_terminale"() IS 'Déclencheur dec_contrat_rupture_terminale (BEFORE UPDATE sur contrats_mission) : un contrat RUPTURE_SOIGNANT ou RUPTURE_ETAB reste terminal (ni signature ni autre statut, ANNULE ultérieur ramené à la rupture), sans exception : une nouvelle attribution crée un nouveau contrat. Source : 20261212121000_contrats_mission_statuts_rupture.sql';
+
+
+
 CREATE OR REPLACE FUNCTION "public"."dec_creer_conversation_assignation"() RETURNS "trigger"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO ''
@@ -3494,8 +3523,10 @@ BEGIN
         NEW.mission_id := OLD.mission_id;
     END IF;
 
-    -- Auto-update du statut
-    IF NEW.signature_soignant = TRUE AND NEW.signature_etablissement = TRUE THEN
+    -- Auto-update du statut, sauf statut terminal (annulation, rupture) : il est conservé tel qu'écrit.
+    IF NEW.statut IN ('ANNULE', 'RUPTURE_SOIGNANT', 'RUPTURE_ETAB') THEN
+        NULL;
+    ELSIF NEW.signature_soignant = TRUE AND NEW.signature_etablissement = TRUE THEN
         NEW.statut := 'SIGNE_COMPLET';
     ELSIF NEW.signature_soignant = TRUE AND OLD.signature_soignant IS DISTINCT FROM TRUE THEN
         NEW.statut := 'SIGNE_SOIGNANT';
@@ -3840,6 +3871,35 @@ $$;
 
 
 ALTER FUNCTION "public"."dec_refuser_mission_passee"() OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."dec_reinitialiser_regime_mission_rouverte"() RETURNS "trigger"
+    LANGUAGE "plpgsql"
+    SET "search_path" TO 'public'
+    AS $$
+BEGIN
+  IF OLD.soignant_assigne_id IS NOT NULL
+     AND NEW.soignant_assigne_id IS NULL
+     AND NEW.statut = 'OUVERTE' THEN
+    -- Mission remise sur le marché : le régime de l'ancien titulaire ne s'applique plus.
+    NEW.type_contrat_applique := NULL;
+  ELSIF OLD.soignant_assigne_id IS NOT NULL
+        AND NEW.soignant_assigne_id IS NOT DISTINCT FROM OLD.soignant_assigne_id
+        AND NEW.type_contrat_applique IS NULL
+        AND OLD.type_contrat_applique IS NOT NULL THEN
+    -- Titulaire conservé (libération annulée par un déclencheur de protection) : régime rétabli.
+    NEW.type_contrat_applique := OLD.type_contrat_applique;
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+
+ALTER FUNCTION "public"."dec_reinitialiser_regime_mission_rouverte"() OWNER TO "postgres";
+
+
+COMMENT ON FUNCTION "public"."dec_reinitialiser_regime_mission_rouverte"() IS 'Déclencheurs dec_0_regime_mission_rouverte et zzzz_0_regime_mission_rouverte (BEFORE UPDATE sur missions) : type_contrat_applique revient à NULL quand le titulaire est libéré et la mission remise à OUVERTE ; rétabli si le titulaire est conservé. Source unique de la remise à NULL. Source : 20261212120000_regime_mission_rouverte.sql';
+
 
 
 CREATE OR REPLACE FUNCTION "public"."dec_resynchroniser_compteurs_heures_externes"() RETURNS "trigger"
@@ -5006,6 +5066,32 @@ $$;
 
 
 ALTER FUNCTION "public"."dec_verifier_type_exercice_profession"() OWNER TO "postgres";
+
+
+CREATE OR REPLACE FUNCTION "public"."dec_verrou_rappel_dpae_annulation"() RETURNS "trigger"
+    LANGUAGE "plpgsql"
+    SET "search_path" TO 'public'
+    AS $$
+BEGIN
+  -- Inconditionnel : aucune table lue, aucun paramètre.
+  IF NEW.type_action IN ('DPAE_ANNULATION', 'DPAE_ANNULATION_NOTIF')
+     AND COALESCE(NEW.statut, 'PENDING') NOT IN ('CANCELLED', 'DONE') THEN
+    NEW.statut := 'CANCELLED';
+    NEW.traite_le := now();
+    NEW.next_retry_at := NULL;
+    NEW.cron_lock_at := NULL;
+    NEW.cron_lock_par := NULL;
+    NEW.derniere_erreur := 'DPAE_ANNULATION_RAPPEL_VERROUILLE : rappel non activé, voir docs/WORKER_EXTERNALISATION.md';
+    NEW.resultat := COALESCE(NEW.resultat, '{}'::jsonb) || jsonb_build_object(
+      'verrou', 'DPAE_ANNULATION_RAPPEL_VERROUILLE',
+      'document', 'docs/WORKER_EXTERNALISATION.md');
+  END IF;
+  RETURN NEW;
+END;
+$$;
+
+
+ALTER FUNCTION "public"."dec_verrou_rappel_dpae_annulation"() OWNER TO "postgres";
 
 
 CREATE OR REPLACE FUNCTION "public"."dec_verrouiller_planning_candidatures"() RETURNS "trigger"
@@ -18256,7 +18342,7 @@ BEGIN
     RETURN jsonb_build_object('success', false, 'error_code', 'CANDIDATURE_INTROUVABLE', 'error', 'Candidature introuvable');
   END IF;
 
-  IF v_candidature.soignant_id != v_uid THEN
+  IF v_candidature.soignant_id IS DISTINCT FROM v_uid THEN
     RETURN jsonb_build_object('success', false, 'error_code', 'NON_AUTORISE',
                                 'error', 'Vous n''êtes pas le soignant de cette candidature');
   END IF;
@@ -18269,6 +18355,20 @@ BEGIN
   SELECT * INTO v_mission FROM public.missions WHERE id = v_candidature.mission_id;
   IF v_mission IS NULL THEN
     RETURN jsonb_build_object('success', false, 'error_code', 'MISSION_INTROUVABLE', 'error', 'Mission introuvable');
+  END IF;
+
+  -- Candidature acceptée : la mission doit encore être attribuée à ce soignant (ASSIGNEE ou EN_COURS), sinon refus
+  -- avant toute écriture. La ligne est verrouillée jusqu'à la libération plus bas.
+  IF v_candidature.statut = 'ACCEPTEE' THEN
+    PERFORM 1 FROM public.missions
+     WHERE id = v_candidature.mission_id
+       AND soignant_assigne_id = v_candidature.soignant_id
+       AND statut IN ('ASSIGNEE', 'EN_COURS')
+     FOR UPDATE;
+    IF NOT FOUND THEN
+      RETURN jsonb_build_object('success', false, 'error_code', 'STATUT_INVALIDE',
+                                  'error', 'Cette mission ne vous est plus attribuée : la candidature ne peut plus être annulée.');
+    END IF;
   END IF;
 
   PERFORM set_config('jolene.annulation_soignant_ctx', 'true', true);
@@ -18303,6 +18403,15 @@ BEGIN
   v_motif_event := v_penalite->>'motif';
   v_signalement := COALESCE((v_penalite->>'signalement_admin')::boolean, false);
 
+  -- Contrat du soignant qui annule (le plus récent), jamais celui d'un ancien titulaire de la mission. Lu AVANT la
+  -- libération de la mission : fn_trg_annuler_contrat_orphelin passe alors ce contrat à ANNULE, et la condition de
+  -- DPAE_ANNULATION porte sur son statut au moment de l'annulation.
+  SELECT * INTO v_contrat FROM public.contrats_mission
+  WHERE mission_id = v_candidature.mission_id
+    AND soignant_id = v_candidature.soignant_id
+  ORDER BY cree_le DESC, id DESC
+  LIMIT 1;
+
   UPDATE public.candidatures SET
     statut = 'ANNULEE',
     traite_le = NOW(),
@@ -18315,9 +18424,7 @@ BEGIN
     modifie_le = NOW()
   WHERE id = v_candidature.mission_id AND statut IN ('ASSIGNEE', 'EN_COURS');
 
-  SELECT * INTO v_contrat FROM public.contrats_mission
-  WHERE mission_id = v_candidature.mission_id LIMIT 1;
-  IF FOUND THEN
+  IF v_contrat.id IS NOT NULL THEN
     UPDATE public.contrats_mission SET
       statut = 'RUPTURE_SOIGNANT',
       modifie_le = NOW()
@@ -35519,6 +35626,8 @@ DECLARE
   v_uid UUID := auth.uid();
   v_etab_id UUID;
   v_cand RECORD;
+  v_attribution jsonb;
+  v_message text;
 BEGIN
   IF v_uid IS NULL THEN
     RETURN jsonb_build_object('success', false, 'error', 'Non authentifié');
@@ -35535,7 +35644,8 @@ BEGIN
     END IF;
   END IF;
 
-  SELECT c.*, m.etablissement_id, m.statut AS mission_statut, m.intitule AS mission_intitule
+  SELECT c.*, m.etablissement_id, m.statut AS mission_statut, m.intitule AS mission_intitule,
+         m.type_contrat_recherche::text AS mission_type_contrat_recherche
   INTO v_cand
   FROM candidatures c
   JOIN missions m ON m.id = c.mission_id
@@ -35558,10 +35668,26 @@ BEGIN
       RETURN jsonb_build_object('success', false, 'error', 'Mission n''est plus disponible');
     END IF;
 
-    UPDATE missions
-    SET statut = 'ASSIGNEE',
-        soignant_assigne_id = v_cand.soignant_id
-    WHERE id = v_cand.mission_id;
+    -- Régime choisi par le soignant à l'acceptation ; mission « au choix » sans choix enregistré : refus, rien n'est écrit.
+    IF v_cand.type_contrat_choisi IS NULL AND upper(COALESCE(v_cand.mission_type_contrat_recherche, '')) = 'TOUS' THEN
+      RETURN jsonb_build_object('success', false, 'code', 'CHOIX_CONTRAT_ABSENT',
+        'error', 'Le régime choisi par le soignant (salarié ou libéral) n''est pas enregistré pour cette acceptation : elle ne peut pas être validée.');
+    END IF;
+
+    -- Attribution par le seul écrivain du régime ; un refus n'écrit rien.
+    BEGIN
+      v_attribution := public.fn_finaliser_attribution_mission(
+        v_cand.mission_id, v_cand.soignant_id, v_cand.type_contrat_choisi
+      );
+    EXCEPTION WHEN check_violation OR raise_exception THEN
+      GET STACKED DIAGNOSTICS v_message = MESSAGE_TEXT;
+      RETURN jsonb_build_object('success', false, 'error', v_message);
+    END;
+    IF COALESCE((v_attribution->>'success')::boolean, false) IS NOT TRUE THEN
+      RETURN jsonb_build_object('success', false)
+        || (COALESCE(v_attribution, '{}'::jsonb) - 'success')
+        || jsonb_build_object('error', COALESCE(v_attribution->>'error', 'Attribution impossible'));
+    END IF;
 
     UPDATE candidatures
     SET statut = 'ACCEPTEE', traite_le = NOW()
@@ -37632,7 +37758,7 @@ BEGIN
     FROM public.contrats_mission
    WHERE mission_id = p_mission_id
      AND soignant_id = p_soignant_id
-     AND statut <> 'ANNULE'
+     AND statut NOT IN ('ANNULE', 'RUPTURE_SOIGNANT', 'RUPTURE_ETAB')
    ORDER BY cree_le DESC
    LIMIT 1;
 
@@ -42394,7 +42520,22 @@ BEGIN
   JOIN public.etablissements e ON e.id = m.etablissement_id
   WHERE cm.soignant_id = v_uid
     AND public.fn_type_contrat_salarie(cm.type_contrat)
-    AND cm.statut IN ('SIGNE_COMPLET', 'SIGNE_PARTIEL');
+    AND (cm.statut IN ('SIGNE_COMPLET', 'SIGNE_PARTIEL')
+         -- Contrat signé des deux côtés puis annulé ou rompu : reste listé, comme avant que le statut terminal ne
+         -- s'enregistre (20261212131000), sauf s'il existe pour la même mission et le même soignant un contrat plus
+         -- récent que cette fonction liste elle-même : il n'est alors listé que si une DPAE y a été déclarée (pas
+         -- deux lignes « à confirmer » pour la même mission).
+         OR (cm.statut IN ('RUPTURE_SOIGNANT', 'RUPTURE_ETAB', 'ANNULE')
+             AND cm.signature_soignant IS TRUE AND cm.signature_etablissement IS TRUE
+             AND (cm.dpae_effectuee IS TRUE
+                  OR NOT EXISTS (
+                    SELECT 1 FROM public.contrats_mission cr
+                     WHERE cr.mission_id = cm.mission_id AND cr.soignant_id = cm.soignant_id
+                       AND (cr.cree_le, cr.id) > (cm.cree_le, cm.id)
+                       AND public.fn_type_contrat_salarie(cr.type_contrat)
+                       AND (cr.statut IN ('SIGNE_COMPLET', 'SIGNE_PARTIEL')
+                            OR (cr.statut IN ('RUPTURE_SOIGNANT', 'RUPTURE_ETAB', 'ANNULE')
+                                AND cr.signature_soignant IS TRUE AND cr.signature_etablissement IS TRUE))))));
 
   RETURN jsonb_build_object('success', true, 'dpae', v_dpae);
 END;
@@ -48210,10 +48351,16 @@ DECLARE
 BEGIN
   SELECT * INTO v_mission FROM missions WHERE id = p_mission_id;
   IF v_mission IS NULL THEN RETURN '{"error":"Mission introuvable"}'::JSONB; END IF;
-  IF v_mission.soignant_assigne_id != auth.uid() THEN RETURN '{"error":"Accès refusé"}'::JSONB; END IF;
+  IF auth.uid() IS NOT NULL AND v_mission.soignant_assigne_id IS DISTINCT FROM auth.uid() THEN RETURN '{"error":"Accès refusé"}'::JSONB; END IF;
   IF v_mission.statut NOT IN ('ASSIGNEE', 'EN_COURS') THEN RETURN '{"error":"Mission non active"}'::JSONB; END IF;
 
-  SELECT * INTO v_contrat FROM contrats_mission WHERE mission_id = p_mission_id AND statut = 'SIGNE_COMPLET';
+  -- Contrat signé du titulaire actuel (le plus récent), jamais celui d'un ancien titulaire de la mission.
+  SELECT * INTO v_contrat FROM contrats_mission
+   WHERE mission_id = p_mission_id
+     AND soignant_id = v_mission.soignant_assigne_id
+     AND statut = 'SIGNE_COMPLET'
+   ORDER BY cree_le DESC, id DESC
+   LIMIT 1;
   IF v_contrat IS NULL THEN RETURN '{"error":"Le contrat doit être signé avant le pointage."}'::JSONB; END IF;
 
   IF EXISTS (SELECT 1 FROM presences WHERE mission_id = p_mission_id AND soignant_id = auth.uid()) THEN
@@ -56487,7 +56634,7 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'Code de pointage invalide ou expiré.' USING ERRCODE = 'no_data_found';
   END IF;
-  IF auth.uid() != v_mission.soignant_assigne_id THEN
+  IF auth.uid() IS NOT NULL AND auth.uid() IS DISTINCT FROM v_mission.soignant_assigne_id THEN
     RAISE EXCEPTION 'Vous n''êtes pas assigné(e) à cette mission.' USING ERRCODE = 'insufficient_privilege';
   END IF;
 
@@ -56511,6 +56658,7 @@ BEGIN
       SELECT 1
       FROM contrats_mission
       WHERE mission_id = v_mission.id
+        AND soignant_id = v_mission.soignant_assigne_id
         AND statut = 'SIGNE_COMPLET'
     ) THEN
       RAISE EXCEPTION 'Le contrat doit être signé avant le pointage.' USING ERRCODE = 'check_violation';
@@ -69741,7 +69889,7 @@ CREATE TABLE IF NOT EXISTS "public"."contrats_mission" (
     "template_slug" "text",
     "contenu_html_rendu_le" timestamp with time zone,
     CONSTRAINT "contrats_mission_mode_signature_check" CHECK (("mode_signature" = ANY (ARRAY['CANVAS'::"text", 'JOLENE_OTP'::"text"]))),
-    CONSTRAINT "contrats_mission_statut_check" CHECK (("statut" = ANY (ARRAY['BROUILLON'::"text", 'EN_ATTENTE_SIGNATURES'::"text", 'SIGNE_ETABLISSEMENT'::"text", 'SIGNE_SOIGNANT'::"text", 'SIGNE_COMPLET'::"text", 'ANNULE'::"text", 'EXPIRE'::"text"]))),
+    CONSTRAINT "contrats_mission_statut_check" CHECK (("statut" = ANY (ARRAY['BROUILLON'::"text", 'EN_ATTENTE_SIGNATURES'::"text", 'SIGNE_ETABLISSEMENT'::"text", 'SIGNE_SOIGNANT'::"text", 'SIGNE_COMPLET'::"text", 'ANNULE'::"text", 'EXPIRE'::"text", 'RUPTURE_SOIGNANT'::"text", 'RUPTURE_ETAB'::"text"]))),
     CONSTRAINT "contrats_mission_type_contrat_check" CHECK (("type_contrat" = ANY (ARRAY['CDDU'::"text", 'VACATION'::"text", 'REMPLACEMENT_LIBERAL'::"text", 'CDD'::"text"])))
 );
 
@@ -76190,6 +76338,10 @@ CREATE OR REPLACE TRIGGER "dec_00_guard_empechement" BEFORE INSERT OR UPDATE ON 
 
 
 
+CREATE OR REPLACE TRIGGER "dec_0_regime_mission_rouverte" BEFORE UPDATE ON "public"."missions" FOR EACH ROW EXECUTE FUNCTION "public"."dec_reinitialiser_regime_mission_rouverte"();
+
+
+
 CREATE OR REPLACE TRIGGER "dec_age_minimum" BEFORE INSERT OR UPDATE ON "public"."soignants" FOR EACH ROW EXECUTE FUNCTION "public"."dec_verifier_age_minimum"();
 
 
@@ -76243,6 +76395,10 @@ CREATE OR REPLACE TRIGGER "dec_chevauchement" BEFORE INSERT OR UPDATE ON "public
 
 
 CREATE OR REPLACE TRIGGER "dec_codes_pointage" BEFORE INSERT ON "public"."missions" FOR EACH ROW EXECUTE FUNCTION "public"."dec_generer_codes_pointage"();
+
+
+
+CREATE OR REPLACE TRIGGER "dec_contrat_rupture_terminale" BEFORE UPDATE ON "public"."contrats_mission" FOR EACH ROW EXECUTE FUNCTION "public"."dec_contrat_rupture_terminale"();
 
 
 
@@ -76415,6 +76571,10 @@ CREATE OR REPLACE TRIGGER "dec_valider_paiement" BEFORE UPDATE ON "public"."fact
 
 
 CREATE OR REPLACE TRIGGER "dec_verifier_eval" BEFORE INSERT ON "public"."evaluations" FOR EACH ROW EXECUTE FUNCTION "public"."dec_verifier_evaluation_counterparty"();
+
+
+
+CREATE OR REPLACE TRIGGER "dec_verrou_rappel_dpae_annulation" BEFORE INSERT ON "public"."externalisation_actions" FOR EACH ROW WHEN (("new"."type_action" = ANY (ARRAY['DPAE_ANNULATION'::"text", 'DPAE_ANNULATION_NOTIF'::"text"]))) EXECUTE FUNCTION "public"."dec_verrou_rappel_dpae_annulation"();
 
 
 
@@ -77403,6 +77563,10 @@ CREATE OR REPLACE TRIGGER "trg_zzz_guard_nouvelle_attribution_internat" BEFORE I
 
 
 CREATE OR REPLACE TRIGGER "zzz_connect_admettre_payout_standard" BEFORE INSERT OR UPDATE OF "statut" ON "public"."stripe_transfers" FOR EACH ROW EXECUTE FUNCTION "private"."fn_connect_admettre_payout_standard"();
+
+
+
+CREATE OR REPLACE TRIGGER "zzzz_0_regime_mission_rouverte" BEFORE UPDATE ON "public"."missions" FOR EACH ROW EXECUTE FUNCTION "public"."dec_reinitialiser_regime_mission_rouverte"();
 
 
 
@@ -81148,6 +81312,11 @@ GRANT ALL ON FUNCTION "public"."dec_contestation_48h"() TO "service_role";
 
 
 
+REVOKE ALL ON FUNCTION "public"."dec_contrat_rupture_terminale"() FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."dec_contrat_rupture_terminale"() TO "service_role";
+
+
+
 REVOKE ALL ON FUNCTION "public"."dec_creer_conversation_assignation"() FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."dec_creer_conversation_assignation"() TO "service_role";
 
@@ -81397,6 +81566,11 @@ GRANT ALL ON FUNCTION "public"."dec_refuser_mission_passee"() TO "service_role";
 
 
 
+REVOKE ALL ON FUNCTION "public"."dec_reinitialiser_regime_mission_rouverte"() FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."dec_reinitialiser_regime_mission_rouverte"() TO "service_role";
+
+
+
 REVOKE ALL ON FUNCTION "public"."dec_resynchroniser_compteurs_heures_externes"() FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."dec_resynchroniser_compteurs_heures_externes"() TO "service_role";
 
@@ -81519,6 +81693,11 @@ GRANT ALL ON FUNCTION "public"."dec_verifier_type_contrat_mission"() TO "service
 
 REVOKE ALL ON FUNCTION "public"."dec_verifier_type_exercice_profession"() FROM PUBLIC;
 GRANT ALL ON FUNCTION "public"."dec_verifier_type_exercice_profession"() TO "service_role";
+
+
+
+REVOKE ALL ON FUNCTION "public"."dec_verrou_rappel_dpae_annulation"() FROM PUBLIC;
+GRANT ALL ON FUNCTION "public"."dec_verrou_rappel_dpae_annulation"() TO "service_role";
 
 
 
