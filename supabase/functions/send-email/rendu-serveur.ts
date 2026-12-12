@@ -8,8 +8,10 @@
 //   ignorées. Les champs que les écrans n'envoient pas restent absents, pour
 //   que l'e-mail d'un envoi légitime soit inchangé.
 //
-// Seul MISSION_TERMINEE garde des valeurs de l'appelant (aucun identifiant dans
-// les charges utiles publiées) : il n'est accepté que vers l'appelant lui-même.
+// Deux cas gardent une valeur de l'appelant, et ne sont acceptés que vers
+// l'appelant lui-même : MISSION_TERMINEE (aucun identifiant dans les charges
+// utiles publiées) et le prénom de la copie à soi de CONTRAT_SIGNE envoyée par
+// un compte d'établissement (propriétaire ou membre habilité aux contrats).
 // Garde : tests/admin/security/send-email-rendu-serveur.test.ts.
 
 // deno-lint-ignore no-explicit-any
@@ -103,6 +105,24 @@ const lireMission = (sb: Client, id: string) => lire(sb, 'missions',
 const lireSoignant = (sb: Client, id: string) => lire(sb, 'soignants', 'id, prenom, nom, profession', id);
 const lireEtablissement = (sb: Client, id: string) => lire(sb, 'etablissements', 'id, nom', id);
 
+// Rôles d'équipe qui ont la permission `contrats` (fn_a_permission_etablissement).
+const ROLES_PERMISSION_CONTRATS: ReadonlySet<string> = new Set(['PROPRIETAIRE', 'ADMIN_GROUPE', 'RH']);
+
+/**
+ * Membre actif de l'établissement, habilité à signer ses contrats : même
+ * critère que fn_signer_contrat_etablissement (fn_role_etablissement_courant
+ * puis fn_a_permission_etablissement('contrats')).
+ */
+async function membreHabiliteContrats(sb: Client, utilisateur: string, etablissementId: string): Promise<boolean> {
+  const { data, error } = await sb.from('membres_etablissement').select('role')
+    .eq('user_id', utilisateur).eq('etablissement_id', etablissementId).eq('actif', true);
+  if (error) throw new Error('lecture membres_etablissement impossible');
+  const lignes = Array.isArray(data) ? data : [];
+  if (!lignes.some((m: Record<string, unknown>) => ROLES_PERMISSION_CONTRATS.has(String(m.role)))) return false;
+  const etablissement = await lire(sb, 'etablissements', 'id, supprime_le', etablissementId);
+  return !!etablissement && etablissement.supprime_le == null;
+}
+
 // ── Règles par type ──────────────────────────────────────────────────────────
 
 async function missionAcceptee(sb: Client, c: Contexte): Promise<ResultatRendu> {
@@ -161,14 +181,16 @@ async function contratSigne(sb: Client, c: Contexte): Promise<ResultatRendu> {
   const contrat = await lire(sb, 'contrats_mission',
     'id, mission_id, soignant_id, etablissement_id, signature_soignant, signature_etablissement', contratId);
   // Émis par un signataire, une fois les deux signatures posées, vers lui-même
-  // ou l'autre partie.
+  // ou l'autre partie. Un membre d'équipe qui signe pour l'établissement n'est
+  // pas une partie : il ne reçoit que sa propre copie.
   const parties = contrat ? [contrat.soignant_id, contrat.etablissement_id] : [];
-  if (
-    !contrat || !parties.includes(c.appelant) || !parties.includes(c.destinataire)
-    || contrat.signature_soignant !== true || contrat.signature_etablissement !== true
-  ) {
+  if (!contrat || contrat.signature_soignant !== true || contrat.signature_etablissement !== true) {
     return nonJustifie(c.type);
   }
+  const partie = parties.includes(c.appelant) && parties.includes(c.destinataire);
+  const copieMembre = !partie && c.destinataire === c.appelant
+    && await membreHabiliteContrats(sb, c.appelant, contrat.etablissement_id);
+  if (!partie && !copieMembre) return nonJustifie(c.type);
   const mission = await lireMission(sb, contrat.mission_id);
   const data: Record<string, unknown> = { mission: mission?.intitule || 'Mission', contrat_id: contrat.id };
   if (c.destinataire === c.appelant) {
@@ -183,9 +205,10 @@ async function contratTravailDepose(sb: Client, c: Contexte): Promise<ResultatRe
   const missionId = identifiant(c.data, 'mission_id');
   if (!missionId) return refus('IDENTIFIANT_REQUIS', `${c.type} exige mission_id`, 400);
   const mission = await lireMission(sb, missionId);
-  // Émis par l'établissement de la mission, vers le soignant assigné, une fois
-  // le contrat de travail déposé.
-  if (!mission || mission.etablissement_id !== c.appelant || mission.soignant_assigne_id !== c.destinataire) {
+  // Émis par l'établissement de la mission (ou un administrateur vérifié, qui
+  // peut déposer depuis /admin/missions/:id), vers le soignant assigné, une
+  // fois le contrat de travail déposé.
+  if (!mission || (!c.admin && mission.etablissement_id !== c.appelant) || mission.soignant_assigne_id !== c.destinataire) {
     return nonJustifie(c.type);
   }
   const { data: depot, error } = await sb.from('contrats_travail_missions').select('id')

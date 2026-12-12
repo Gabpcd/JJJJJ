@@ -29,6 +29,12 @@ const ETAB = uuid(1);
 const SOIGNANT = uuid(2);
 const AUTRE = uuid(3);
 const ADMIN = uuid(4);
+// Comptes d'équipe : uid distincts de l'établissement (membres_etablissement).
+const MEMBRE = uuid(5);
+const LECTEUR = uuid(6);
+const ANCIEN = uuid(7);
+const MEMBRE_AILLEURS = uuid(8);
+const ETAB_AILLEURS = uuid(9);
 const M_ASSIGNEE = uuid(10);
 const M_OUVERTE = uuid(11);
 const M_AUTRE = uuid(12);
@@ -41,6 +47,10 @@ const JETONS: Record<string, string> = {
   ['jeton-' + 'etab']: ETAB,
   ['jeton-' + 'autre']: AUTRE,
   ['jeton-' + 'admin']: ADMIN,
+  ['jeton-' + 'membre']: MEMBRE,
+  ['jeton-' + 'lecteur']: LECTEUR,
+  ['jeton-' + 'ancien']: ANCIEN,
+  ['jeton-' + 'membre-ailleurs']: MEMBRE_AILLEURS,
 };
 const jeton = (id: string) => ({ Authorization: `Bearer ${Object.keys(JETONS).find(k => JETONS[k] === id)}` });
 const SERVICE = { Authorization: `Bearer ${SECRET_ENV}` };
@@ -51,7 +61,16 @@ type Base = Record<string, Ligne[]>;
 function base(options: { paiementIlYa?: number } = {}): Base {
   const ilYa = (ms: number) => new Date(Date.now() - ms).toISOString();
   return {
-    etablissements: [{ id: ETAB, nom: 'Résidence du banc', email_contact: 'etab@example.invalid', groupe_sante_id: null }],
+    etablissements: [
+      { id: ETAB, nom: 'Résidence du banc', email_contact: 'etab@example.invalid', groupe_sante_id: null, supprime_le: null },
+      { id: ETAB_AILLEURS, nom: 'Autre résidence', email_contact: 'ailleurs@example.invalid', groupe_sante_id: null, supprime_le: null },
+    ],
+    membres_etablissement: [
+      { user_id: MEMBRE, etablissement_id: ETAB, role: 'RH', actif: true },
+      { user_id: LECTEUR, etablissement_id: ETAB, role: 'LECTURE_SEULE', actif: true },
+      { user_id: ANCIEN, etablissement_id: ETAB, role: 'RH', actif: false },
+      { user_id: MEMBRE_AILLEURS, etablissement_id: ETAB_AILLEURS, role: 'PROPRIETAIRE', actif: true },
+    ],
     soignants: [
       { id: SOIGNANT, prenom: 'Camille', nom: 'Martin', profession: 'INFIRMIER', email: 'soignant@example.invalid' },
       { id: AUTRE, prenom: 'Alex', nom: 'Durand', profession: 'AIDE_SOIGNANT', email: 'autre@example.invalid' },
@@ -83,7 +102,7 @@ function base(options: { paiementIlYa?: number } = {}): Base {
   };
 }
 
-function banc(options: { paiementIlYa?: number } = {}) {
+function banc(options: { paiementIlYa?: number; panne?: string } = {}) {
   const tables = base(options);
   const etat = { envois: [] as Array<{ to: string[]; subject: string; html: string }>, journal: [] as Ligne[] };
   const env: Record<string, string> = {
@@ -104,7 +123,9 @@ function banc(options: { paiementIlYa?: number } = {}) {
       if (tri) r = [...r].sort((a, b) => String(b[tri!]).localeCompare(String(a[tri!])));
       return r;
     };
+    const panne = { data: null, error: { message: 'lecture simulée en échec' } };
     const resultat = () => {
+      if (table === options.panne) return panne;
       if (ou) {
         // Contrôle de cible : mission liant l'appelant et le destinataire.
         const paires = [...ou.matchAll(/etablissement_id\.eq\.([^,)]+),soignant_assigne_id\.eq\.([^,)]+)/g)];
@@ -122,8 +143,8 @@ function banc(options: { paiementIlYa?: number } = {}) {
       or: (expr: string) => { ou = expr; return q; },
       order: (c: string) => { tri = c; return q; },
       limit: () => q,
-      maybeSingle: async () => ({ data: lignes()[0] ?? null, error: null }),
-      single: async () => ({ data: lignes()[0] ?? null, error: null }),
+      maybeSingle: async () => table === options.panne ? panne : ({ data: lignes()[0] ?? null, error: null }),
+      single: async () => table === options.panne ? panne : ({ data: lignes()[0] ?? null, error: null }),
       then: (ok: (v: unknown) => unknown, ko: (e: unknown) => unknown) => Promise.resolve().then(resultat).then(ok, ko),
       insert: async (l: Ligne) => { if (table === 'emails_envoyes') etat.journal.push(l); return { error: null }; },
       upsert: async () => ({ error: null }),
@@ -193,7 +214,7 @@ function banc(options: { paiementIlYa?: number } = {}) {
     }));
     return { status: r.status, corps: await r.json() as Record<string, unknown> };
   };
-  return { appeler, etat, tables };
+  return { appeler, etat, tables, client };
 }
 
 // ── Charges utiles des écrans publiés (web et Android 1.0.8 à 1.0.10) ────────
@@ -375,6 +396,49 @@ describe('send-email : rendu serveur — appelant × type et état en base', () 
     await refuse('MISSION_URGENTE', SOIGNANT, SOIGNANT, { mission_id: M_OUVERTE });
   });
 
+  it('CONTRAT_SIGNE : copie à soi d\'un membre d\'équipe habilité aux contrats de l\'établissement', async () => {
+    const { appeler, etat } = banc();
+    const r = await appeler('CONTRAT_SIGNE', jeton(MEMBRE), MEMBRE, { prenom: 'Sacha', mission: 'Autre', contrat_id: C_SIGNE });
+    expect(r.status).toBe(200);
+    expect(etat.envois).toHaveLength(1);
+    expect(etat.envois[0].subject).toContain(mA.intitule);
+    expect(etat.envois[0].html).toContain('Sacha');
+  });
+
+  it('CONTRAT_SIGNE : membre sans permission, inactif, d\'un autre établissement ou d\'un établissement supprimé refusé', async () => {
+    await refuse('CONTRAT_SIGNE', LECTEUR, LECTEUR, { contrat_id: C_SIGNE });
+    await refuse('CONTRAT_SIGNE', ANCIEN, ANCIEN, { contrat_id: C_SIGNE });
+    await refuse('CONTRAT_SIGNE', MEMBRE_AILLEURS, MEMBRE_AILLEURS, { contrat_id: C_SIGNE });
+    await refuse('CONTRAT_SIGNE', MEMBRE, MEMBRE, { contrat_id: C_PARTIEL });
+    const b = banc();
+    b.tables.etablissements[0].supprime_le = '2026-01-01T00:00:00Z';
+    await refuse('CONTRAT_SIGNE', MEMBRE, MEMBRE, { contrat_id: C_SIGNE }, 'ENVOI_NON_JUSTIFIE', b);
+  });
+
+  it('CONTRAT_SIGNE : un membre d\'équipe ne reçoit que sa propre copie (règle du module)', async () => {
+    const { client } = banc();
+    for (const destinataire of [SOIGNANT, ETAB]) {
+      const r = await renduServeur.donneesTenuesParLeServeur(client, {
+        type: 'CONTRAT_SIGNE', appelant: MEMBRE, destinataire, admin: false, data: { contrat_id: C_SIGNE },
+      });
+      expect(r).toMatchObject({ ok: false, code: 'ENVOI_NON_JUSTIFIE' });
+    }
+  });
+
+  it('lecture en base en échec : refus 503, aucun envoi', async () => {
+    for (const [type, appelant, destinataire, data, panne] of [
+      ['CONTRAT_TRAVAIL_DEPOSE', ETAB, SOIGNANT, { mission_id: M_ASSIGNEE }, 'contrats_travail_missions'],
+      ['CONTRAT_SIGNE', SOIGNANT, SOIGNANT, { contrat_id: C_SIGNE }, 'contrats_mission'],
+      ['CONTRAT_SIGNE', MEMBRE, MEMBRE, { contrat_id: C_SIGNE }, 'membres_etablissement'],
+    ] as const) {
+      const b = banc({ panne });
+      const r = await b.appeler(type, jeton(appelant), destinataire, data);
+      expect(r.status).toBe(503);
+      expect(r.corps.code).toBe('RENDU_SERVEUR_INDISPONIBLE');
+      expect(b.etat.envois).toEqual([]);
+    }
+  });
+
   it.each(['MISSION_ACCEPTEE_SOIGNANT', 'CONTRAT_SIGNE', 'CONTRAT_TRAVAIL_DEPOSE', 'MISSION_URGENTE'])(
     '%s : identifiant absent ou invalide refusé', async type => {
       await refuse(type, type === 'CONTRAT_TRAVAIL_DEPOSE' || type === 'MISSION_URGENTE' ? ETAB : SOIGNANT, SOIGNANT,
@@ -395,6 +459,36 @@ describe('send-email : rendu serveur — administrateur plateforme', () => {
     const r = await appeler('MISSION_PROPOSEE', jeton(ADMIN), SOIGNANT, { mission_id: M_OUVERTE, mission: 'Autre' });
     expect(r.status).toBe(200);
     expect(etat.envois[0].subject).toContain(mO.intitule);
+  });
+
+  it('MISSION_URGENTE depuis le détail de mission d\'administration : rendu serveur', async () => {
+    const { appeler, etat } = banc();
+    const r = await appeler('MISSION_URGENTE', jeton(ADMIN), SOIGNANT, { mission_id: M_OUVERTE, mission: 'Autre' });
+    expect(r.status).toBe(200);
+    expect(etat.envois[0].subject).toContain(mO.intitule);
+  });
+
+  it('CONTRAT_TRAVAIL_DEPOSE depuis /admin/missions/:id : vers le soignant assigné, contrat déposé', async () => {
+    const { appeler, etat } = banc();
+    const r = await appeler('CONTRAT_TRAVAIL_DEPOSE', jeton(ADMIN), SOIGNANT, { mission_id: M_ASSIGNEE });
+    expect(r.status).toBe(200);
+    expect(etat.envois).toHaveLength(1);
+  });
+
+  it('CONTRAT_TRAVAIL_DEPOSE par un administrateur : soignant non assigné ou contrat absent refusé', async () => {
+    const refuseAdmin = async (destinataire: string, missionId: string, b = banc()) => {
+      const r = await b.appeler('CONTRAT_TRAVAIL_DEPOSE', jeton(ADMIN), destinataire, { mission_id: missionId });
+      expect(r.corps.code).toBe('ENVOI_NON_JUSTIFIE');
+      expect(b.etat.envois).toEqual([]);
+    };
+    // Dépôt resté au nom d'un ancien soignant de la mission.
+    const reattribuee = banc();
+    reattribuee.tables.contrats_travail_missions.push({ id: uuid(31), mission_id: M_ASSIGNEE, soignant_id: AUTRE });
+    await refuseAdmin(AUTRE, M_ASSIGNEE, reattribuee);
+    await refuseAdmin(SOIGNANT, M_OUVERTE);
+    const sansDepot = banc();
+    sansDepot.tables.contrats_travail_missions = [];
+    await refuseAdmin(SOIGNANT, M_ASSIGNEE, sansDepot);
   });
 
   it('type côté soignant vers un tiers : refusé', async () => {
