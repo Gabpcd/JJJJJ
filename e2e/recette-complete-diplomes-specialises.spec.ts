@@ -373,10 +373,10 @@ for (const profession of ['IADE', 'IBODE']) {
       const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': 'GET,OPTIONS' };
       if (request.method() === 'OPTIONS') return route.fulfill({ status: 204, headers });
       const attendu: Record<string, string> = {
-        select: 'id,numero_contrat,statut,signature_soignant,signature_etablissement',
+        // DetailMission.tsx : tous les contrats de la mission, choix côté client (choisirContratCourantMission).
+        select: 'id,numero_contrat,statut,signature_soignant,signature_etablissement,soignant_id,cree_le',
         mission_id: `eq.${idsEtablissement.mission}`,
-        statut: 'in.(BROUILLON,EN_ATTENTE_SIGNATURES,SIGNE_SOIGNANT,SIGNE_ETABLISSEMENT,SIGNE_COMPLET)',
-        order: 'cree_le.desc', limit: '1',
+        order: 'cree_le.desc,id.desc',
       };
       const lectureCarte = [...url.searchParams].length === Object.keys(attendu).length
         && Object.entries(attendu).every(([key, value]) => url.searchParams.get(key) === value);
@@ -404,7 +404,7 @@ for (const profession of ['IADE', 'IBODE']) {
         return route.fulfill({ headers, json: contrat ? [contrat] : [] });
       }
       lecturesContrat++;
-      return route.fulfill({ headers, json: contrat });
+      return route.fulfill({ headers, json: contrat ? [contrat] : [] });
     });
 
     await entrerEtablissement(page, 'connexion');
@@ -428,7 +428,8 @@ for (const profession of ['IADE', 'IBODE']) {
     mission.statut = 'ASSIGNEE'; mission.soignant_assigne_id = idsEtablissement.soignant;
     mission.type_contrat_applique = 'SALARIE';
     contrat = { id: '79000000-0000-4000-8000-000000000079', numero_contrat: `SIM-${profession}-SPECIALISE`,
-      statut: 'EN_ATTENTE_SIGNATURES', signature_soignant: false, signature_etablissement: false };
+      statut: 'EN_ATTENTE_SIGNATURES', signature_soignant: false, signature_etablissement: false,
+      soignant_id: idsEtablissement.soignant, cree_le: '2026-10-01T12:00:00Z' };
     await stabiliserLectures(page); await page.reload();
     await expect(page.getByRole('heading', { name: mission.intitule, exact: true })).toBeVisible();
     await expect(page.getByText("En attente d'un soignant", { exact: true })).toHaveCount(0);
