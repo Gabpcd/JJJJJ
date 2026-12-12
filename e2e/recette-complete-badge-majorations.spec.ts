@@ -92,7 +92,7 @@ test('soignant — badge de majorations aligné sur le calcul du serveur, Explor
   await expect(carte(page, nuit.intitule).getByTestId('badge-majoration-nuit')).toBeVisible();
   const arbreNuit = await carte(page, nuit.intitule).ariaSnapshot();
   expect(arbreNuit.match(/Nuit/g)).toHaveLength(1);
-  expect(arbreNuit).toContain('Nuit : +25 %, 67,50 €');
+  expect(arbreNuit).toMatch(/Nuit : \+25\s%, 67,50\s€/);
   await sansDebordement(page);
 
   await recharger(page);
