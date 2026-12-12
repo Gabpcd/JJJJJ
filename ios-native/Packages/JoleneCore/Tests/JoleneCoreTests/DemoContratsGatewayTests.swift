@@ -170,6 +170,30 @@ final class DemoContratsGatewayTests: XCTestCase {
         XCTAssertEqual(ScenarioDemoContrats(arguments: []), .nominal)
     }
 
+    /// Scénario `contrat-rompu` : le contrat en attente du soignant démo est servi `RUPTURE_SOIGNANT` (statut de la
+    /// migration serveur `20261212121000`) ; il s'affiche clos comme sur le web, les autres contrats sont inchangés.
+    func testScenarioContratRompu() async throws {
+        XCTAssertEqual(ScenarioDemoContrats(argument: "contrat-rompu"), .contratRompu)
+        XCTAssertEqual(ScenarioDemoContrats(arguments: ["-JOLENE_DEMO_SCENARIO", "contrat-rompu"]), .contratRompu)
+        let gateway = DemoContratsGateway(scenario: .contratRompu)
+        let liste = try await gateway.contrats(context: contexte)
+        let nominal = try await DemoContratsGateway().contrats(context: contexte)
+        XCTAssertEqual(liste.map(\.id), nominal.map(\.id))
+        XCTAssertEqual(liste.first { $0.id == "demo-contrat-001" }?.statut, "RUPTURE_SOIGNANT")
+        XCTAssertEqual(liste.filter { $0.id != "demo-contrat-001" }, nominal.filter { $0.id != "demo-contrat-001" })
+        let carte = ContratPresentation.carte(try XCTUnwrap(liste.first { $0.id == "demo-contrat-001" }))
+        XCTAssertEqual(carte.statut, .annule)
+        XCTAssertFalse(carte.aSigner, "plus d'appel « Signer »")
+        XCTAssertEqual(ContratRules.filtrer(liste, filtre: .annule).map(\.id), ["demo-contrat-001"])
+        XCTAssertFalse(ContratRules.filtrer(liste, filtre: .enAttenteSignatures).map(\.id).contains("demo-contrat-001"))
+        let detail = try await gateway.contrat(id: "demo-contrat-001", context: contexte)
+        XCTAssertEqual(detail.statut, "RUPTURE_SOIGNANT")
+        XCTAssertFalse(ContratRules.zoneSignatureVisible(detail))
+        XCTAssertFalse(ContratRules.afficheCompteARebours(detail))
+        XCTAssertEqual(ContratRules.bandeaux(detail), [], "aucun bandeau : celui de l'annulation parle de la mission")
+        XCTAssertEqual(ContratRules.statutAffiche(detail), .annule)
+    }
+
     func testContratSigneRefuseLEnvoiEtContratInconnu() async throws {
         let gateway = DemoContratsGateway()
         let signe = try await gateway.contrat(id: "demo-contrat-002", context: contexte)

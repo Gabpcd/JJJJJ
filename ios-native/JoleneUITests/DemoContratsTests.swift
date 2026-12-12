@@ -177,6 +177,50 @@ final class DemoContratsTests: JoleneUITestCase {
         record("\(proofPrefix)-contrat-cdd-a-preparer")
     }
 
+    /// Contrat rompu (`-JOLENE_DEMO_SCENARIO contrat-rompu` : `demo-contrat-001` servi `RUPTURE_SOIGNANT`, statut de la
+    /// migration serveur `20261212121000`) : affiché clos comme sur le web (PR #1237). Liste : pastille existante
+    /// « ❌ Annulé », plus d'appel « Signer », rangé sous « Annulés » et absent de « En attente ». Contrat : statut
+    /// « ❌ Annulé », ni compte à rebours, ni zone « Votre signature », ni bandeau (celui de l'annulation parle de la
+    /// mission). Aucune requête réseau.
+    func testContratRompuAfficheClos() throws {
+        launchDemo(extraArguments: ["-JOLENE_DEMO_SCENARIO", "contrat-rompu"])
+        signInDemo()
+        openContrats()
+        let liste = element("contrats-liste")
+        let carte = element("contrat-carte-demo-contrat-001")
+        require("La carte du contrat rompu est affichée") { carte.exists }
+        XCTAssertTrue(carte.label.contains("❌ Annulé"), carte.label)
+        XCTAssertFalse(carte.label.contains("Signer le contrat"), carte.label)
+        tap("contrats-filtre-ANNULE")
+        require("Filtre « Annulés » : le contrat rompu seul") {
+            self.element("contrat-carte-demo-contrat-001").exists && !self.element("contrat-carte-demo-contrat-003").exists
+                && !self.element("contrats-vide").exists
+        }
+        tap("contrats-filtre-EN_ATTENTE_SIGNATURES")
+        require("Filtre « En attente » : le contrat rompu n'y est plus") {
+            self.element("contrat-carte-demo-contrat-003").exists && !self.element("contrat-carte-demo-contrat-001").exists
+        }
+        tap("contrats-filtre-Tous")
+        record("\(proofPrefix)-contrat-rompu-liste")
+
+        openCarte("demo-contrat-001", in: liste)
+        let statut = element("contrat-statut")
+        require("Le statut du contrat est affiché") { statut.exists }
+        XCTAssertEqual(statut.label, "Statut : ❌ Annulé", "libellé existant d'un contrat annulé")
+        XCTAssertFalse(element("contrat-countdown").exists, "aucun compte à rebours")
+        XCTAssertFalse(element("contrat-bandeau-annule").exists, "aucun bandeau d'annulation de mission")
+        XCTAssertFalse(element("contrat-bandeau-autre-partie").exists)
+        let pied = element("contrat-pied-de-page")
+        scrollTo(pied, in: element("contrat-screen"))
+        XCTAssertFalse(element("contrat-zone-signature").exists, "aucune zone « Votre signature »")
+        XCTAssertFalse(element("contrat-otp-envoyer").exists, "aucun envoi de code")
+        record("\(proofPrefix)-contrat-rompu")
+        goBack()
+        require("La liste des contrats est de retour") { self.containerVisible(self.element("contrats-liste")) }
+        goBack()
+        assertNoNetworkRequest()
+    }
+
     /// Coupe-circuit `ios_natif_contrats_actif` à faux (D-FLAGS de `DECISIONS_LOT2.md`, à la charge de L2-T10 ; surcharge
     /// DEBUG `-JOLENE_FLAG_…`) : `ContratsDestination`, seul point de construction des écrans de contrat, remplace l'écran
     /// par son renvoi web (texte du lot 0, « Voir sur jolene.app »). Lien `/contrat/<id>` → page web du contrat, jamais
