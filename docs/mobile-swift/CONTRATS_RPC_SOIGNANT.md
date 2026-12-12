@@ -2305,7 +2305,7 @@ CREATE OR REPLACE FUNCTION "public"."fn_mes_paiements_escrow"() RETURNS "jsonb"
   `upload(path, …, { contentType: 'text/html', upsert: false })`, `index.ts` l.261-262), jamais un PDF
   (`LOT2_PLAN.md` correction 6). Corps `{contrat_id}` seulement : **jamais** de `donnees_cdd` côté soignant
   (décision 19). Demandée seulement si le contrat n'est pas signé, n'est pas un CDD et n'a pas d'original
-  (`contratNecessiteRenduServeur`, `src/lib/contratMissionUi.ts` l.21-28), une seule fois, puis relecture de
+  (`contratNecessiteRenduServeur`, `src/lib/contratMissionUi.ts` l.26-33), une seule fois, puis relecture de
   `contrats_mission`. `supabase/config.toml` : `verify_jwt = false` (contrôle par `auth.getUser()` puis
   `fn_contrat_storage_path` dans la fonction).
 - **Codes HTTP et corps** (messages verbatim de `index.ts`) :
