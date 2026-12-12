@@ -4,10 +4,14 @@ Workflow : `.github/workflows/ios-native-app-store.yml` (« iOS Swift — soumis
 Gardes : `scripts/mobile/ios-native-app-store.mjs`, testées par `tests/node/ios-native-app-store.node.mjs`
 (job `validate-pr`, étape « Gardes de la soumission App Store »). Décisions : `DECISIONS_LOT6.md`.
 
-## État au 11/12/2026 : 2.0.1 (33) soumise à la revue d'Apple, en attente de revue
+## État au 12/12/2026 : 2.0.1 (33) approuvée par Apple, `READY_FOR_DISTRIBUTION`
 
-Soumise n'est pas publiée : la 2.0.0 (32) reste la version en vente tant que la 2.0.1 n'est pas approuvée puis
-distribuée. Heures UTC.
+Soumise le 11/12/2026 à 13:11, relue en attente de revue le 11/12 à 13:13 et à 21:52:30, relue
+`READY_FOR_DISTRIBUTION` le 12/12/2026 à 13:11:53. L'heure exacte de l'approbation n'a pas été relue : elle se
+situe entre ces deux dernières observations. La soumission demandait la publication automatique après approbation,
+progressive sur sept jours ; l'état de la publication progressive (`phasedReleaseState`, dans le JSON du workflow
+de statut) n'a pas été relu : la part des appareils servis en 2.0.1 n'est pas connue, et un appareil en mise à jour
+automatique non encore servi reste en 2.0.0 (32). Heures UTC.
 
 | Étape | Constat | Preuve |
 |---|---|---|
@@ -17,10 +21,22 @@ distribuée. Heures UTC.
 | Répétition | mode `verifier` vert | run 48730468041 |
 | Preuve de journalisation | condition de `LOT7.md` §6 tenue : run vert le 11/12/2026 à 10:51 sur `21f58f1da` (sources de l'app identiques à `c4a848244`) ; « Journal de session d'E1 conforme : 2 CONNEXION et 1 DECONNEXION sous jolene-ios/2.0.1, aucune ligne de session sous un autre agent. » Limite : STAGING, build de simulateur du schéma `Jolene-Staging`, pas le binaire de l'App Store ni la production | run `ios-swift-lot5-staging.yml` 48738992332 |
 | Soumission | mode `soumettre`, publication automatique après approbation, progressive sur sept jours ; soumise à la revue le 11/12/2026 à 13:11 ; tag `mobile-native-ios-33` posé sur `c4a848244` | run `ios-native-app-store.yml` 48768289616 |
-| Revue | `WAITING_FOR_REVIEW` relu le 11/12/2026 à 13:13 | run `mobile-store-status.yml` 48789856726 |
+| Revue | `WAITING_FOR_REVIEW` relu le 11/12/2026 à 13:13, puis de nouveau à 21:52:30 | runs `mobile-store-status.yml` 48789856726 et 48883485598 |
+| Approbation et distribution | 2.0.1 (33) `READY_FOR_DISTRIBUTION` relu le 12/12/2026 à 13:11:53 (2.0.0 (32) aussi `READY_FOR_DISTRIBUTION`, comme toute version déjà publiée : section « Choix de la source ») ; heure de l'approbation non relue ; publication progressive non relue | run `mobile-store-status.yml` 48978269617 (lancé sur `main`) |
+| Journal de production | relu le 12/12/2026 vers 13:15, résultats agrégés : sous `jolene-ios/2.0.1`, une `CONNEXION` le 11/12/2026 à 13:15:49, aucune `DECONNEXION` à la date de la lecture. Ni le binaire d'origine de cette ligne (build 33 de TestFlight interne, relecteur Apple, App Store ou autre build), ni son compte ne sont relevés ici | `journaux_audit` de production, lecture agrégée |
+| CI de `main` après #1231 | `3346c1e04` : tous les workflows « push » verts ; Playwright (run 48806903200) vert à la tentative 2 : à la tentative 1, trois tests de `swipe-matching-ui.spec.ts` sont restés bloqués à la connexion (deux en échec, le troisième passé à son troisième essai) pendant une indisponibilité d'environ quatre minutes du service d'authentification de la production (11/12/2026, 15:03 à 15:07 ; fenêtre lue dans les journaux du service d'authentification de la production, hors des journaux publics du run : réponses 504 et 500 ; cause non établie) ; série iOS (run 48806903214, 8 jobs) verte au premier passage, 11/12/2026 à 21:47 | runs cités |
 
-Reste ouvert : relire la première ligne de production sous `jolene-ios/2.0.1` dans `journaux_audit` après la mise
-en vente (`LOT7.md` §6).
+Restent ouverts :
+
+- relire l'état de la publication progressive (`phasedReleaseState`) dans le JSON de `mobile-store-status.yml` ;
+- relire une `DECONNEXION` de production sous `jolene-ios/2.0.1`, puis mesurer le taux de reconnexion
+  (`LOT7.md` §6 et §8) : la première `CONNEXION` de production sous cet agent est relue (ligne ci-dessus) ;
+- alerte Sentry « App Hang Fully Blocked » (blocage de 3,1 à 3,9 s, environnement de production, 11/12/2026 à
+  13:15:10) : cause non établie, pile d'appels non lue. Le suivi des blocages (`enableAppHangTracking`) est actif
+  en 2.0.0 comme en 2.0.1. Entre les tags `mobile-native-ios-32` et `mobile-native-ios-33`, aucun fichier sous
+  `ios-native/Jolene` ne change ; 47 fichiers changent sous `ios-native/Packages` (`JoleneCore`, `JoleneSupabase`,
+  dont le correctif #1221), ainsi que `ios-native/Config/Base.xcconfig` et les tests d'interface : les deux
+  versions n'ont donc pas le même code. Rien n'est conclu ici.
 
 ## État au 28/11/2026 : 2.0.0 (32) en vente, publication progressive en cours
 
@@ -41,7 +57,7 @@ la fiche en ligne n'ont pas été relues), écran d'après mise à jour (T6), re
 universels, push de production : `RECETTE_DEVICE_LOT4.md` et `RECETTE_DEVICE_LOT5.md` non remplis), réponses
 « Confidentialité de l'app » et classification non relues, taux de crash (Sentry) et de reconnexion non relevés.
 
-**Version suivante : 2.0.1, préparée le 10/12/2026, soumise le 11/12/2026 (section précédente).** Relancer avec le
+**Version suivante : 2.0.1, préparée le 10/12/2026, soumise le 11/12/2026, relue `READY_FOR_DISTRIBUTION` le 12/12/2026 (section « État au 12/12/2026 »).** Relancer avec le
 build 32 finit sur « déjà soumis ». La 2.0.1 porte le correctif de journalisation des connexions de l'app Swift
 (#1221, `LOT7.md` §6) ; `config/mobile-release.json` passe à `ios.marketingVersion` 2.0.1 et `ios.minimumBuildNumber`
 33 (le build 32 est celui de la 2.0.0). Le pré-vol d'une version encore à créer lit la fiche de la dernière version
@@ -50,7 +66,7 @@ désormais la coquille figée ou une version de l'app Swift (`ReviewNotes::PREMI
 dont les notes doivent porter exactement une ligne de séparation (`ReviewNotes.exiger_notes_composees!`) : ce sont
 alors le bloc 2.0, le séparateur qui nomme 1.0.7 et les notes de 1.0.7, toujours exacts. Section « Choix de la
 source ». **Condition avant la soumission de la 2.0.1** (`LOT7.md` §6), tenue le 11/12/2026 (run 48738992332, section
-précédente) : un run vert de
+« État au 12/12/2026 ») : un run vert de
 `ios-swift-lot5-staging.yml` sur un commit de `main` dont les sources de l'app (`ios-native/` hors
 `ios-native/JoleneUITests/`) sont identiques à celles du commit source du build soumis. Son étape « Relectures en
 base » relit `journaux_audit` du projet STAGING pour le compte établissement du run. Elle exige au moins une ligne
@@ -345,7 +361,7 @@ suppose donc aucune unicité et :
 
 - refuse si une version distribuée a un numéro non numérique (un à trois entiers attendus) ;
 - refuse si une version distribuée n'est pas antérieure à la version configurée (`ios.marketingVersion` : la 2.0.0 lors
-  de sa soumission, la 2.0.1 pour la version préparée) ;
+  de sa soumission, la 2.0.1 lors de la sienne) ;
 - prend la version distribuée de plus haut numéro (comparaison `Gem::Version`, donc 1.0.10 > 1.0.7) ;
 - refuse si deux versions portent ce même numéro maximal ;
 - **verrou** : refuse si cette version n'est ni exactement la coquille figée, `COQUILLE_IOS_FIGEE.marketingVersion`

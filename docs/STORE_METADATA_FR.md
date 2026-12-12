@@ -17,6 +17,12 @@ doivent jamais être ajoutés au dépôt, à une PR ou à une capture.
 > journal du run ne la recopie pas). Les écarts avec l'app native sont
 > signalés plus bas, pour la prochaine mise à jour de la fiche ; rien n'a été
 > changé chez Apple.
+>
+> **Complément du 12/12/2026.** La 2.0.1 (33) est relue `READY_FOR_DISTRIBUTION`
+> le 12/12/2026 (publication progressive non relue) ; sur Google Play, la
+> coquille Capacitor est en 1.0.10 (27), publiée sur la piste production
+> (`docs/mobile-swift/APP_STORE.md`, « État au 12/12/2026 »). La fiche en ligne
+> n'est pas relue par ce complément.
 
 ## Positionnement
 
