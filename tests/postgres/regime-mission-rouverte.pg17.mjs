@@ -38,6 +38,10 @@ export const MIGRATIONS = [
   'supabase/migrations/20261212121000_contrats_mission_statuts_rupture.sql',
   'supabase/migrations/20261212122000_pool_urgence_validation_attribution.sql',
   'supabase/migrations/20261212123000_annulation_candidature_contrat_du_soignant.sql',
+  // Lot suivant (même branche de merge) : la suite SQL ci-dessous en tient compte (C2bis, O3).
+  'supabase/migrations/20261212130000_pointage_contrat_du_titulaire.sql',
+  'supabase/migrations/20261212130500_verrou_rappel_dpae_annulation.sql',
+  'supabase/migrations/20261212131000_rupture_contrat_signe_enregistree.sql',
 ];
 export const SUITE = 'tests/security/regime-mission-rouverte.test.sql';
 export const BASE_CI = 'regime_mission_rouverte_banc';
@@ -213,7 +217,10 @@ export const CREATIONS = [
   { schema: 'public', nom: 'dec_contrat_rupture_terminale', avant: null, apres: 'e331088ab42af40e6dc2a4413527ff12' },
   { schema: 'public', nom: 'fn_finaliser_attribution_mission', avant: 'eac4a3061cd95566b49de8f460fdb848', apres: '0fdc6af4eaa5c39a32aa2917651da864' },
   { schema: 'public', nom: 'fn_etab_valider_acceptation_urgence', avant: 'e6612d5b3bb4f8e838d2fe7b6d5926e9', apres: '09110a0bc8eb8c8ed39b93d359049a83' },
-  { schema: 'public', nom: 'fn_annuler_candidature_soignant', avant: 'de94f91ff48fb57c98bd5e4963560452', apres: 'fe9d0ee952b031e342fe7886cfe71115' },
+  { schema: 'public', nom: 'fn_annuler_candidature_soignant', avant: 'de94f91ff48fb57c98bd5e4963560452', apres: '25b2d27564d0079592e1e3809638ed9f' },
+  { schema: 'public', nom: 'fn_pointer_arrivee', avant: '1b7f48c277e8ec53a353fb13702f6f90', apres: '0c9abee2f3913b5bbd4b6035af786852' },
+  { schema: 'public', nom: 'fn_scanner_code_pointage', avant: '4568c8a01be5be24587cffa9bdd9c1c3', apres: 'e7d16e35daa54ba46de82598558067f8' },
+  { schema: 'public', nom: 'dec_proteger_signature_contrat', avant: '74fc529a241273583515084a5e27a1d5', apres: '0a9ca587f70235487c98088b19365708' },
 ];
 
 test('dump épinglé AVANT les migrations ; dump courant AVANT ou APRÈS (sans base)', () => {
@@ -319,7 +326,9 @@ test('réouverture et réattribution d\'une mission : constat sur le LIVE, corri
     assert.equal(e2.contrat_12.statut, 'RUPTURE_SOIGNANT');
     assert.deepEqual([e2.rouverte_12.statut, e2.rouverte_12.titulaire, e2.rouverte_12.regime], ['OUVERTE', false, null]);
     assert.equal(e2.annulation_candidature_24.resultat?.success, true, JSON.stringify(e2.annulation_candidature_24));
-    assert.deepEqual(e2.deux_contrats_24, { contrats: 2, ancien_statut_avant: 'SIGNE_COMPLET', ancien_modifie: false,
+    // Contrat signé de l'ancien titulaire : ANNULE à sa libération (fn_trg_annuler_contrat_orphelin), qui tient depuis
+    // 20261212131000 ; pas touché par l'annulation du nouveau titulaire.
+    assert.deepEqual(e2.deux_contrats_24, { contrats: 2, ancien_statut_avant: 'ANNULE', ancien_modifie: false,
       nouveau_statut: 'RUPTURE_SOIGNANT', dpae_sur_ancien: 0, dpae: 0 }, 'deux contrats : seul celui du soignant qui annule');
     assert.deepEqual(e2.candidature_perimee_26.resultat, { success: false, error_code: 'STATUT_INVALIDE',
       error: 'Cette mission ne vous est plus attribuée : la candidature ne peut plus être annulée.' },

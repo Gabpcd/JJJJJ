@@ -120,6 +120,19 @@ BEGIN
     IF pin.signature='public.dec_email_contrat_signe_complet()' THEN
       corps:=replace(corps,'public.fn_type_contrat_salarie(NEW.type_contrat)','(NEW.type_contrat IN (''CDD'', ''CDD''))');
     END IF;
+    -- Successeur 20261212131000 (statut terminal conservé) : seule la première
+    -- branche du recalcul automatique du statut est ajoutée (ANNULE, RUPTURE_SOIGNANT,
+    -- RUPTURE_ETAB écrits par le serveur ne redeviennent plus SIGNE_COMPLET) ; retirée,
+    -- le corps doit rester exactement celui épinglé (aucune autre dérive admise).
+    IF pin.signature='public.dec_proteger_signature_contrat()' THEN
+      corps:=replace(corps,
+        E'    -- Auto-update du statut, sauf statut terminal (annulation, rupture) : il est conservé tel qu''écrit.\n'
+        || E'    IF NEW.statut IN (''ANNULE'', ''RUPTURE_SOIGNANT'', ''RUPTURE_ETAB'') THEN\n'
+        || E'        NULL;\n'
+        || E'    ELSIF NEW.signature_soignant = TRUE AND NEW.signature_etablissement = TRUE THEN\n',
+        E'    -- Auto-update du statut\n'
+        || E'    IF NEW.signature_soignant = TRUE AND NEW.signature_etablissement = TRUE THEN\n');
+    END IF;
     IF corps IS NULL OR md5(corps) IS DISTINCT FROM pin.expected_md5 THEN
       RAISE EXCEPTION 'CANVAS_TEST_DEPENDENCY_CHANGED: %',pin.signature;
     END IF;
