@@ -8,7 +8,7 @@ vi.mock('@/contexts/NotificationContext',()=>({useNotification:()=>({afficherNot
 const mission={id:'mission',intitule:'Mission fictive',statut:'ASSIGNEE',debut_le:'2099-10-01T07:00Z',fin_le:'2099-10-01T11:00Z',duree_heures:4,taux_horaire_base:30,type_contrat_applique:'LIBERAL'};
 const detail='Le service nécessite une vérification avant de poursuivre.';
 describe('Annulation — erreur et reprise',()=>{
- beforeEach(()=>{vi.resetAllMocks();const q:any={};q.select=q.eq=()=>q;q.limit=()=>Promise.resolve({data:[],error:null});q.maybeSingle=()=>Promise.resolve({data:null,error:null});mocks.from.mockReturnValue(q);});
+ beforeEach(()=>{vi.resetAllMocks();const q:any={};q.select=q.eq=q.order=()=>q;q.limit=()=>Promise.resolve({data:[],error:null});q.maybeSingle=()=>Promise.resolve({data:null,error:null});mocks.from.mockReturnValue(q);});
  it('ne promet pas de notification à un soignant absent pour une mission ouverte',async()=>{
   render(<ModaleAnnulationMissionEtab ouvert mission={{...mission,statut:'OUVERTE'}} onFermer={mocks.close}/>);
   expect(await screen.findByText('La mission ne sera plus proposée aux soignants.')).toBeInTheDocument();
