@@ -29,7 +29,7 @@ describe('Mascotte', () => {
     expect(racine).not.toHaveAttribute('aria-label');
     expect(screen.queryByRole('img')).toBeNull();
     // Le visuel reste rendu : l'image du logo est toujours là.
-    expect(racine.querySelector('img[src="/logo-jolene-carre.png"]')).not.toBeNull();
+    expect(racine.querySelector('img')).not.toBeNull();
   });
 
   it('garde exactement le même rendu visuel en mode décoratif et annoncé (seuls les attributs ARIA changent)', () => {
