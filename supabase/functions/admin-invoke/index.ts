@@ -3,7 +3,9 @@
  *
  * AUTH : 3 couches cumulatives
  * 1. verify_jwt = true (config.toml)
- * 2. JWT doit correspondre à un admin Jolene validé
+ * 2. JWT doit correspondre à un admin Jolene validé : rôle ADMIN_PLATEFORME, puis
+ *    le contrôle partagé verifyAdminOrServiceRole (e-mail confirmé, equipe_admin
+ *    actif à accès complet), le même que celui des cibles appelées
  * 3. X-Admin-Confirm = SHA256(user_id:minute:ADMIN_INVOKE_SALT) — timing-safe comparison
  *
  * ALLOWLIST stricte, hardcodée. Étendue en mode dev via SUPABASE_ENV=dev.
@@ -16,6 +18,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { maskSensitive } from '../_shared/mask-sensitive.ts';
 import { corsHeaders, preflightResponse } from '../_shared/cors.ts';
 import { cibleExigeUnJeton, clePublique, cleSecrete, enTetesAppelService } from '../_shared/cles-supabase.ts';
+import { verifyAdminOrServiceRole } from '../_shared/appel-service.ts';
 
 /* ── Allowlist (A4: env-aware) ── */
 const ALLOWED_FUNCTIONS_PROD = [
@@ -109,6 +112,16 @@ Deno.serve(async (req) => {
     // ── Auth layer 2: admin check ──
     if (userMeta.role !== 'ADMIN_PLATEFORME') {
       console.warn(`[admin-invoke][${requestId}] Non-admin attempt by ${userEmail}`);
+      return json(req, { error: 'Accès réservé aux administrateurs Jolene', request_id: requestId }, 403);
+    }
+    // La cible reçoit la clé de service : ce relais ne doit rien lui demander
+    // qu'un appel direct de l'administrateur n'obtiendrait pas.
+    const controleAdmin = await verifyAdminOrServiceRole(req);
+    if (!controleAdmin.ok) {
+      console.warn(`[admin-invoke][${requestId}] Contrôle administrateur refusé`);
+      return json(req, { error: controleAdmin.error, request_id: requestId }, controleAdmin.status);
+    }
+    if (controleAdmin.isServiceRole || controleAdmin.userId !== userId) {
       return json(req, { error: 'Accès réservé aux administrateurs Jolene', request_id: requestId }, 403);
     }
 
