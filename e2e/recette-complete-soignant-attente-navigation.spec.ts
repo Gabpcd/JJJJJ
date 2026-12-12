@@ -14,7 +14,8 @@ test('SOIGNANT — aller() attend le module de la page cible et sa lecture avant
   state.overrides.set('fn_missions_publiques_recherche', []);
   const annulees: string[] = [];
   page.on('requestfailed', r => { const url = new URL(r.url()); if (url.hostname === '127.0.0.1') annulees.push(`${url.pathname} : ${r.failure()?.errorText}`); });
-  await page.route(/\/assets\/PageAccueil-[^/]*\.js$/, async route => { await new Promise(r => setTimeout(r, 1_200)); await route.fallback(); });
+  let retardes = 0;
+  await page.route(/\/assets\/PageAccueil-[^/]*\.js$/, async route => { retardes++; await new Promise(r => setTimeout(r, 1_200)); await route.fallback(); });
   await entrer(page, 'connexion');
   await aller(page, '/soignant/profil?tab=confidentialite');
   await page.getByRole('button', { name: 'Supprimer mon compte', exact: true }).click();
@@ -24,6 +25,8 @@ test('SOIGNANT — aller() attend le module de la page cible et sa lecture avant
   // Navigation immédiate, pendant le chargement retardé de l'accueil.
   await aller(page, '/soignant/mes-documents');
   await expect(page).toHaveURL(/\/connexion/);
+  // Sans ce contrôle, la garde passerait sans rien prouver si le module était renommé ou préchargé.
+  expect(retardes, 'Le module retardé doit être demandé une seule fois, pendant la transition vers l’accueil : vérifier le nom du chunk PageAccueil-*.js dans dist/assets et qu’il n’est pas préchargé avant la suppression.').toBe(1);
   expect(state.calls.filter(c => c.name === 'fn_missions_publiques_recherche')).toHaveLength(1);
   expect(annulees).toEqual([]);
   expect(state.unknown).toEqual([]); expect(state.errors).toEqual([]);

@@ -193,7 +193,7 @@ export async function simulerSoignant(page: Page, mode: Mode = 'complet') {
 
 export async function attendreAPI(page:Page) {
  const reseau=reseaux.get(page);
- if(reseau)await expect.poll(()=>reseau.enCours.size===0&&Date.now()-reseau.dernierMouvement>=500,{message:'Requêtes API terminées avant une nouvelle navigation'}).toBe(true);
+ if(reseau)await expect.poll(()=>reseau.enCours.size===0&&Date.now()-reseau.dernierMouvement>=500,{message:'Requêtes API, modules et feuilles de style locaux terminés avant une nouvelle navigation'}).toBe(true);
 }
 
 export async function aller(page:Page,url:string) {
