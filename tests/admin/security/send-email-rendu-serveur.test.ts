@@ -104,7 +104,7 @@ function base(options: { paiementIlYa?: number } = {}): Base {
 
 function banc(options: { paiementIlYa?: number; panne?: string } = {}) {
   const tables = base(options);
-  const etat = { envois: [] as Array<{ to: string[]; subject: string; html: string }>, journal: [] as Ligne[] };
+  const etat = { envois: [] as Array<{ to: string[]; subject: string; html: string }>, journal: [] as Ligne[], rpc: [] as Array<[string, Ligne]> };
   const env: Record<string, string> = {
     SUPABASE_URL: 'https://example.invalid',
     SUPABASE_SERVICE_ROLE_KEY: SECRET_ENV,
@@ -147,7 +147,7 @@ function banc(options: { paiementIlYa?: number; panne?: string } = {}) {
       single: async () => table === options.panne ? panne : ({ data: lignes()[0] ?? null, error: null }),
       then: (ok: (v: unknown) => unknown, ko: (e: unknown) => unknown) => Promise.resolve().then(resultat).then(ok, ko),
       insert: async (l: Ligne) => { if (table === 'emails_envoyes') etat.journal.push(l); return { error: null }; },
-      upsert: async () => ({ error: null }),
+      upsert: async (l: Ligne) => { if (table === 'emails_envoyes') etat.journal.push(l); return { error: null }; },
       update: () => q,
     };
     return q;
@@ -161,7 +161,10 @@ function banc(options: { paiementIlYa?: number; panne?: string } = {}) {
       admin: { getUserById: async () => ({ data: { user: { email: 'admin@example.invalid' } }, error: null }) },
     },
     from: requete,
-    rpc: async () => ({ data: null, error: null }),
+    rpc: async (nom: string, args: Ligne) => {
+      etat.rpc.push([nom, args]);
+      return nom === 'fn_reserver_envoi_email_idempotent' ? { data: { statut: 'RESERVE' }, error: null } : { data: null, error: null };
+    },
   };
 
   const appelService = chargerAppelService({
@@ -206,11 +209,11 @@ function banc(options: { paiementIlYa?: number; panne?: string } = {}) {
     },
   });
 
-  const appeler = async (type: string, entetes: Record<string, string>, destinataire: string, data: Record<string, unknown>) => {
+  const appeler = async (type: string, entetes: Record<string, string>, destinataire: string, data: Record<string, unknown>, extra: Record<string, unknown> = {}) => {
     const r = await handler(new Request('https://example.invalid/send-email', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...entetes },
-      body: JSON.stringify({ type, destinataire_id: destinataire, data }),
+      body: JSON.stringify({ type, destinataire_id: destinataire, data, ...extra }),
     }));
     return { status: r.status, corps: await r.json() as Record<string, unknown> };
   };
@@ -496,5 +499,54 @@ describe('send-email : rendu serveur — administrateur plateforme', () => {
     const r = await appeler('MISSION_ACCEPTEE_ETABLISSEMENT', jeton(ADMIN), ETAB, { mission_id: M_ASSIGNEE });
     expect(r.corps.code).toBe('ENVOI_NON_JUSTIFIE');
     expect(etat.envois).toEqual([]);
+  });
+});
+
+describe('send-email : clé d\'idempotence réservée au service et aux administrateurs vérifiés', () => {
+  const cle = 'banc-' + 'idempotence-0001';
+  const reservations = (etat: { rpc: Array<[string, Ligne]> }) =>
+    etat.rpc.filter(([nom]) => nom === 'fn_reserver_envoi_email_idempotent');
+
+  it('appel de service : clé réservée, envoi et journal portent la clé', async () => {
+    const { appeler, etat } = banc();
+    const p = PUBLIEES.CONTRAT_TRAVAIL_DEPOSE;
+    const r = await appeler('CONTRAT_TRAVAIL_DEPOSE', SERVICE, p.destinataire, p.data, { idempotency_key: cle });
+    expect(r.status).toBe(200);
+    expect(reservations(etat).map(([, a]) => a.p_idempotency_key)).toEqual([cle]);
+    expect(etat.envois).toHaveLength(1);
+    expect(etat.journal.map(l => l.idempotency_key)).toEqual([cle]);
+  });
+
+  it('administrateur plateforme vérifié (envoi d\'essai à soi) : clé réservée', async () => {
+    const { appeler, etat } = banc();
+    const r = await appeler('MISSION_ACCEPTEE_SOIGNANT', jeton(ADMIN), ADMIN, { prenom: '[TEST] Marie', mission: '[TEST] Mission' },
+      { idempotency_key: cle });
+    expect(r.status).toBe(200);
+    expect(reservations(etat)).toHaveLength(1);
+    expect(etat.envois).toHaveLength(1);
+  });
+
+  it.each([
+    ['soignant', 'MISSION_TERMINEE', SOIGNANT, SOIGNANT, PUBLIEES.MISSION_TERMINEE.data],
+    ['établissement', 'CONTRAT_TRAVAIL_DEPOSE', ETAB, SOIGNANT, PUBLIEES.CONTRAT_TRAVAIL_DEPOSE.data],
+  ] as const)('jeton de %s avec une clé : 400 nommé, ni réservation, ni envoi, ni journal', async (_r, type, appelant, destinataire, data) => {
+    const { appeler, etat } = banc();
+    const r = await appeler(type, jeton(appelant), destinataire, data, { idempotency_key: cle });
+    expect(r.status).toBe(400);
+    expect(r.corps.code).toBe('IDEMPOTENCY_KEY_RESERVEE_SERVICE');
+    expect(etat.rpc).toEqual([]);
+    expect(etat.envois).toEqual([]);
+    expect(etat.journal).toEqual([]);
+  });
+
+  it('envoi d\'un jeton d\'utilisateur sans clé : inchangé, aucune réservation, journal sans clé', async () => {
+    const { appeler, etat } = banc();
+    const p = PUBLIEES.MISSION_TERMINEE;
+    const r = await appeler('MISSION_TERMINEE', jeton(SOIGNANT), SOIGNANT, p.data);
+    expect(r.status).toBe(200);
+    expect(reservations(etat)).toEqual([]);
+    expect(etat.envois).toHaveLength(1);
+    expect(etat.journal).toHaveLength(1);
+    expect(etat.journal[0].idempotency_key).toBeNull();
   });
 });

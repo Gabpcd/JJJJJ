@@ -1775,6 +1775,20 @@ Deno.serve(async (req) => {
       });
     }
 
+    // L'espace des clés d'idempotence est partagé avec les envois du serveur :
+    // seuls un appel de service et un administrateur plateforme vérifié
+    // (verifyAdminOrServiceRole ci-dessus) en fournissent une. Refus avant
+    // toute réservation.
+    if (idempotencyKey !== undefined && !isServiceRole && !isPlatformAdmin) {
+      return new Response(JSON.stringify({
+        error: 'idempotency_key réservée aux appels de service et aux administrateurs (send-email)',
+        code: 'IDEMPOTENCY_KEY_RESERVEE_SERVICE',
+      }), {
+        status: 400,
+        headers: { ...corsHeaders(req), 'Content-Type': 'application/json' },
+      });
+    }
+
     if (isExternalInviteFlow) {
       const EMAIL_REGEX = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
       if (!EMAIL_REGEX.test(bodyEmail)) {
