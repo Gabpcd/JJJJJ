@@ -42,6 +42,7 @@ export const MIGRATIONS = [
   'supabase/migrations/20261212130000_pointage_contrat_du_titulaire.sql',
   'supabase/migrations/20261212130500_verrou_rappel_dpae_annulation.sql',
   'supabase/migrations/20261212131000_rupture_contrat_signe_enregistree.sql',
+  'supabase/migrations/20261212131500_mes_dpae_contrat_signe_rompu.sql',
 ];
 export const SUITE = 'tests/security/regime-mission-rouverte.test.sql';
 export const BASE_CI = 'regime_mission_rouverte_banc';

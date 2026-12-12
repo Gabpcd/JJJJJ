@@ -2,10 +2,11 @@
 // verrouillé (migrations du 12/12/2026), contrôles sans réseau ni base :
 //   * 20261212130000 : fn_pointer_arrivee et fn_scanner_code_pointage ne diffèrent du corps du dump (LIVE relu en
 //     production le 12/12/2026) que par les écarts déclarés ; messages d'erreur inchangés ;
-//   * 20261212130500 : paramètre à 0 par défaut, ON CONFLICT DO NOTHING, déclencheur limité à DPAE_ANNULATION, aucune
-//     exception levée ;
+//   * 20261212130500 : paramètre à 0 par défaut, ON CONFLICT DO NOTHING, déclencheur limité à DPAE_ANNULATION et
+//     DPAE_ANNULATION_NOTIF, tout statut inséré autre que CANCELLED ou DONE, aucune exception levée ;
 //   * 20261212131000 : dec_proteger_signature_contrat = corps du dump + la seule branche terminale ;
 //     fn_annuler_candidature_soignant = corps de 20261212123000 avec la lecture du contrat avant la libération ;
+//   * 20261212131500 : fn_mes_dpae = corps du dump + le seul filtre des contrats signés puis annulés ou rompus ;
 //   * règles de migration (horodatage, pas de BEGIN/COMMIT ni de $$ nu, préflight sur les empreintes LIVE) ;
 //   * câblage : validate-pr (étape node, suite staging, banc PostgreSQL 17), documentation du verrou.
 import test from 'node:test';
@@ -19,6 +20,7 @@ const DUMP = read('supabase/schema/public.sql');
 const POINTAGE = '20261212130000_pointage_contrat_du_titulaire.sql';
 const VERROU = '20261212130500_verrou_rappel_dpae_annulation.sql';
 const RUPTURE = '20261212131000_rupture_contrat_signe_enregistree.sql';
+const MES_DPAE = '20261212131500_mes_dpae_contrat_signe_rompu.sql';
 const ANNULATION_1236 = '20261212123000_annulation_candidature_contrat_du_soignant.sql';
 
 /** Corps entre `AS <étiquette>` et l'étiquette fermante, à partir de l'en-tête donné. */
@@ -43,26 +45,29 @@ const EMPREINTES = {
   fn_scanner_code_pointage: ['4568c8a01be5be24587cffa9bdd9c1c3', 'e7d16e35daa54ba46de82598558067f8'],
   dec_proteger_signature_contrat: ['74fc529a241273583515084a5e27a1d5', '0a9ca587f70235487c98088b19365708'],
   fn_annuler_candidature_soignant: ['fe9d0ee952b031e342fe7886cfe71115', '25b2d27564d0079592e1e3809638ed9f'],
+  fn_mes_dpae: ['d039081ef6328df33c983199b984f240', '541c32d8d8a8ae6c3c07e9de0aa18f16'],
 };
 
 test('migrations : horodatages après #1236, sans transaction interne ni $$ nu, préflights sur les empreintes', () => {
   const versions = readdirSync(new URL('../../supabase/migrations/', import.meta.url)).filter(n => /^\d{14}_/.test(n)).sort();
   const i = versions.indexOf(ANNULATION_1236);
   assert.ok(i >= 0);
-  assert.deepEqual(versions.slice(i + 1, i + 4), [POINTAGE, VERROU, RUPTURE]);
-  for (const nom of [POINTAGE, VERROU, RUPTURE]) {
+  assert.deepEqual(versions.slice(i + 1, i + 5), [POINTAGE, VERROU, RUPTURE, MES_DPAE]);
+  for (const nom of [POINTAGE, VERROU, RUPTURE, MES_DPAE]) {
     const sql = read(`supabase/migrations/${nom}`);
     assert.doesNotMatch(sql, /^\s*(BEGIN|COMMIT|ROLLBACK)\s*;/im, nom);
     assert.ok(!sql.includes('$$'), `${nom} : dollar-quoting nu`);
   }
   const pointage = read(`supabase/migrations/${POINTAGE}`);
   const rupture = read(`supabase/migrations/${RUPTURE}`);
+  const mesDpae = read(`supabase/migrations/${MES_DPAE}`);
   for (const [nom, [avant, apres]] of Object.entries(EMPREINTES)) {
-    const sql = ['fn_pointer_arrivee', 'fn_scanner_code_pointage'].includes(nom) ? pointage : rupture;
+    const sql = ['fn_pointer_arrivee', 'fn_scanner_code_pointage'].includes(nom) ? pointage
+      : nom === 'fn_mes_dpae' ? mesDpae : rupture;
     assert.ok(sql.split(`'${avant}'`).length - 1 >= 1 && sql.split(`'${apres}'`).length - 1 >= 2, `${nom} : empreintes du préflight`);
   }
   assert.match(rupture, /'dec_verrou_rappel_dpae_annulation'[\s\S]*RUPTURE_SIGNEE_PREFLIGHT : verrou du rappel/);
-  assert.doesNotMatch(pointage + rupture, /^\s*(GRANT|REVOKE)\b/im, 'droits inchangés : aucun GRANT ni REVOKE');
+  assert.doesNotMatch(pointage + rupture + mesDpae, /^\s*(GRANT|REVOKE)\b/im, 'droits inchangés : aucun GRANT ni REVOKE');
 });
 
 test('pointage : contrat du titulaire exigé, messages inchangés, deux écarts seulement', () => {
@@ -108,24 +113,50 @@ test('rupture : branche terminale seule dans dec_proteger_signature_contrat, con
   assert.match(annuler, /IF v_contrat\.id IS NOT NULL THEN\n    UPDATE public\.contrats_mission SET\n      statut = 'RUPTURE_SOIGNANT'/);
 });
 
-test('verrou du rappel : paramètre à 0, jamais réarmé au rejeu, déclencheur sans exception limité à DPAE_ANNULATION', () => {
+test('verrou du rappel : paramètre à 0, jamais réarmé au rejeu, déclencheur sans exception sur les deux types du rappel', () => {
   const sql = read(`supabase/migrations/${VERROU}`);
   assert.match(sql, /VALUES \('dpae_annulation_rappel_actif', 0,[\s\S]*?ON CONFLICT \(cle\) DO NOTHING;/);
-  assert.match(sql, /BEFORE INSERT ON public\.externalisation_actions\s+FOR EACH ROW\s+WHEN \(NEW\.type_action = 'DPAE_ANNULATION'\)/);
+  assert.match(sql, /BEFORE INSERT ON public\.externalisation_actions\s+FOR EACH ROW\s+WHEN \(NEW\.type_action IN \('DPAE_ANNULATION', 'DPAE_ANNULATION_NOTIF'\)\)/);
   const fonction = corps(sql, 'CREATE OR REPLACE FUNCTION public.dec_verrou_rappel_dpae_annulation(', '$dec_verrou_rappel_dpae$');
   assert.doesNotMatch(fonction, /RAISE/);
   assert.match(fonction, /COALESCE\(\(SELECT p\.valeur FROM public\.parametres_systeme p WHERE p\.cle = 'dpae_annulation_rappel_actif'\), 0\) <> 1/);
   assert.match(fonction, /NEW\.statut := 'CANCELLED';/);
+  assert.match(fonction, /NEW\.type_action IN \('DPAE_ANNULATION', 'DPAE_ANNULATION_NOTIF'\)\n\s+AND COALESCE\(NEW\.statut, 'PENDING'\) NOT IN \('CANCELLED', 'DONE'\)/);
+  assert.doesNotMatch(fonction, /NEW\.statut = 'PENDING'/, 'tout statut inséré est couvert, pas seulement PENDING');
+  // Les deux types du verrou sont exactement ceux que l'Edge envoie au même rappel.
+  assert.match(read('supabase/functions/process-externalisation-actions/index.ts'),
+    /case "DPAE_ANNULATION":\n\s+case "DPAE_ANNULATION_NOTIF":\n\s+return dispatchDpaeAnnulation\(admin, action\);/);
   assert.match(sql, /REVOKE ALL ON FUNCTION public\.dec_verrou_rappel_dpae_annulation\(\) FROM PUBLIC, anon, authenticated;/);
   assert.doesNotMatch(sql, /SECURITY DEFINER\s*\n\s*SET search_path TO 'public'\s*\nAS \$dec_verrou/);
   const doc = read('docs/WORKER_EXTERNALISATION.md');
   for (const fragment of ['dpae_annulation_rappel_actif', VERROU, 'Annulez la DPAE sur Net-Entreprises sous 48h.',
-    'Action requise — annuler la DPAE du contrat', 'À valider par la fondatrice']) {
+    'Action requise — annuler la DPAE du contrat', 'À régler par la fondatrice', 'DPAE_ANNULATION_NOTIF', '**Limite.**',
+    'Aucune trace d\'audit', 'fn_admin_maj_parametre', 'RUPTURE_SOIGNANT', 'l. 850-869', 'l. 857-858']) {
     assert.ok(doc.includes(fragment), `documentation du verrou : ${fragment}`);
   }
   // Le texte documenté est bien celui de l'Edge (aucune modification de l'Edge par ce lot).
   assert.ok(read('supabase/functions/process-externalisation-actions/index.ts')
     .includes('corps: `Contrat ${contrat.numero_contrat || ""} annulé. Annulez la DPAE sur Net-Entreprises sous 48h.`'));
+});
+
+test('« Mes DPAE » : contrat signé puis annulé ou rompu toujours listé, un seul écart', () => {
+  const sql = read(`supabase/migrations/${MES_DPAE}`);
+  const fonction = corps(sql, 'CREATE OR REPLACE FUNCTION public.fn_mes_dpae(', '$fn_mes_dpae_rompu$');
+  assert.equal(md5(corpsDump('fn_mes_dpae')), EMPREINTES.fn_mes_dpae[0], 'dump : corps LIVE relu');
+  assert.equal(fonction, derive(corpsDump('fn_mes_dpae'), [[
+    "    AND cm.statut IN ('SIGNE_COMPLET', 'SIGNE_PARTIEL');\n",
+    "    AND (cm.statut IN ('SIGNE_COMPLET', 'SIGNE_PARTIEL')\n"
+    + "         -- Contrat signé des deux côtés puis annulé ou rompu : reste listé (numéro de DPAE visible), comme avant que\n"
+    + "         -- le statut terminal ne s'enregistre (20261212131000).\n"
+    + "         OR (cm.statut IN ('RUPTURE_SOIGNANT', 'RUPTURE_ETAB', 'ANNULE')\n"
+    + "             AND cm.signature_soignant IS TRUE AND cm.signature_etablissement IS TRUE));\n"]], 'fn_mes_dpae'));
+  assert.equal(md5(fonction), EMPREINTES.fn_mes_dpae[1]);
+  assert.match(sql, /CREATE OR REPLACE FUNCTION public\.fn_mes_dpae\(\)\nRETURNS jsonb\nLANGUAGE plpgsql\nSTABLE SECURITY DEFINER\nSET search_path TO 'public'\n/);
+  // Préflight : prérequis 20261212131000 exigé (version de dec_proteger_signature_contrat).
+  assert.match(sql, /<> '0a9ca587f70235487c98088b19365708' THEN\n\s+RAISE EXCEPTION 'MES_DPAE_ROMPU_PREFLIGHT : prérequis/);
+  // La page web n'affiche pas statut_contrat et n'en dérive aucune action (statu quo d'affichage).
+  const page = read('src/pages/MesDPAE.tsx');
+  assert.equal(page.split('statut_contrat').length - 1, 1, 'statut_contrat seulement déclaré dans le type de la page');
 });
 
 test('câblage : validate-pr (node, suite staging, banc PostgreSQL 17)', () => {

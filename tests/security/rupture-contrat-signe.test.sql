@@ -3,11 +3,14 @@
 -- titulaire (migrations du 12/12/2026) :
 --   20261212130000_pointage_contrat_du_titulaire : fn_pointer_arrivee et fn_scanner_code_pointage
 --     exigent le contrat SIGNE_COMPLET du titulaire actuel, avec leurs messages d'erreur d'origine ;
---   20261212130500_verrou_rappel_dpae_annulation : toute action DPAE_ANNULATION est créée CANCELLED
---     tant que parametres_systeme.dpae_annulation_rappel_actif ne vaut pas 1 ;
+--   20261212130500_verrou_rappel_dpae_annulation : toute action DPAE_ANNULATION ou DPAE_ANNULATION_NOTIF
+--     insérée avec un autre statut que CANCELLED ou DONE est créée CANCELLED tant que
+--     parametres_systeme.dpae_annulation_rappel_actif ne vaut pas 1 ;
 --   20261212131000_rupture_contrat_signe_enregistree : dec_proteger_signature_contrat ne recalcule
 --     plus le statut quand le serveur écrit ANNULE, RUPTURE_SOIGNANT ou RUPTURE_ETAB ;
---     fn_annuler_candidature_soignant lit le contrat avant de libérer la mission.
+--     fn_annuler_candidature_soignant lit le contrat avant de libérer la mission ;
+--   20261212131500_mes_dpae_contrat_signe_rompu : fn_mes_dpae liste toujours un contrat signé des
+--     deux côtés puis annulé ou rompu.
 -- Prérequis : migrations 20261212121000 et 20261212123000 (PR #1236).
 --
 -- ⚠️  JAMAIS EN PROD. Staging CI : job « sql-transaction » de validate-pr.yml,
@@ -24,8 +27,15 @@
 --   E. l'établissement annule une mission au contrat signé : RUPTURE_ETAB enregistré, tenu après un
 --      UPDATE ultérieur du contrat et de la mission ; paramètre à 0 : DPAE_ANNULATION créée CANCELLED
 --      avec le motif du verrou, rien à traiter pour le worker (statu quo d'envoi) ;
+--   W. paramètre à 0, insertions directes (écrivain futur) : DPAE_ANNULATION_NOTIF PENDING ou
+--      PROCESSING, DPAE_ANNULATION ERROR ou PENDING_AIFE créées CANCELLED avec le motif ; DONE et
+--      CANCELLED laissés tels quels ; un autre type d'action n'est pas touché ;
 --   V. paramètre à 1 : la même annulation crée une DPAE_ANNULATION PENDING, sur un contrat CDD
---      RUPTURE_ETAB de la mission (conditions de l'Edge dispatchDpaeAnnulation réunies) ;
+--      RUPTURE_ETAB de la mission (conditions de l'Edge dispatchDpaeAnnulation réunies) ; une
+--      DPAE_ANNULATION_NOTIF PENDING ou une DPAE_ANNULATION ERROR insérée garde son statut ;
+--   D. « Mes DPAE » du soignant : ses contrats signés des deux côtés puis rompus (RUPTURE_ETAB, avec
+--      le numéro de DPAE ; RUPTURE_SOIGNANT) ou annulés (ANNULE) restent listés, avec leur statut ;
+--      un contrat annulé sans double signature n'est pas listé ;
 --   S. le soignant annule sa candidature acceptée (contrat signé) : RUPTURE_SOIGNANT, DPAE_ANNULATION
 --      enfilée une fois ; le soignant annule une mission (fn_annuler_mission_soignant) : ANNULE ;
 --   R. réattribution au même soignant après la rupture : nouveau contrat en attente de signatures,
@@ -39,7 +49,9 @@
 --      inchangé, ni ajout ni retrait d'un statut terminal (non-régression : RLS, avant comme après) ;
 --   Y. contexte système (auth.uid() NULL) : ANNULE écrit tient après un UPDATE ultérieur ; un retour
 --      explicite à SIGNE_COMPLET reste possible (inchangé).
--- Les cas E, S, R, P, V et Y échouent sans les migrations (banc : constat avant).
+-- Les cas E, S, R, P, W, V et Y échouent sans les migrations (banc : constat avant). D est une
+-- non-régression : avant, les contrats restaient SIGNE_COMPLET, donc listés ; après 20261212131000, le
+-- filtre d'origine de fn_mes_dpae (SIGNE_COMPLET, SIGNE_PARTIEL) les écartait, d'où 20261212131500.
 -- ═══════════════════════════════════════════════════════════════════════════
 BEGIN;
 SET LOCAL TIME ZONE 'UTC';
@@ -127,7 +139,16 @@ BEGIN
                      WHERE t.tgrelid = 'public.externalisation_actions'::regclass AND NOT t.tgisinternal
                        AND t.tgname = 'dec_verrou_rappel_dpae_annulation' AND t.tgenabled = 'O')
      OR NOT EXISTS (SELECT 1 FROM public.parametres_systeme WHERE cle = 'dpae_annulation_rappel_actif')
+     OR pg_get_triggerdef((SELECT t.oid FROM pg_trigger t WHERE t.tgrelid = 'public.externalisation_actions'::regclass
+                             AND t.tgname = 'dec_verrou_rappel_dpae_annulation')) NOT LIKE '%DPAE_ANNULATION_NOTIF%'
   THEN RAISE EXCEPTION 'RUPTURE_SIGNE A7 : verrou du rappel DPAE_ANNULATION absent'; END IF;
+  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.fn_mes_dpae()'::regprocedure) IS DISTINCT FROM '541c32d8d8a8ae6c3c07e9de0aa18f16'
+     OR NOT (SELECT prosecdef FROM pg_proc WHERE oid = 'public.fn_mes_dpae()'::regprocedure)
+     OR NOT has_function_privilege('authenticated', 'public.fn_mes_dpae()'::regprocedure, 'EXECUTE')
+     OR has_function_privilege('anon', 'public.fn_mes_dpae()'::regprocedure, 'EXECUTE')
+     OR NOT EXISTS (SELECT 1 FROM private.security_definer_inventory i
+                     WHERE i.signature = 'fn_mes_dpae()' AND i.definition_md5 = '541c32d8d8a8ae6c3c07e9de0aa18f16')
+  THEN RAISE EXCEPTION 'RUPTURE_SIGNE A8 : fn_mes_dpae inattendue'; END IF;
 END
 $rc_catalogue$;
 
@@ -212,6 +233,10 @@ UPDATE public.contrats_mission
    SET statut = 'SIGNE_COMPLET', signature_soignant = true, signature_soignant_le = now(),
        signature_etablissement = true, signature_etablissement_le = now(), modifie_le = now()
  WHERE mission_id IN (SELECT pg_temp.rc_id(n) FROM unnest(ARRAY[30, 31, 32, 33, 34, 35, 36, 37]) AS n);
+-- DPAE déclarée et numéro saisi sur le contrat de 30 (D : le soignant garde la vue du numéro après la rupture).
+UPDATE public.contrats_mission
+   SET dpae_effectuee = true, dpae_numero = 'BANCRC0001', dpae_effectuee_le = now(), modifie_le = now()
+ WHERE id = pg_temp.rc_contrat(30, 3);
 INSERT INTO public.candidatures (id, mission_id, soignant_id, statut, acceptee_a, type_contrat_choisi)
 VALUES (pg_temp.rc_id(131), pg_temp.rc_id(31), pg_temp.rc_id(3), 'ACCEPTEE', now() - interval '2 days', 'SALARIE');
 DO $rc_signes$
@@ -386,6 +411,85 @@ BEGIN
 END
 $rc_reattribution$;
 
+-- ── D. « Mes DPAE » du soignant ────────────────────────────────────────────
+-- Le nouveau contrat de 31 (non signé, R) est annulé en contexte système : annulé sans double signature, il n'est pas listé.
+UPDATE public.contrats_mission SET statut = 'ANNULE', modifie_le = now()
+ WHERE mission_id = pg_temp.rc_id(31) AND soignant_id = pg_temp.rc_id(3) AND statut = 'EN_ATTENTE_SIGNATURES';
+CREATE TEMP TABLE rc_mes_dpae (resultat jsonb);
+GRANT ALL ON rc_mes_dpae TO authenticated;
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.rc_sous('7e9c0000-0000-4000-8000-000000000003');
+INSERT INTO rc_mes_dpae SELECT public.fn_mes_dpae();
+SELECT pg_temp.rc_sous('');
+RESET ROLE;
+DO $rc_mes_dpae_controle$
+DECLARE
+  v_r jsonb := (SELECT resultat FROM rc_mes_dpae);
+  v_listes jsonb;
+  v_attendus jsonb;
+BEGIN
+  SELECT COALESCE(jsonb_agg(jsonb_build_object('c', x->>'contrat_id', 's', x->>'statut_contrat') ORDER BY x->>'contrat_id'), '[]')
+    INTO v_listes
+    FROM jsonb_array_elements(v_r->'dpae') x WHERE x->>'mission_id' LIKE '7e9c0000-%';
+  -- Attendus : contrats du soignant 03 signés des deux côtés (encore signés, ou annulés / rompus ensuite).
+  SELECT COALESCE(jsonb_agg(jsonb_build_object('c', id::text, 's', statut) ORDER BY id::text), '[]')
+    INTO v_attendus
+    FROM public.contrats_mission
+   WHERE soignant_id = pg_temp.rc_id(3) AND mission_id::text LIKE '7e9c0000-%'
+     AND signature_soignant IS TRUE AND signature_etablissement IS TRUE;
+  IF COALESCE((v_r->>'success')::boolean, false) IS NOT TRUE OR v_listes IS DISTINCT FROM v_attendus
+     OR NOT v_listes @> jsonb_build_array(
+          jsonb_build_object('c', pg_temp.rc_contrat(30, 3)::text, 's', 'RUPTURE_ETAB'),
+          jsonb_build_object('c', pg_temp.rc_contrat(32, 3)::text, 's', 'ANNULE'))
+     OR NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_listes) x WHERE x->>'s' = 'RUPTURE_SOIGNANT')
+     -- Le contrat annulé sans double signature existe et n'est pas listé.
+     OR NOT EXISTS (SELECT 1 FROM public.contrats_mission c
+                     WHERE c.mission_id = pg_temp.rc_id(31) AND c.statut = 'ANNULE' AND c.signature_soignant IS NOT TRUE)
+     OR EXISTS (SELECT 1 FROM public.contrats_mission c
+                 WHERE c.mission_id = pg_temp.rc_id(31) AND c.statut = 'ANNULE' AND c.signature_soignant IS NOT TRUE
+                   AND v_listes @> jsonb_build_array(jsonb_build_object('c', c.id::text, 's', 'ANNULE')))
+     OR (SELECT x->>'dpae_numero' FROM jsonb_array_elements(v_r->'dpae') x
+          WHERE x->>'contrat_id' = pg_temp.rc_contrat(30, 3)::text) IS DISTINCT FROM 'BANCRC0001'
+  THEN RAISE EXCEPTION 'RUPTURE_SIGNE D1 : « Mes DPAE » inattendue : listés %, attendus %', v_listes, v_attendus; END IF;
+END
+$rc_mes_dpae_controle$;
+
+-- ── W. Verrou : écrivain futur (autre type, autre statut inséré) ────────────
+DO $rc_verrou_types$
+DECLARE
+  v_cas record;
+  v_id uuid;
+  v_ligne public.externalisation_actions%ROWTYPE;
+BEGIN
+  FOR v_cas IN SELECT * FROM (VALUES
+      ('DPAE_ANNULATION_NOTIF', 'PENDING', 'CANCELLED', true),
+      ('DPAE_ANNULATION', 'ERROR', 'CANCELLED', true),
+      ('DPAE_ANNULATION', 'PENDING_AIFE', 'CANCELLED', true),
+      ('DPAE_ANNULATION_NOTIF', 'PROCESSING', 'CANCELLED', true),
+      ('DPAE_ANNULATION', 'DONE', 'DONE', false),
+      ('DPAE_ANNULATION_NOTIF', 'CANCELLED', 'CANCELLED', false),
+      ('AVOIR_PDF_GENERATION', 'PENDING', 'PENDING', false)
+    ) AS t(type_action, statut_insere, statut_attendu, verrouille)
+  LOOP
+    INSERT INTO public.externalisation_actions (type_action, payload, source, source_id, statut, next_retry_at, cron_lock_at, cron_lock_par)
+    VALUES (v_cas.type_action, jsonb_build_object('mission_id', pg_temp.rc_id(37), 'banc', 'rupture-contrat-signe'),
+            'AUTRE', pg_temp.rc_id(37), v_cas.statut_insere,
+            CASE WHEN v_cas.statut_insere IN ('ERROR', 'PENDING_AIFE') THEN now() - interval '1 minute' END,
+            CASE WHEN v_cas.statut_insere = 'PROCESSING' THEN now() - interval '1 hour' END,
+            CASE WHEN v_cas.statut_insere = 'PROCESSING' THEN 'banc' END)
+    RETURNING id INTO v_id;
+    SELECT * INTO v_ligne FROM public.externalisation_actions WHERE id = v_id;
+    IF v_ligne.statut IS DISTINCT FROM v_cas.statut_attendu
+       OR (v_cas.verrouille AND (v_ligne.resultat->>'verrou' IS DISTINCT FROM 'DPAE_ANNULATION_RAPPEL_VERROUILLE'
+                                 OR v_ligne.traite_le IS NULL OR v_ligne.next_retry_at IS NOT NULL
+                                 OR v_ligne.cron_lock_at IS NOT NULL OR v_ligne.cron_lock_par IS NOT NULL))
+       OR (NOT v_cas.verrouille AND COALESCE(v_ligne.resultat ? 'verrou', false))
+    THEN RAISE EXCEPTION 'RUPTURE_SIGNE W1 : % inséré % : %', v_cas.type_action, v_cas.statut_insere, to_jsonb(v_ligne); END IF;
+  END LOOP;
+  DELETE FROM public.externalisation_actions WHERE payload->>'banc' = 'rupture-contrat-signe';
+END
+$rc_verrou_types$;
+
 -- ── P. Nouveau titulaire sans contrat signé : pointage refusé ──────────────
 CREATE TEMP TABLE rc_pointage (cle text, resultat jsonb);
 CREATE TEMP TABLE rc_codes AS
@@ -499,6 +603,20 @@ BEGIN
       WHERE type_action = 'DPAE_ANNULATION' AND source_id = pg_temp.rc_id(37)); END IF;
 END
 $rc_rappel_actif_controle$;
+DO $rc_rappel_actif_types$
+DECLARE
+  v_statuts text;
+BEGIN
+  INSERT INTO public.externalisation_actions (type_action, payload, source, source_id, statut)
+  VALUES ('DPAE_ANNULATION_NOTIF', jsonb_build_object('banc', 'rupture-contrat-signe'), 'AUTRE', pg_temp.rc_id(37), 'PENDING'),
+         ('DPAE_ANNULATION', jsonb_build_object('banc', 'rupture-contrat-signe'), 'AUTRE', pg_temp.rc_id(37), 'ERROR');
+  SELECT string_agg(type_action || ':' || statut || ':' || COALESCE(resultat->>'verrou', '-'), ',' ORDER BY type_action DESC)
+    INTO v_statuts FROM public.externalisation_actions WHERE payload->>'banc' = 'rupture-contrat-signe';
+  IF v_statuts IS DISTINCT FROM 'DPAE_ANNULATION_NOTIF:PENDING:-,DPAE_ANNULATION:ERROR:-'
+  THEN RAISE EXCEPTION 'RUPTURE_SIGNE V3 : rappel activé, statut inséré modifié : %', v_statuts; END IF;
+  DELETE FROM public.externalisation_actions WHERE payload->>'banc' = 'rupture-contrat-signe';
+END
+$rc_rappel_actif_types$;
 UPDATE public.parametres_systeme SET valeur = 0 WHERE cle = 'dpae_annulation_rappel_actif';
 
 -- ── Y. Contexte système ────────────────────────────────────────────────────

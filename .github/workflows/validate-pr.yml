@@ -1132,8 +1132,9 @@ jobs:
       - name: Contrat signé — rupture refusée et pointage sur le contrat d'un ancien titulaire reproduits, puis corrigés (base dédiée)
         # Même dump épinglé, puis les quatre migrations de la PR #1236. Avant : ANNULE, RUPTURE_ETAB et RUPTURE_SOIGNANT
         # recalculés en SIGNE_COMPLET ; contrat rompu réutilisé à la réattribution ; pointage d'un titulaire sur le contrat
-        # de l'ancien refusé par le seul déclencheur. Puis 20261212130000, 130500 et 131000 et les suites SQL du lot et de
-        # #1236 ; statuts tenus, rappel DPAE_ANNULATION verrouillé (CANCELLED), refus exacts des deux RPC de pointage.
+        # de l'ancien refusé par le seul déclencheur. Puis 20261212130000, 130500, 131000 et 131500 et les suites SQL du
+        # lot et de #1236 ; statuts tenus, rappel DPAE_ANNULATION verrouillé (CANCELLED), refus exacts des deux RPC de
+        # pointage, contrats signés puis rompus toujours listés dans « Mes DPAE ».
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE rupture_contrat_signe_banc'
           PGDATABASE=rupture_contrat_signe_banc node --test tests/postgres/rupture-contrat-signe.pg17.mjs

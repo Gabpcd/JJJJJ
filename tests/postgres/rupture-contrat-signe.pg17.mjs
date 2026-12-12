@@ -38,6 +38,7 @@ export const MIGRATIONS = [
   'supabase/migrations/20261212130000_pointage_contrat_du_titulaire.sql',
   'supabase/migrations/20261212130500_verrou_rappel_dpae_annulation.sql',
   'supabase/migrations/20261212131000_rupture_contrat_signe_enregistree.sql',
+  'supabase/migrations/20261212131500_mes_dpae_contrat_signe_rompu.sql',
 ];
 export const SUITE = 'tests/security/rupture-contrat-signe.test.sql';
 export const SUITE_1236 = 'tests/security/regime-mission-rouverte.test.sql';
@@ -49,6 +50,7 @@ export const CREATIONS = [
   { schema: 'public', nom: 'fn_pointer_arrivee', avant: '1b7f48c277e8ec53a353fb13702f6f90', apres: '0c9abee2f3913b5bbd4b6035af786852' },
   { schema: 'public', nom: 'fn_scanner_code_pointage', avant: '4568c8a01be5be24587cffa9bdd9c1c3', apres: 'e7d16e35daa54ba46de82598558067f8' },
   { schema: 'public', nom: 'dec_proteger_signature_contrat', avant: '74fc529a241273583515084a5e27a1d5', apres: '0a9ca587f70235487c98088b19365708' },
+  { schema: 'public', nom: 'fn_mes_dpae', avant: 'd039081ef6328df33c983199b984f240', apres: '541c32d8d8a8ae6c3c07e9de0aa18f16' },
 ];
 const ANNULATION_1236 = 'fe9d0ee952b031e342fe7886cfe71115';
 const ANNULATION_APRES = '25b2d27564d0079592e1e3809638ed9f';
@@ -107,6 +109,10 @@ ${capture('annulation_etab', `public.fn_annuler_mission_etab(pg_temp.rc_id(30), 
 ${sous(3)}
 ${capture('annulation_candidature', `public.fn_annuler_candidature_soignant(pg_temp.rc_id(131), 'AUTRE', 'Banc : candidature retirée', NULL)`)}
 ${capture('annulation_mission_soignant', `public.fn_annuler_mission_soignant(pg_temp.rc_id(32), 'Banc : annulation')`)}
+${capture('mes_dpae', `(SELECT jsonb_agg(jsonb_build_object('m', right(x->>'mission_id', 2), 's', x->>'statut_contrat',
+    'n', x->>'dpae_numero') ORDER BY x->>'mission_id')
+   FROM jsonb_array_elements(public.fn_mes_dpae()->'dpae') x
+  WHERE x->>'mission_id' IN (pg_temp.rc_id(30)::text, pg_temp.rc_id(31)::text, pg_temp.rc_id(32)::text))`)}
 ${sous(5)}
 ${capture('pointer_nouveau', `public.fn_pointer_arrivee(pg_temp.rc_id(34), NULL, NULL, NULL, NULL, NULL,
   (SELECT code_arrivee FROM rc_codes WHERE id = pg_temp.rc_id(34)))`)}
@@ -184,6 +190,10 @@ test('contrat signé : rupture refusée en silence et pointage sur le contrat d\
       'constat non reproduit : statut terminal tenu sur un contrat signé');
     assert.deepEqual([e1.dpae_30, e1.dpae_131], [1, 1], 'DPAE_ANNULATION enfilées (refusées ensuite par l\'Edge : statut SIGNE_COMPLET)');
     assert.deepEqual([e1.dpae_statut_30, e1.dpae_statut_131], ['PENDING', 'PENDING']);
+    // « Mes DPAE » avant : les trois contrats, restés SIGNE_COMPLET, sont listés (numéro de DPAE de 30 visible).
+    assert.deepEqual(e1.mes_dpae, [
+      { m: '30', s: 'SIGNE_COMPLET', n: 'BANCRC0001' }, { m: '31', s: 'SIGNE_COMPLET', n: null }, { m: '32', s: 'SIGNE_COMPLET', n: null },
+    ]);
     assert.equal(e1.reattribution_31.success, true, JSON.stringify(e1.reattribution_31));
     assert.equal(e1.contrats_31, 1, 'constat non reproduit : le contrat signé rompu est réutilisé à la réattribution');
     for (const cle of ['pointer_nouveau', 'pointer_systeme']) {
@@ -228,6 +238,10 @@ test('contrat signé : rupture refusée en silence et pointage sur le contrat d\
     assert.deepEqual([e2.dpae_30, e2.dpae_131], [1, 1], 'DPAE_ANNULATION toujours enfilées une fois');
     // Rupture enregistrée, mais rappel verrouillé (paramètre à 0 par défaut) : rien à traiter pour le worker.
     assert.deepEqual([e2.dpae_statut_30, e2.dpae_statut_131], ['CANCELLED', 'CANCELLED'], 'rappel DPAE_ANNULATION verrouillé');
+    // « Mes DPAE » après : les mêmes contrats restent listés (statu quo d'affichage), avec leur statut réel.
+    assert.deepEqual(e2.mes_dpae, [
+      { m: '30', s: 'RUPTURE_ETAB', n: 'BANCRC0001' }, { m: '31', s: 'RUPTURE_SOIGNANT', n: null }, { m: '32', s: 'ANNULE', n: null },
+    ], 'contrats signés puis rompus toujours listés dans « Mes DPAE »');
     assert.equal(e2.reattribution_31.success, true, JSON.stringify(e2.reattribution_31));
     assert.equal(e2.contrats_31, 2, 'réattribution : nouveau contrat attendu');
     assert.deepEqual([e2.pointer_nouveau, e2.pointer_systeme], [REFUS_POINTER, REFUS_POINTER]);
