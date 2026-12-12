@@ -15,6 +15,7 @@ import { runInNewContext } from 'node:vm';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { chargerAppelService, chargerClesSupabase } from '../../helpers/cles-supabase-modules.mjs';
+import * as renduServeur from '../../../supabase/functions/send-email/rendu-serveur';
 
 const SOURCE = readFileSync('supabase/functions/send-email/index.ts', 'utf8');
 
@@ -61,7 +62,7 @@ function banc() {
       return { data: null, error: null };
     };
     const q: any = {
-      select: () => q, or: () => q, in: () => q, limit: () => q,
+      select: () => q, or: () => q, in: () => q, limit: () => q, gte: () => q, order: () => q,
       eq: (_c: string, v: unknown) => { id = v; return q; },
       maybeSingle: async () => resultat(),
       single: async () => resultat(),
@@ -114,6 +115,7 @@ function banc() {
       resolveOperationalTestSource: async () => ({ ok: true, isTest: false }),
     },
     '../_shared/cles-supabase.ts': chargerClesSupabase((nom: string) => env[nom]),
+    './rendu-serveur.ts': renduServeur,
   };
 
   let handler!: (req: Request) => Promise<Response>;
@@ -228,11 +230,15 @@ describe('send-email : types fermés par défaut', () => {
     expect(etat.envois).toHaveLength(1);
   });
 
-  it.each(OUVERTS_CLIENTS)('%s : accepté d\'un utilisateur lié, cible toujours contrôlée', async type => {
+  // Le type passe le filtre, la cible est contrôlée, puis le rendu serveur
+  // décide (banc dédié : send-email-rendu-serveur.test.ts).
+  it.each(OUVERTS_CLIENTS)('%s : ouvert à un utilisateur lié, cible contrôlée puis rendu serveur', async type => {
     const { etat, appeler } = banc();
     const reponse = await appeler(type, SOIGNANT_LIE, ETABLISSEMENT, { mission_id: 'mission-1', contrat_id: 'contrat-1' });
-    expect(reponse.status).toBe(200);
-    expect(etat.envois).toHaveLength(1);
+    const corps = await reponse.json();
+    expect(corps.code).not.toBe('TYPE_RESERVE_SERVICE');
+    expect(['IDENTIFIANT_REQUIS', 'ENVOI_NON_JUSTIFIE']).toContain(corps.code);
+    expect(etat.envois).toEqual([]);
     expect(etat.lecturesTables).toContain('missions');
   });
 
@@ -257,7 +263,8 @@ describe('send-email : types fermés par défaut', () => {
 describe('send-email : liens des types ouverts aux clients', () => {
   const envoyer = async (type: string, data: Record<string, unknown>) => {
     const { etat, appeler } = banc();
-    const reponse = await appeler(type, SOIGNANT_LIE, ETABLISSEMENT, data);
+    // Appel de service : le gabarit reçoit les données telles quelles.
+    const reponse = await appeler(type, { Authorization: `Bearer ${SECRET_ENV}` }, ETABLISSEMENT, data);
     expect(reponse.status).toBe(200);
     return String(etat.envois[0].html);
   };

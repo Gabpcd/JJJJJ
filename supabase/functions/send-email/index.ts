@@ -10,6 +10,7 @@ import {
   resolveOperationalTestSource,
 } from '../_shared/test-account.ts';
 import { clePublique, cleSecrete } from '../_shared/cles-supabase.ts';
+import { donneesTenuesParLeServeur } from './rendu-serveur.ts';
 
 function getCorsOrigin(req: Request): string {
   const origin = req.headers.get("origin") || "";
@@ -212,7 +213,8 @@ const ALWAYS_SEND_TRANSACTIONAL_TYPES = new Set([
 // Garde : tests/admin/security/send-email-types-reserves-service.test.ts.
 //
 // Types demandés par les écrans de l'application (web et Android embarqué),
-// pour tout utilisateur connecté ; la cible reste contrôlée plus bas.
+// pour tout utilisateur connecté ; la cible reste contrôlée plus bas, et leurs
+// données sont tenues par le serveur (./rendu-serveur.ts).
 const TYPES_OUVERTS_AUX_CLIENTS = new Set([
   'MISSION_ACCEPTEE_SOIGNANT', 'MISSION_ACCEPTEE_ETABLISSEMENT',
   'MISSION_TERMINEE', 'CONTRAT_SIGNE', 'CONTRAT_TRAVAIL_DEPOSE',
@@ -1713,7 +1715,7 @@ Deno.serve(async (req) => {
     const body = await req.json();
     const {
       type,
-      data: templateData,
+      data: donneesAppelant,
       destinataire_id,
       destinataire_email: bodyEmail,
       idempotency_key: idempotencyKey,
@@ -1846,6 +1848,34 @@ Deno.serve(async (req) => {
           headers: { ...corsHeaders(req), 'Content-Type': 'application/json' },
         });
       }
+    }
+
+    // Types clients demandés par un jeton d'utilisateur : couple appelant × type,
+    // état en base et valeurs affichées décidés par le serveur. Seule exception,
+    // l'envoi d'essai d'un modèle par un administrateur plateforme à lui-même.
+    let templateData = donneesAppelant;
+    if (
+      !isServiceRole
+      && TYPES_OUVERTS_AUX_CLIENTS.has(type)
+      && !(isPlatformAdmin && destinataire_id === userId)
+    ) {
+      const rendu = await donneesTenuesParLeServeur(supabaseService, {
+        type,
+        appelant: userId!,
+        destinataire: destinataire_id,
+        admin: isPlatformAdmin,
+        data: donneesAppelant && typeof donneesAppelant === 'object' && !Array.isArray(donneesAppelant)
+          ? donneesAppelant
+          : {},
+      });
+      if (!rendu.ok) {
+        console.warn('[send-email] type client refusé par le rendu serveur', type, rendu.code);
+        return new Response(JSON.stringify({ error: rendu.error, code: rendu.code }), {
+          status: rendu.status,
+          headers: { ...corsHeaders(req), 'Content-Type': 'application/json' },
+        });
+      }
+      templateData = rendu.data;
     }
 
     const stagingInvoiceEmail = await admitStagingInvoiceEmail(

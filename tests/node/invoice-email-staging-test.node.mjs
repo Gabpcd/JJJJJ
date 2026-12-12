@@ -120,6 +120,15 @@ async function fixture(isolated = false) {
     configure(change) { change(config); env.INVOICE_EMAIL_STAGING_TEST_RUN = JSON.stringify(config); } };
 }
 
+// Vrai send-email/rendu-serveur.ts (types ouverts aux clients ; non sollicité ici).
+function renduServeur() {
+  const exports = {};
+  const code = ts.transpileModule(readFileSync(new URL('../../supabase/functions/send-email/rendu-serveur.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  runInNewContext(code, { exports, Intl, Date, console });
+  return exports;
+}
+
 function handler(s) {
   let serve;
   const modules = {
@@ -129,6 +138,7 @@ function handler(s) {
     // Vrais modules de clés et d'appel de service ; seul le juge des jetons
     // d'utilisateur (admin-auth) reste simulé.
     '../_shared/cles-supabase.ts': chargerClesSupabase(key => s.env[key]),
+    './rendu-serveur.ts': renduServeur(),
     '../_shared/appel-service.ts': chargerAppelService({ env: key => s.env[key],
       adminAuth: { verifyAdminOrServiceRole: async () => ({ ok: true }), verifyUserOrServiceRole: async () => ({ ok: true }) } }),
     '../_shared/preferences-alertes-email.ts': { verifierPreferencesEvenementsEmail: async () => { s.calls.push('preferences'); return s.state.preference; } },
