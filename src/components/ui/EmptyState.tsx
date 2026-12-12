@@ -26,6 +26,8 @@
  * - `warning` : action manquante (compléter profil, etc.)
  *
  * A11y : `role="status"` + `aria-live="polite"` pour annonce lecteur écran.
+ * Le visuel (mascotte, illustration ou icône) est toujours décoratif
+ * (`aria-hidden`) : seuls le titre et la description sont annoncés.
  */
 import { ReactNode } from "react";
 import { cn } from "@/lib/utils";
@@ -130,6 +132,7 @@ export function EmptyState({
         <Mascotte
           etat={mascotteEtat}
           taille={compact ? "sm" : "md"}
+          decoratif
           className={compact ? "mb-3" : "mb-4"}
         />
       ) : illustration ? (

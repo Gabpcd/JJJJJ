@@ -587,7 +587,7 @@ export default function DashboardEtablissement() {
         <div>
           <CardY2K variant="default" className="mb-6">
             <div className="flex flex-col items-center text-center gap-4 py-4">
-              <Mascotte etat="thinking" taille="lg" />
+              <Mascotte etat="thinking" taille="lg" decoratif />
               <div>
                 <h1 className="text-2xl font-bold text-foreground">
                   {compteEnPreparation ? 'Préparez votre' : 'Publiez votre'} <span className="text-gradient-hero">première mission</span>
@@ -716,7 +716,7 @@ export default function DashboardEtablissement() {
       {/* Header Y2K avec l'identité visuelle Jolene */}
       {etab ? (
         <div className="mb-6 flex items-start gap-4">
-          <Mascotte etat="happy" taille="md" className="shrink-0" />
+          <Mascotte etat="happy" taille="md" className="shrink-0" decoratif />
           <div className="flex-1 min-w-0">
             <div className="flex items-center gap-3 flex-wrap">
               <h1 className="text-xl font-bold text-foreground">

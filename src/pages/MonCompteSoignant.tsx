@@ -146,7 +146,7 @@ export default function MonCompteSoignant() {
   return (
     <LayoutApp role="SOIGNANT">
       <EnteteCompte
-        avatar={<Mascotte etat="happy" taille="md" className="shrink-0" />}
+        avatar={<Mascotte etat="happy" taille="md" className="shrink-0" decoratif />}
         titre={profil ? `${profil.prenom} ${profil.nom}` : 'Mon compte'}
         sousTitre={profil?.profession || undefined}
         badge={

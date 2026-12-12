@@ -457,7 +457,7 @@ export default function DashboardSoignant() {
       <div className="mb-4 flex items-start gap-4">
         {/* 6c.5 : mascotte neutre/souriante par défaut — la version triste est
             réservée aux états d'erreur, jamais au message d'accueil. */}
-        <Mascotte etat="happy" taille="md" className="shrink-0" />
+        <Mascotte etat="happy" taille="md" className="shrink-0" decoratif />
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-xl font-bold text-foreground">
