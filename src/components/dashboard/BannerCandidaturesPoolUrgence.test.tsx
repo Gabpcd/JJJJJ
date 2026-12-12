@@ -1,6 +1,7 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { toast } from 'sonner';
 import { BannerCandidaturesPoolUrgence } from './BannerCandidaturesPoolUrgence';
 
 const mocks = vi.hoisted(() => ({
@@ -70,5 +71,23 @@ describe('BannerCandidaturesPoolUrgence — décision établissement', () => {
         p_motif_refus: 'Profil déjà remplacé par un autre candidat',
       },
     ));
+  });
+
+  it('affiche le refus de validation renvoyé par le serveur et garde la décision ouverte', async () => {
+    const message = 'Le régime choisi par le soignant (salarié ou libéral) n\'est pas enregistré pour cette acceptation : elle ne peut pas être validée.';
+    mocks.rpc.mockResolvedValue({ data: { success: false, code: 'CHOIX_CONTRAT_ABSENT', error: message }, error: null });
+    render(<BannerCandidaturesPoolUrgence etablissementId="etab-1" />);
+
+    expect(await screen.findByText(/acceptation pool urgence en attente/i)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Valider' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Assigner le soignant' }));
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(message));
+    expect(mocks.rpc).toHaveBeenCalledWith('fn_etab_valider_acceptation_urgence', {
+      p_candidature_id: 'candidature-1',
+      p_action: 'VALIDER',
+    });
+    expect(toast.success).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Assigner le soignant' })).toBeInTheDocument();
   });
 });

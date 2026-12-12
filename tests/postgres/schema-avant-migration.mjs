@@ -68,6 +68,16 @@ export const DUMP_AVANT_COMMISSION_PLAFOND = Object.freeze({
   sha256: 'de34f19e07433e19b85dd1afdd9194d147c04f0e043376faf1192b2ea375f235',
 });
 
+/**
+ * Dump avant la migration 20261212120000 (régime d'une mission rouverte remis à NULL) : re-baseline du 10/12/2026
+ * (#1228), dump de main au 12/12/2026 (commit de base de la correction) ; ni la fonction ni les deux déclencheurs.
+ */
+export const DUMP_AVANT_REGIME_ROUVERTE = Object.freeze({
+  commit: '9cd7096e6825f0c60c9259bd71da90929c9436a9',
+  blob: 'b76df13a4d92fe74939990faddbca8ecd0bad8e3',
+  sha256: '2e5d81250f0dc3984652b5033e5ab3b197d531a91f779d6e1f4dbbad24c48673',
+});
+
 const git = args => execFileSync('git', args, { cwd: RACINE, encoding: 'utf8', maxBuffer: 1 << 28,
   stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' } });
 

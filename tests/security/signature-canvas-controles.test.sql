@@ -1,4 +1,4 @@
--- Régression CANVAS : vrais corps installés, contraintes et douze triggers.
+-- Régression CANVAS : vrais corps installés, contraintes et treize triggers.
 -- Fixtures TEST entièrement synthétiques ; aucun Storage, OTP ou fournisseur.
 -- Aucun trigger désactivé. L'annulation interne survit aux wrappers CI retirant
 -- les BEGIN/ROLLBACK externes. Un retour success ne remplace jamais l'état relu.
@@ -49,7 +49,13 @@ DECLARE
     'trg_creer_partage_rib_contrat','trg_dec_auto_generer_qr_mission',
     'trg_dec_email_contrat_a_signer','trg_dec_email_contrat_signe_complet',
     'trg_dec_notif_signature_soignant_recue','trg_dec_push_contrat_a_signer',
-    'trg_dec_push_contrat_signe_complet','trg_p0_rbac_contrats_mission','trg_protect_contrat_integrity'];
+    'trg_dec_push_contrat_signe_complet','trg_p0_rbac_contrats_mission','trg_protect_contrat_integrity',
+    -- Treizième (20261212121000_contrats_mission_statuts_rupture) : dec_contrat_rupture_terminale, BEFORE UPDATE,
+    -- trié avant dec_proteger_signature_contrat. Il ne modifie ni ne refuse rien tant que OLD.statut n'est pas
+    -- RUPTURE_SOIGNANT ou RUPTURE_ETAB (RETURN NEW tel quel) et ne s'exécute pas à l'INSERT. Aucun cas de cette suite
+    -- ne crée ni n'atteint un contrat rompu (statuts initiaux EN_ATTENTE_SIGNATURES, ANNULE, EXPIRE, REFUSE ; ce
+    -- dernier reste refusé par la contrainte élargie) : ses résultats sont inchangés.
+    'dec_contrat_rupture_terminale'];
 BEGIN
   IF session_user NOT IN ('postgres','supabase_admin') OR current_user<>session_user THEN
     RAISE EXCEPTION 'CANVAS_TEST_PRIVILEGED_CONTEXT_REQUIRED'; END IF;
@@ -119,7 +125,7 @@ BEGIN
     END IF;
   END LOOP;
   IF (SELECT count(*) FROM pg_trigger WHERE tgrelid='public.contrats_mission'::regclass
-    AND NOT tgisinternal AND tgname=ANY(triggers_attendus) AND tgenabled='O')<>12
+    AND NOT tgisinternal AND tgname=ANY(triggers_attendus) AND tgenabled='O')<>13
     OR EXISTS(SELECT 1 FROM pg_trigger WHERE tgrelid='public.contrats_mission'::regclass
       AND NOT tgisinternal AND (tgenabled<>'O' OR tgname<>ALL(triggers_attendus))) THEN
     RAISE EXCEPTION 'CANVAS_TEST_REAL_TRIGGERS_REQUIRED'; END IF;
