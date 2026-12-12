@@ -205,7 +205,7 @@ jobs:
       - name: Commission d'une mission non terminée (B9) — sans plafond générique, escrow et lignes stockées, sans réseau
         run: node --test tests/node/commission-plafond.node.mjs
 
-      - name: Régime d'une mission rouverte — remise à NULL par une source unique, ordre des déclencheurs sans réseau
+      - name: Réouverture d'une mission — régime remis à NULL, statuts de rupture des contrats, pool d'urgence attribué par la source unique, sans réseau
         run: node --test tests/node/regime-mission-rouverte.node.mjs
 
       - name: Isolation du draft contrat SQL sans réseau
@@ -1111,14 +1111,15 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE commission_plafond_banc'
           PGDATABASE=commission_plafond_banc node --test tests/postgres/commission-plafond.pg17.mjs
-      - name: Dump de schéma épinglé, antérieur à la migration du régime d'une mission rouverte
-        # Re-baseline du 10/12/2026 (#1228), dump de main au 12/12/2026, sans la fonction ni les deux déclencheurs
+      - name: Dump de schéma épinglé, antérieur aux migrations de réouverture d'une mission
+        # Re-baseline du 10/12/2026 (#1228), dump de main au 12/12/2026, avant 20261212120000, 121000 et 122000
         # (tests/postgres/schema-avant-migration.mjs, DUMP_AVANT_REGIME_ROUVERTE).
         run: git fetch --no-tags --depth=1 origin 9cd7096e6825f0c60c9259bd71da90929c9436a9
-      - name: Régime d'une mission rouverte — régime de l'ancien titulaire reproduit puis remis à NULL sur le schéma du dépôt (base dédiée)
-        # Migration 20261212120000 : régime conservé après libération (RPC du soignant, dec_penalite_annulation,
-        # trg_coherence_statut_soignant) et appliqué au nouveau titulaire du pool urgence, reproduit sur les corps LIVE ;
-        # puis la suite SQL du staging telle quelle ; régime NULL, montants d'une mission jamais attribuée après.
+      - name: Réouverture d'une mission — défauts reproduits sur les corps LIVE puis corrigés sur le schéma du dépôt (base dédiée)
+        # Avant : régime conservé après libération (RPC du soignant, dec_penalite_annulation, trg_coherence_statut_soignant)
+        # et appliqué au nouveau titulaire du pool d'urgence ; validation du pool refusée sur une mission jamais attribuée ;
+        # annulation d'une candidature acceptée refusée (RUPTURE_SOIGNANT hors contrainte). Puis les trois migrations et
+        # la suite SQL du staging telle quelle ; régime NULL, pool d'urgence au régime du nouveau titulaire, rupture enregistrée.
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE regime_mission_rouverte_banc'
           PGDATABASE=regime_mission_rouverte_banc node --test tests/postgres/regime-mission-rouverte.pg17.mjs

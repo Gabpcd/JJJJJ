@@ -9,7 +9,11 @@
 //     fonction qui libère le titulaire (NEW.soignant_assigne_id := NULL) passe avant le second ; un nouveau
 //     déclencheur mal nommé fait échouer ce contrôle dès la re-baseline qui l'introduit ;
 //   * l'unicité de la source : aucune autre migration postérieure ne remet type_contrat_applique à NULL ;
-//   * le câblage CI : ce contrôle, le banc PG17 sur dump épinglé et la suite SQL du staging.
+//   * le câblage CI : ce contrôle, le banc PG17 sur dump épinglé et la suite SQL du staging ;
+//   * 20261212121000 : contrainte des statuts de contrat sur-ensemble strict (RUPTURE_SOIGNANT et RUPTURE_ETAB, écrits
+//     par le code), déclencheur de rupture terminale non SECURITY DEFINER, aucune donnée modifiée ;
+//   * 20261212122000 : fn_etab_valider_acceptation_urgence attribue par fn_finaliser_attribution_mission avec le choix
+//     de la candidature, refuse le choix absent avant toute écriture, garde signature, droits et branche REFUSER.
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -127,4 +131,78 @@ test('CI : ce contrôle, le banc PG17 sur dump épinglé et la suite SQL du stag
   assert.match(workflow, /CREATE DATABASE regime_mission_rouverte_banc/);
   assert.match(workflow, /git fetch --no-tags --depth=1 origin 9cd7096e6825f0c60c9259bd71da90929c9436a9/);
   assert.match(workflow, /tests\/security\/regime-mission-rouverte\.test\.sql/);
+});
+
+// ── Statuts de rupture des contrats (20261212121000) et validation du pool d'urgence (20261212122000) ──────────────
+const RUPTURE = '20261212121000_contrats_mission_statuts_rupture.sql';
+const POOL = '20261212122000_pool_urgence_validation_attribution.sql';
+const sansCommentaires = texte => texte.split('\n').filter(l => !/^\s*--/.test(l)).join('\n');
+const rupture = sansCommentaires(read(`supabase/migrations/${RUPTURE}`));
+const pool = sansCommentaires(read(`supabase/migrations/${POOL}`));
+const STATUTS_AVANT = ['BROUILLON', 'EN_ATTENTE_SIGNATURES', 'SIGNE_ETABLISSEMENT', 'SIGNE_SOIGNANT', 'SIGNE_COMPLET', 'ANNULE', 'EXPIRE'];
+
+test('migrations 121000 et 122000 : ordre, forme, préflight avant le DDL, post-condition en dernier', () => {
+  const versions = readdirSync(join(RACINE, 'supabase/migrations')).filter(f => f.endsWith('.sql')).sort();
+  assert.deepEqual(versions.slice(versions.indexOf(MIGRATION), versions.indexOf(MIGRATION) + 3), [MIGRATION, RUPTURE, POOL]);
+  for (const [texte, prefixe, premierDdl] of [
+    [rupture, 'statuts_contrat', 'ALTER TABLE public.contrats_mission'],
+    [pool, 'pool_urgence', 'CREATE OR REPLACE FUNCTION public.fn_etab_valider_acceptation_urgence('],
+  ]) {
+    assert.doesNotMatch(texte, /^\s*(BEGIN|COMMIT|ROLLBACK)\s*;/im);
+    assert.doesNotMatch(texte, /\$\$/, 'délimiteurs nommés seulement');
+    assert.doesNotMatch(texte, /\bGRANT\b/, 'aucun droit accordé');
+    const preflight = texte.indexOf(`$${prefixe}_preflight$;`);
+    assert.ok(preflight > 0 && preflight < texte.indexOf(premierDdl), `${prefixe} : préflight avant tout DDL`);
+    assert.ok(texte.trimEnd().endsWith(`$${prefixe}_postcondition$;`), `${prefixe} : post-condition en dernier`);
+  }
+});
+
+test('contrainte des statuts de contrat : sur-ensemble strict, deux ajouts écrits par le code, statut de rupture terminal', () => {
+  const lire = texte => [...texte.matchAll(/'([A-Z_]+)'::text/g)].map(m => m[1]);
+  const ajout = /ADD CONSTRAINT contrats_mission_statut_check CHECK \(statut = ANY \(ARRAY\[([^\]]+)\]\)\);/.exec(rupture);
+  assert.ok(ajout, 'nouvelle contrainte');
+  const apres = lire(ajout[1]);
+  assert.deepEqual(apres, [...STATUTS_AVANT, 'RUPTURE_SOIGNANT', 'RUPTURE_ETAB']);
+  // Contrainte du dump (d'avant tant que la re-baseline n'a pas eu lieu, identique ensuite) : rien n'est retiré.
+  const contrainte = /CONSTRAINT "contrats_mission_statut_check" CHECK \(\("statut" = ANY \(ARRAY\[([^\]]+)\]\)\)\)/.exec(dump)?.[1];
+  assert.ok(contrainte, 'contrainte lue dans le dump');
+  for (const statut of lire(contrainte)) assert.ok(apres.includes(statut), `statut retiré : ${statut}`);
+  // Les deux ajouts sont écrits par une fonction du dump.
+  for (const [statut, fonction] of [['RUPTURE_SOIGNANT', 'fn_annuler_candidature_soignant'], ['RUPTURE_ETAB', 'fn_annuler_mission_etab']]) {
+    assert.match(corps(fonction) ?? '', new RegExp(`statut\\s*=\\s*'${statut}'`), `${fonction} n'écrit plus ${statut}`);
+  }
+  assert.doesNotMatch(rupture, /\bUPDATE public\.|\bDELETE FROM\b|\bINSERT INTO\b/, 'aucune donnée modifiée');
+  const fonction = rupture.slice(rupture.indexOf('CREATE OR REPLACE FUNCTION public.dec_contrat_rupture_terminale()'),
+    rupture.indexOf('$fn_rupture_terminale$;'));
+  assert.doesNotMatch(fonction, /SECURITY DEFINER/);
+  assert.match(fonction, /SET search_path TO 'public'/);
+  assert.match(fonction, /IF OLD\.statut IN \('RUPTURE_SOIGNANT', 'RUPTURE_ETAB'\) THEN/);
+  assert.match(fonction, /RAISE EXCEPTION 'Ce contrat ne peut plus être signé\.' USING ERRCODE = 'check_violation';/);
+  assert.match(rupture, /REVOKE ALL ON FUNCTION public\.dec_contrat_rupture_terminale\(\) FROM PUBLIC, anon, authenticated;/);
+  assert.match(rupture, /CREATE TRIGGER dec_contrat_rupture_terminale\n\s+BEFORE UPDATE ON public\.contrats_mission\n\s+FOR EACH ROW EXECUTE FUNCTION public\.dec_contrat_rupture_terminale\(\);/);
+});
+
+test('validation du pool d’urgence : attribution par fn_finaliser_attribution_mission, refus sans écriture, reste inchangé', () => {
+  const definition = pool.slice(pool.indexOf('CREATE OR REPLACE FUNCTION public.fn_etab_valider_acceptation_urgence('),
+    pool.indexOf('$fn_valider_urgence$;'));
+  assert.match(definition, /^CREATE OR REPLACE FUNCTION public\.fn_etab_valider_acceptation_urgence\(p_candidature_id uuid, p_action text, p_motif_refus text DEFAULT NULL::text\)\nRETURNS jsonb\nLANGUAGE plpgsql\nSECURITY DEFINER\nSET search_path TO 'public', 'extensions'/);
+  assert.doesNotMatch(definition, /UPDATE (public\.)?missions\b/, 'plus aucune écriture directe de la mission');
+  const valider = definition.slice(definition.indexOf("IF p_action = 'VALIDER' THEN"), definition.indexOf('  ELSE\n'));
+  const appel = valider.indexOf('public.fn_finaliser_attribution_mission(');
+  assert.ok(appel > 0, 'attribution par fn_finaliser_attribution_mission');
+  assert.match(valider, /fn_finaliser_attribution_mission\(\s*v_cand\.mission_id, v_cand\.soignant_id, v_cand\.type_contrat_choisi\s*\)/);
+  assert.ok(valider.indexOf("'CHOIX_CONTRAT_ABSENT'") < appel, 'choix absent refusé avant l’attribution');
+  for (const ecriture of ["SET statut = 'ACCEPTEE'", "SET statut = 'REFUSEE'", 'INSERT INTO notifications', 'fn_ecrire_audit_safe']) {
+    assert.ok(valider.indexOf(ecriture) > appel, `${ecriture} après le contrôle du résultat de l’attribution`);
+  }
+  // Branche REFUSER : identique au corps LIVE du dump d'avant (tant que la re-baseline n'a pas eu lieu).
+  const live = corps('fn_etab_valider_acceptation_urgence');
+  assert.ok(live, 'corps lu dans le dump');
+  if (!live.includes('fn_finaliser_attribution_mission')) {
+    const refuser = t => t.slice(t.indexOf('  ELSE\n'));
+    const nouveau = definition.slice(definition.indexOf('AS $fn_valider_urgence$') + 'AS $fn_valider_urgence$'.length);
+    assert.equal(refuser(nouveau).trimEnd(), refuser(live).trimEnd(), 'branche REFUSER modifiée');
+  }
+  assert.match(pool, /INSERT INTO private\.security_definer_inventory[\s\S]*'MIXTE_TENANT_ADMIN', pg_catalog\.md5\(p\.prosrc\)/);
+  assert.match(pool, /'e6612d5b3bb4f8e838d2fe7b6d5926e9', '09110a0bc8eb8c8ed39b93d359049a83'/, 'préflight : corps LIVE relu ou rejeu');
 });
