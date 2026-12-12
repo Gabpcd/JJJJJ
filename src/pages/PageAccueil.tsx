@@ -261,7 +261,7 @@ export default function PageAccueil() {
 
         <div className={`relative max-w-3xl mx-auto px-4 pt-14 pb-20 md:pt-20 md:pb-28 text-center transition-all duration-1000 ease-out ${heroVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'}`}>
           <div className="flex justify-center mb-4">
-            <Mascotte etat="happy" taille="md" />
+            <Mascotte etat="happy" taille="md" decoratif />
           </div>
           <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-primary/10 text-jolene-rose-800 text-sm font-semibold mb-6">
             ✨ Missions, contrats, paie : tout-en-un

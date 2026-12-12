@@ -6,7 +6,8 @@ import { simulerSoignant, entrer, aller, recharger, preuve, attendreAPI, simulat
 // `role="status"` d'un état vide « warning » annonçait « Logo Jolene, traitement en
 // cours » alors que rien ne charge. Les trois onglets vides de « Mes missions »
 // soignant couvrent les états thinking (Candidatures, À venir) et empty (Passées).
-// Formats demandés : iPhone 390 × 844 (WebKit) et ordinateur 1440 × 900 (Chromium).
+// La CI la lance dans les cinq formats de la suite simulée ; la recette locale a porté
+// sur iPhone 390 × 844 (WebKit) et ordinateur 1440 × 900 (Chromium).
 
 test.use({ actionTimeout: 15_000 });
 
