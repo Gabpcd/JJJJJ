@@ -1,4 +1,5 @@
--- Annulation d'une candidature acceptée : le contrat rompu est celui du soignant qui annule.
+-- Annulation d'une candidature acceptée : le contrat rompu est celui du soignant qui annule, et seul le titulaire en
+-- cours de la mission peut l'annuler.
 --
 -- Constat (définition LIVE relue en production le 12/12/2026, md5 du corps de94f91ff48fb57c98bd5e4963560452, identique
 -- au dump re-baseliné du 10/12/2026) : public.fn_annuler_candidature_soignant lit le contrat par
@@ -8,10 +9,30 @@
 -- le nouveau titulaire pouvait alors rompre le contrat de l'ancien et évaluer la condition de DPAE_ANNULATION sur ce
 -- mauvais contrat (avant 20261212121000, l'écriture échouait en 23514 ; après, elle réussissait).
 --
--- Correction : redéfinition depuis le corps LIVE ; seul changement, la sélection du contrat se limite au soignant de la
--- candidature et prend son contrat le plus récent (cree_le DESC, id DESC). Écriture du statut, condition et charge utile
--- de DPAE_ANNULATION, pénalités, score, notifications, audit, messages et forme du retour inchangés. Si ce soignant n'a
--- aucun contrat sur la mission, aucun contrat n'est touché (comme une mission sans contrat aujourd'hui).
+-- Second constat (revue B8 de la PR #1236) : la branche ACCEPTEE libère la mission
+--   UPDATE missions SET statut = 'OUVERTE', soignant_assigne_id = NULL WHERE id = … AND statut IN ('ASSIGNEE','EN_COURS')
+-- sans vérifier que la mission est encore attribuée au soignant de la candidature. Or une candidature ACCEPTEE survit à
+-- la libération de son soignant (fn_annuler_mission_soignant et dec_penalite_annulation_tardive ne touchent pas
+-- candidatures). Un ancien titulaire appelant la RPC avec sa candidature périmée retirait donc le titulaire actuel
+-- (dont le contrat passait à ANNULE), recevait une pénalité et l'établissement était notifié ; sur une mission restée
+-- OUVERTE, il recevait une seconde pénalité et une seconde notification. Avant 20261212121000/123000 ce chemin finissait
+-- le plus souvent en 23514 ; il aurait réussi avec ces deux corrections seules.
+--
+-- Correction : redéfinition depuis le corps LIVE, trois écarts et aucun autre :
+--   1. la sélection du contrat se limite au soignant de la candidature et prend son contrat le plus récent
+--      (cree_le DESC, id DESC) ; si ce soignant n'a aucun contrat sur la mission, aucun contrat n'est touché ;
+--   2. garde titulaire : une candidature ACCEPTEE n'est annulable que si la mission est ASSIGNEE ou EN_COURS avec ce
+--      soignant pour titulaire (ligne lue FOR UPDATE) ; sinon refus avant toute écriture, sans pénalité, rupture,
+--      notification ni audit : {success:false, error_code:'STATUT_INVALIDE', error:'Cette mission ne vous est plus
+--      attribuée : la candidature ne peut plus être annulée.'} (code existant, déjà traité par le web et iOS qui
+--      affichent error tel quel). La branche EN_ATTENTE (retrait libre) est inchangée. Les attributions qui posent
+--      ACCEPTEE (fn_traiter_candidature, fn_repondre_proposition, fn_etab_valider_acceptation_urgence) attribuent la
+--      mission au même soignant dans la même transaction : aucun parcours légitime n'est fermé.
+--   3. réécriture sans effet de la garde d'identité (ci-dessous).
+-- Écriture du statut du contrat, condition et charge utile de DPAE_ANNULATION, pénalités, score, notifications, audit,
+-- messages et forme du retour inchangés.
+-- Hors périmètre : la candidature laissée ACCEPTEE par fn_annuler_mission_soignant reste visible comme telle ; son
+-- annulation est désormais refusée.
 -- Réécriture d'écriture seule, sans effet : la garde d'identité « v_candidature.soignant_id != v_uid » devient
 -- « IS DISTINCT FROM » (le contrôle tests/node/gardes-null-security-definer.node.mjs refuse toute garde de refus
 -- NULL-dangereuse dans une nouvelle migration) ; candidatures.soignant_id est NOT NULL et v_uid NULL est déjà renvoyé
@@ -30,7 +51,7 @@ BEGIN
     RAISE EXCEPTION 'ANNULATION_CANDIDATURE_PREFLIGHT : fn_annuler_candidature_soignant(uuid,text,text,text) absente';
   END IF;
   -- Corps LIVE d'avant, ou celui de cette migration (rejeu).
-  IF v_md5 NOT IN ('de94f91ff48fb57c98bd5e4963560452', 'dfbeda88b24c726d8cb66c980b1bbda5') THEN
+  IF v_md5 NOT IN ('de94f91ff48fb57c98bd5e4963560452', 'fe9d0ee952b031e342fe7886cfe71115') THEN
     RAISE EXCEPTION 'ANNULATION_CANDIDATURE_PREFLIGHT : corps différent de la définition LIVE relue (md5 %)', v_md5;
   END IF;
   IF pg_catalog.to_regclass('private.security_definer_inventory') IS NULL THEN
@@ -91,6 +112,20 @@ BEGIN
   SELECT * INTO v_mission FROM public.missions WHERE id = v_candidature.mission_id;
   IF v_mission IS NULL THEN
     RETURN jsonb_build_object('success', false, 'error_code', 'MISSION_INTROUVABLE', 'error', 'Mission introuvable');
+  END IF;
+
+  -- Candidature acceptée : la mission doit encore être attribuée à ce soignant (ASSIGNEE ou EN_COURS), sinon refus
+  -- avant toute écriture. La ligne est verrouillée jusqu'à la libération plus bas.
+  IF v_candidature.statut = 'ACCEPTEE' THEN
+    PERFORM 1 FROM public.missions
+     WHERE id = v_candidature.mission_id
+       AND soignant_assigne_id = v_candidature.soignant_id
+       AND statut IN ('ASSIGNEE', 'EN_COURS')
+     FOR UPDATE;
+    IF NOT FOUND THEN
+      RETURN jsonb_build_object('success', false, 'error_code', 'STATUT_INVALIDE',
+                                  'error', 'Cette mission ne vous est plus attribuée : la candidature ne peut plus être annulée.');
+    END IF;
   END IF;
 
   PERFORM set_config('jolene.annulation_soignant_ctx', 'true', true);
@@ -241,7 +276,7 @@ $fn_annuler_candidature$;
 
 INSERT INTO private.security_definer_inventory (signature, categorie, definition_md5, justification, recense_le)
 SELECT 'fn_annuler_candidature_soignant(uuid,text,text,text)', 'RPC_UTILISATEUR_AUTH_INTERNE', pg_catalog.md5(p.prosrc),
-       'RPC authenticated: identité/tenancy interne observée (auth.uid). Contrat rompu : celui du soignant de la candidature, le plus récent. Source : 20261212123000_annulation_candidature_contrat_du_soignant.sql',
+       'RPC authenticated: identité/tenancy interne observée (auth.uid). Contrat rompu : celui du soignant de la candidature, le plus récent ; candidature acceptée annulable seulement par le titulaire en cours. Source : 20261212123000_annulation_candidature_contrat_du_soignant.sql',
        pg_catalog.now()
   FROM pg_catalog.pg_proc p
  WHERE p.oid = 'public.fn_annuler_candidature_soignant(uuid,text,text,text)'::regprocedure
@@ -265,6 +300,9 @@ BEGIN
   END IF;
   IF (SELECT p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid = v_proc) !~ 'AND soignant_id = v_candidature\.soignant_id\s+ORDER BY cree_le DESC, id DESC' THEN
     RAISE EXCEPTION 'ANNULATION_CANDIDATURE_POSTCONDITION : sélection du contrat non limitée au soignant de la candidature';
+  END IF;
+  IF (SELECT p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid = v_proc) !~ 'AND soignant_assigne_id = v_candidature\.soignant_id\s+AND statut IN \(''ASSIGNEE'', ''EN_COURS''\)\s+FOR UPDATE;\s+IF NOT FOUND THEN\s+RETURN jsonb_build_object\(''success'', false, ''error_code'', ''STATUT_INVALIDE''' THEN
+    RAISE EXCEPTION 'ANNULATION_CANDIDATURE_POSTCONDITION : garde titulaire absente (candidature acceptée sans attribution en cours)';
   END IF;
   IF NOT EXISTS (SELECT 1 FROM private.security_definer_inventory i, pg_catalog.pg_proc p
                   WHERE i.signature = 'fn_annuler_candidature_soignant(uuid,text,text,text)' AND p.oid = v_proc

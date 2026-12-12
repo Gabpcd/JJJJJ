@@ -11,7 +11,9 @@
 //   * l'unicité de la source : aucune autre migration postérieure ne remet type_contrat_applique à NULL ;
 //   * le câblage CI : ce contrôle, le banc PG17 sur dump épinglé et la suite SQL du staging ;
 //   * 20261212121000 : contrainte des statuts de contrat sur-ensemble strict (RUPTURE_SOIGNANT et RUPTURE_ETAB, écrits
-//     par le code), déclencheur de rupture terminale non SECURITY DEFINER, aucune donnée modifiée ;
+//     par le code), déclencheur de rupture terminale non SECURITY DEFINER et sans exception, aucune donnée modifiée ;
+//     fn_finaliser_attribution_mission ne diffère du corps LIVE que par l'exclusion des contrats rompus de la
+//     réutilisation (une nouvelle attribution au même soignant crée un nouveau contrat) ;
 //   * 20261212122000 : fn_etab_valider_acceptation_urgence attribue par fn_finaliser_attribution_mission avec le choix
 //     de la candidature, refuse le choix absent avant toute écriture, garde signature, droits et branche REFUSER ;
 //   * 20261212123000 : fn_annuler_candidature_soignant ne diffère du corps LIVE que par la sélection du contrat
@@ -100,8 +102,8 @@ test('route : lecteurs du régime entre les deux points d’accroche, libératio
   assert.ok(lecteurs.some(d => d.nom === 'dec_mission_z_finance'), 'lecteur attendu absent : dec_mission_z_finance');
   assert.ok(liberateurs.some(d => d.nom === 'dec_penalite_annulation'), 'libération attendue absente : dec_penalite_annulation');
   for (const d of lecteurs) {
-    // zzzz_calculer_financier ne se déclenche qu'avec une colonne financière dans le SET ; il lit alors la valeur déjà
-    // remise à NULL par le premier point d'accroche (même exception dans la post-condition de la migration).
+    // zzzz_calculer_financier (UPDATE OF colonnes financières) est trié après le second point d'accroche ('c' > '0') :
+    // il lit toujours la valeur finale du régime, hors fenêtre sans dommage (même exception dans la post-condition).
     if (d.nom === 'zzzz_calculer_financier') {
       assert.match(d.evenements, /UPDATE OF /);
       continue;
@@ -176,15 +178,44 @@ test('contrainte des statuts de contrat : sur-ensemble strict, deux ajouts écri
   for (const [statut, fonction] of [['RUPTURE_SOIGNANT', 'fn_annuler_candidature_soignant'], ['RUPTURE_ETAB', 'fn_annuler_mission_etab']]) {
     assert.match(corps(fonction) ?? '', new RegExp(`statut\\s*=\\s*'${statut}'`), `${fonction} n'écrit plus ${statut}`);
   }
-  assert.doesNotMatch(rupture, /\bUPDATE public\.|\bDELETE FROM\b|\bINSERT INTO\b/, 'aucune donnée modifiée');
+  // Hors du corps de fn_finaliser_attribution_mission (son INSERT crée le contrat d'une attribution, à l'exécution).
+  const finaliserDebut = rupture.indexOf('AS $fn_finaliser_attribution$');
+  const finaliserFin = rupture.indexOf('$fn_finaliser_attribution$;');
+  assert.ok(finaliserDebut > 0 && finaliserFin > finaliserDebut, 'redéfinition de fn_finaliser_attribution_mission');
+  assert.doesNotMatch(rupture.slice(0, finaliserDebut) + rupture.slice(finaliserFin), /\bUPDATE public\.|\bDELETE FROM\b|\bINSERT INTO\b/,
+    'aucune donnée modifiée');
   const fonction = rupture.slice(rupture.indexOf('CREATE OR REPLACE FUNCTION public.dec_contrat_rupture_terminale()'),
     rupture.indexOf('$fn_rupture_terminale$;'));
   assert.doesNotMatch(fonction, /SECURITY DEFINER/);
   assert.match(fonction, /SET search_path TO 'public'/);
   assert.match(fonction, /IF OLD\.statut IN \('RUPTURE_SOIGNANT', 'RUPTURE_ETAB'\) THEN/);
   assert.match(fonction, /RAISE EXCEPTION 'Ce contrat ne peut plus être signé\.' USING ERRCODE = 'check_violation';/);
+  assert.doesNotMatch(fonction, /missions|soignant_assigne_id/, 'rupture terminale sans exception « même soignant »');
   assert.match(rupture, /REVOKE ALL ON FUNCTION public\.dec_contrat_rupture_terminale\(\) FROM PUBLIC, anon, authenticated;/);
   assert.match(rupture, /CREATE TRIGGER dec_contrat_rupture_terminale\n\s+BEFORE UPDATE ON public\.contrats_mission\n\s+FOR EACH ROW EXECUTE FUNCTION public\.dec_contrat_rupture_terminale\(\);/);
+});
+
+test('attribution : un contrat rompu n’est jamais réutilisé, rien d’autre ne change dans fn_finaliser_attribution_mission', () => {
+  const brut = read(`supabase/migrations/${RUPTURE}`);
+  const ouverture = 'AS $fn_finaliser_attribution$';
+  const nouveau = brut.slice(brut.indexOf(ouverture) + ouverture.length, brut.indexOf('$fn_finaliser_attribution$;'));
+  assert.match(brut.slice(0, brut.indexOf(ouverture)),
+    /CREATE OR REPLACE FUNCTION public\.fn_finaliser_attribution_mission\(p_mission_id uuid, p_soignant_id uuid, p_choix_contrat text DEFAULT NULL::text\)\nRETURNS jsonb\nLANGUAGE plpgsql\nSECURITY DEFINER\nSET search_path TO 'public'\n$/);
+  const ancien = "     AND statut <> 'ANNULE'\n   ORDER BY cree_le DESC";
+  const remplacement = "     AND statut NOT IN ('ANNULE', 'RUPTURE_SOIGNANT', 'RUPTURE_ETAB')\n   ORDER BY cree_le DESC";
+  // Tant que la re-baseline n'a pas eu lieu, le corps du dump est le corps LIVE : un seul remplacement.
+  const live = corps('fn_finaliser_attribution_mission');
+  assert.ok(live, 'corps lu dans le dump');
+  if (live.includes(ancien)) {
+    assert.equal(live.split(ancien).length, 2, 'réutilisation unique dans le corps LIVE');
+    assert.equal(nouveau, live.replace(ancien, remplacement));
+  } else assert.equal(live, nouveau, 'dump re-baseliné : corps de la migration');
+  assert.match(rupture, /IS DISTINCT FROM 'eac4a3061cd95566b49de8f460fdb848'\n\s+AND [\s\S]*IS DISTINCT FROM '0fdc6af4eaa5c39a32aa2917651da864' THEN/,
+    'préflight : corps LIVE relu ou rejeu');
+  assert.match(rupture, /IS DISTINCT FROM '0fdc6af4eaa5c39a32aa2917651da864' THEN\n\s+RAISE EXCEPTION 'STATUTS_CONTRAT_POSTCONDITION : fn_finaliser_attribution_mission : corps inattendu/,
+    'post-condition : empreinte du nouveau corps');
+  assert.ok(rupture.indexOf('$statuts_contrat_preflight$;') < rupture.indexOf('CREATE OR REPLACE FUNCTION public.fn_finaliser_attribution_mission('));
+  assert.doesNotMatch(rupture, /security_definer_inventory/, 'hors inventaire, comme en production');
 });
 
 test('validation du pool d’urgence : attribution par fn_finaliser_attribution_mission, refus sans écriture, reste inchangé', () => {
@@ -212,7 +243,7 @@ test('validation du pool d’urgence : attribution par fn_finaliser_attribution_
   assert.match(pool, /'e6612d5b3bb4f8e838d2fe7b6d5926e9', '09110a0bc8eb8c8ed39b93d359049a83'/, 'préflight : corps LIVE relu ou rejeu');
 });
 
-test('annulation de candidature : seul changement, le contrat du soignant de la candidature, le plus récent', () => {
+test('annulation de candidature : contrat du soignant de la candidature, garde titulaire, rien d’autre', () => {
   const ouverture = 'AS $fn_annuler_candidature$';
   const brut = read(`supabase/migrations/${ANNULATION}`);
   const nouveau = brut.slice(brut.indexOf(ouverture) + ouverture.length, brut.indexOf('$fn_annuler_candidature$;'));
@@ -230,13 +261,34 @@ test('annulation de candidature : seul changement, le contrat du soignant de la 
   // exigée par tests/node/gardes-null-security-definer.node.mjs pour toute nouvelle migration.
   const ancienneGarde = '  IF v_candidature.soignant_id != v_uid THEN';
   const nouvelleGarde = '  IF v_candidature.soignant_id IS DISTINCT FROM v_uid THEN';
+  // Garde titulaire (revue B8 de #1236, B1) : candidature ACCEPTEE annulable seulement par le titulaire en cours, refus
+  // avant toute écriture (avant le contexte d'annulation, donc avant la branche EN_ATTENTE laissée telle quelle).
+  const ancrage = "  PERFORM set_config('jolene.annulation_soignant_ctx', 'true', true);";
+  const garde = `  -- Candidature acceptée : la mission doit encore être attribuée à ce soignant (ASSIGNEE ou EN_COURS), sinon refus
+  -- avant toute écriture. La ligne est verrouillée jusqu'à la libération plus bas.
+  IF v_candidature.statut = 'ACCEPTEE' THEN
+    PERFORM 1 FROM public.missions
+     WHERE id = v_candidature.mission_id
+       AND soignant_assigne_id = v_candidature.soignant_id
+       AND statut IN ('ASSIGNEE', 'EN_COURS')
+     FOR UPDATE;
+    IF NOT FOUND THEN
+      RETURN jsonb_build_object('success', false, 'error_code', 'STATUT_INVALIDE',
+                                  'error', 'Cette mission ne vous est plus attribuée : la candidature ne peut plus être annulée.');
+    END IF;
+  END IF;
+
+${ancrage}`;
   // Tant que la re-baseline n'a pas eu lieu, le corps du dump est le corps LIVE : la redéfinition n'en diffère que par
-  // ces deux remplacements.
+  // ces trois remplacements.
   const live = corps('fn_annuler_candidature_soignant');
   assert.ok(live, 'corps lu dans le dump');
   if (live.includes(ancienneSelection)) {
-    assert.equal(nouveau, live.replace(ancienneSelection, nouvelleSelection).replace(ancienneGarde, nouvelleGarde));
+    assert.equal(live.split(ancrage).length, 2, 'ancrage unique dans le corps LIVE');
+    assert.equal(nouveau, live.replace(ancienneSelection, nouvelleSelection).replace(ancienneGarde, nouvelleGarde)
+      .replace(ancrage, garde));
   } else assert.equal(live, nouveau, 'dump re-baseliné : corps de la migration');
-  assert.match(annulation, /'de94f91ff48fb57c98bd5e4963560452', 'dfbeda88b24c726d8cb66c980b1bbda5'/, 'préflight : corps LIVE relu ou rejeu');
+  assert.match(annulation, /'de94f91ff48fb57c98bd5e4963560452', 'fe9d0ee952b031e342fe7886cfe71115'/, 'préflight : corps LIVE relu ou rejeu');
   assert.match(annulation, /INSERT INTO private\.security_definer_inventory[\s\S]*'RPC_UTILISATEUR_AUTH_INTERNE', pg_catalog\.md5\(p\.prosrc\)/);
+  assert.match(annulation, /garde titulaire absente/, 'post-condition : garde titulaire vérifiée');
 });

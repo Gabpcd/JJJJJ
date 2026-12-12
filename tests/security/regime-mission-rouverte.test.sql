@@ -50,6 +50,13 @@
 --      le nouveau titulaire annule sa candidature ; seul SON contrat est visé (libéral en attente : RUPTURE_SOIGNANT),
 --      le contrat de l'ancien titulaire (salarié signé, ou ANNULE) n'est pas modifié, et la DPAE_ANNULATION n'est
 --      enfilée que selon le contrat du nouveau titulaire (salarié signé : une fois, sur ce contrat).
+--   Q. candidature acceptée périmée (laissée ACCEPTEE par fn_annuler_mission_soignant) : l'ancien titulaire qui l'annule
+--      est refusé (STATUT_INVALIDE), mission réattribuée ou restée OUVERTE ; titulaire actuel, contrats, candidature
+--      inchangés ; aucune pénalité, action externalisée, audit ni notification ;
+--   P. constat d'une limite documentée : libération annulée par dec_proteger_mission_soignant, régime rétabli mais
+--      confirmation TVA remise à zéro (statut_validation_tva NON_REQUISE) ;
+--   R. réattribution au même soignant après rupture (revue de la PR web #1237) : nouveau contrat en attente de
+--      signatures, signable ; l'ancien reste RUPTURE_SOIGNANT et sa signature est refusée.
 -- ═══════════════════════════════════════════════════════════════════════════
 BEGIN;
 SET LOCAL TIME ZONE 'UTC';
@@ -124,9 +131,17 @@ BEGIN
                   WHERE i.signature = 'fn_annuler_candidature_soignant(uuid,text,text,text)'
                     AND p.oid = 'public.fn_annuler_candidature_soignant(uuid,text,text,text)'::regprocedure
                     AND p.prosecdef AND i.definition_md5 = md5(p.prosrc)
-                    AND p.prosrc ~ 'AND soignant_id = v_candidature\.soignant_id')
+                    AND p.prosrc ~ 'AND soignant_id = v_candidature\.soignant_id'
+                    AND p.prosrc ~ 'AND soignant_assigne_id = v_candidature\.soignant_id')
      OR has_function_privilege('anon', 'public.fn_annuler_candidature_soignant(uuid,text,text,text)'::regprocedure, 'EXECUTE')
   THEN RAISE EXCEPTION 'REGIME_ROUVERTE A6 : fn_annuler_candidature_soignant inattendue'; END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_proc p
+                  WHERE p.oid = 'public.fn_finaliser_attribution_mission(uuid,uuid,text)'::regprocedure AND p.prosecdef
+                    AND p.prosrc ~ 'AND statut NOT IN \(''ANNULE'', ''RUPTURE_SOIGNANT'', ''RUPTURE_ETAB''\)')
+     OR has_function_privilege('authenticated', 'public.fn_finaliser_attribution_mission(uuid,uuid,text)'::regprocedure, 'EXECUTE')
+     OR (SELECT p.prosrc FROM pg_proc p WHERE p.oid = v_rupture) ~ 'soignant_assigne_id'
+  THEN RAISE EXCEPTION 'REGIME_ROUVERTE A7 : contrat rompu encore réutilisable ou signable'; END IF;
 END
 $rr_catalogue$;
 
@@ -614,5 +629,225 @@ BEGIN
   THEN RAISE EXCEPTION 'REGIME_ROUVERTE O8 : candidatures ou missions inattendues'; END IF;
 END
 $rr_deux_contrats_controle$;
+
+-- ── Q. Candidature acceptée périmée : l'ancien titulaire ne peut plus l'annuler ────────────────────────────────────
+-- Revue B8 de la PR #1236 (B1). fn_annuler_mission_soignant laisse la candidature ACCEPTEE (hors périmètre). 26 : le
+-- salarié annule la mission, réattribuée au libéral, puis appelle l'annulation de sa candidature. 27 : même chose sans
+-- réattribution (mission restée OUVERTE). Attendu : refus STATUT_INVALIDE, et rien d'écrit (candidature, mission,
+-- contrats, pénalité, action externalisée, audit, notification).
+INSERT INTO public.missions (id, etablissement_id, intitule, profession_requise, debut_le, fin_le, duree_heures,
+  taux_horaire_base, statut, type_contrat_recherche, est_urgente)
+SELECT pg_temp.rr_id(n), '7e9a0000-0000-4000-8000-000000000001',
+       'Banc régime ' || n, 'SAGE_FEMME', (jour || ' 09:00+02')::timestamptz, (jour || ' 17:00+02')::timestamptz,
+       8, 30, 'OUVERTE', 'TOUS', false
+  FROM (VALUES (26, '2035-07-10'), (27, '2035-07-12'), (28, '2035-07-13')) AS t(n, jour);
+DO $rr_perimee_attribution$
+DECLARE
+  v_r jsonb;
+  v_n int;
+BEGIN
+  FOREACH v_n IN ARRAY ARRAY[26, 27] LOOP
+    v_r := public.fn_finaliser_attribution_mission(pg_temp.rr_id(v_n), pg_temp.rr_id(3), 'SALARIE');
+    IF COALESCE((v_r->>'success')::boolean, false) IS NOT TRUE THEN RAISE EXCEPTION 'REGIME_ROUVERTE Q0 : %', v_r; END IF;
+  END LOOP;
+END
+$rr_perimee_attribution$;
+INSERT INTO public.candidatures (id, mission_id, soignant_id, statut, acceptee_a, type_contrat_choisi)
+VALUES (pg_temp.rr_id(126), pg_temp.rr_id(26), pg_temp.rr_id(3), 'ACCEPTEE', now() - interval '2 days', 'SALARIE'),
+       (pg_temp.rr_id(127), pg_temp.rr_id(27), pg_temp.rr_id(3), 'ACCEPTEE', now() - interval '2 days', 'SALARIE');
+SET LOCAL ROLE authenticated;
+DO $rr_perimee_liberation$
+DECLARE
+  v_r jsonb;
+  v_n int;
+BEGIN
+  PERFORM pg_temp.rr_sous('7e9a0000-0000-4000-8000-000000000003');
+  FOREACH v_n IN ARRAY ARRAY[26, 27] LOOP
+    v_r := public.fn_annuler_mission_soignant(pg_temp.rr_id(v_n), 'Suite régime : candidature périmée');
+    IF COALESCE((v_r->>'success')::boolean, false) IS NOT TRUE THEN RAISE EXCEPTION 'REGIME_ROUVERTE Q1 : %', v_r; END IF;
+  END LOOP;
+  PERFORM pg_temp.rr_sous('');
+END
+$rr_perimee_liberation$;
+RESET ROLE;
+DO $rr_perimee_reattribution$
+DECLARE
+  v_r jsonb;
+BEGIN
+  v_r := public.fn_finaliser_attribution_mission(pg_temp.rr_id(26), pg_temp.rr_id(4), 'LIBERAL');
+  IF COALESCE((v_r->>'success')::boolean, false) IS NOT TRUE THEN RAISE EXCEPTION 'REGIME_ROUVERTE Q2 : %', v_r; END IF;
+END
+$rr_perimee_reattribution$;
+CREATE TEMP TABLE rr_perimee_avant AS SELECT
+  (SELECT jsonb_object_agg(id::text, jsonb_build_object('statut', statut, 'titulaire', soignant_assigne_id,
+            'regime', type_contrat_applique::text)) FROM public.missions WHERE id IN (pg_temp.rr_id(26), pg_temp.rr_id(27))) AS missions,
+  (SELECT jsonb_object_agg(id::text, jsonb_build_object('statut', statut, 'soignant', soignant_id, 'signe_s', signature_soignant,
+            'signe_e', signature_etablissement)) FROM public.contrats_mission
+     WHERE mission_id IN (pg_temp.rr_id(26), pg_temp.rr_id(27))) AS contrats,
+  (SELECT count(*) FROM public.evenements_score_soignant WHERE soignant_id = pg_temp.rr_id(3)) AS score,
+  (SELECT count(*) FROM public.externalisation_actions) AS actions,
+  (SELECT count(*) FROM public.journaux_audit) AS audit,
+  (SELECT count(*) FROM public.notifications) AS notifications;
+SET LOCAL ROLE authenticated;
+DO $rr_perimee_annulation$
+BEGIN
+  PERFORM pg_temp.rr_sous('7e9a0000-0000-4000-8000-000000000003');
+  PERFORM set_config('rr.resultat_Q_26', public.fn_annuler_candidature_soignant(pg_temp.rr_id(126), 'AUTRE',
+    'Suite régime : candidature périmée', NULL)::text, true);
+  PERFORM set_config('rr.resultat_Q_27', public.fn_annuler_candidature_soignant(pg_temp.rr_id(127), 'AUTRE',
+    'Suite régime : candidature périmée', NULL)::text, true);
+  PERFORM pg_temp.rr_sous('');
+END
+$rr_perimee_annulation$;
+RESET ROLE;
+DO $rr_perimee_controle$
+DECLARE
+  v_attendu jsonb := jsonb_build_object('success', false, 'error_code', 'STATUT_INVALIDE',
+    'error', 'Cette mission ne vous est plus attribuée : la candidature ne peut plus être annulée.');
+  v_avant record;
+BEGIN
+  SELECT * INTO v_avant FROM rr_perimee_avant;
+  IF current_setting('rr.resultat_Q_26')::jsonb IS DISTINCT FROM v_attendu
+     OR current_setting('rr.resultat_Q_27')::jsonb IS DISTINCT FROM v_attendu
+  THEN RAISE EXCEPTION 'REGIME_ROUVERTE Q3 : refus attendu : % / %',
+    current_setting('rr.resultat_Q_26'), current_setting('rr.resultat_Q_27'); END IF;
+  -- 26 : le libéral reste titulaire au régime libéral ; 27 : mission restée OUVERTE sans titulaire.
+  IF NOT EXISTS (SELECT 1 FROM public.missions WHERE id = pg_temp.rr_id(26) AND statut = 'ASSIGNEE'
+                   AND soignant_assigne_id = pg_temp.rr_id(4) AND type_contrat_applique::text = 'LIBERAL')
+     OR NOT EXISTS (SELECT 1 FROM public.missions WHERE id = pg_temp.rr_id(27) AND statut = 'OUVERTE'
+                      AND soignant_assigne_id IS NULL AND type_contrat_applique IS NULL)
+     OR (SELECT jsonb_object_agg(id::text, jsonb_build_object('statut', statut, 'titulaire', soignant_assigne_id,
+            'regime', type_contrat_applique::text)) FROM public.missions
+          WHERE id IN (pg_temp.rr_id(26), pg_temp.rr_id(27))) IS DISTINCT FROM v_avant.missions
+  THEN RAISE EXCEPTION 'REGIME_ROUVERTE Q4 : mission modifiée par une candidature périmée'; END IF;
+  -- Contrats : celui du libéral (26) en attente, ceux de l'ancien titulaire ANNULE, tous inchangés.
+  IF (SELECT jsonb_object_agg(id::text, jsonb_build_object('statut', statut, 'soignant', soignant_id, 'signe_s', signature_soignant,
+            'signe_e', signature_etablissement)) FROM public.contrats_mission
+       WHERE mission_id IN (pg_temp.rr_id(26), pg_temp.rr_id(27))) IS DISTINCT FROM v_avant.contrats
+     OR (SELECT statut FROM public.contrats_mission WHERE mission_id = pg_temp.rr_id(26) AND soignant_id = pg_temp.rr_id(4))
+        IS DISTINCT FROM 'EN_ATTENTE_SIGNATURES'
+     OR (SELECT count(*) FROM public.contrats_mission WHERE mission_id IN (pg_temp.rr_id(26), pg_temp.rr_id(27))
+           AND soignant_id = pg_temp.rr_id(3) AND statut = 'ANNULE') <> 2
+  THEN RAISE EXCEPTION 'REGIME_ROUVERTE Q5 : contrat modifié par une candidature périmée'; END IF;
+  IF (SELECT count(*) FROM public.candidatures WHERE id IN (pg_temp.rr_id(126), pg_temp.rr_id(127)) AND statut = 'ACCEPTEE') <> 2
+  THEN RAISE EXCEPTION 'REGIME_ROUVERTE Q6 : candidature périmée modifiée'; END IF;
+  IF (SELECT count(*) FROM public.evenements_score_soignant WHERE soignant_id = pg_temp.rr_id(3)) <> v_avant.score
+     OR (SELECT count(*) FROM public.externalisation_actions) <> v_avant.actions
+     OR (SELECT count(*) FROM public.journaux_audit) <> v_avant.audit
+     OR (SELECT count(*) FROM public.notifications) <> v_avant.notifications
+  THEN RAISE EXCEPTION 'REGIME_ROUVERTE Q7 : pénalité, action, audit ou notification écrits par un refus'; END IF;
+END
+$rr_perimee_controle$;
+
+-- ── P. Limite connue (revue B8 de #1236, remarque 1) : libération annulée par dec_proteger_mission_soignant ──────────
+-- Constat, pas un comportement voulu : le premier point d'accroche vide le régime, dec_proteger_mission_soignant
+-- rétablit le titulaire (ici en contexte jolene.sync_in_progress), trg_05_proteger_validation_tva_mission voit un régime
+-- changé avec titulaire présent et remet la confirmation TVA à zéro ; le second point d'accroche rétablit le régime,
+-- pas l'état TVA. Documenté dans l'en-tête de 20261212120000. Si ce constat change, mettre à jour P et l'en-tête.
+DO $rr_tva_attribution$
+DECLARE
+  v_r jsonb;
+BEGIN
+  v_r := public.fn_finaliser_attribution_mission(pg_temp.rr_id(28), pg_temp.rr_id(4), 'LIBERAL');
+  IF COALESCE((v_r->>'success')::boolean, false) IS NOT TRUE THEN RAISE EXCEPTION 'REGIME_ROUVERTE P0 : %', v_r; END IF;
+END
+$rr_tva_attribution$;
+SELECT set_config('jolene.tva_mission_managed', 'true', true);
+UPDATE public.missions
+   SET nature_tva_prestation = 'SOIN_THERAPEUTIQUE_EXONERE', nature_tva_declaree_par = pg_temp.rr_id(1),
+       nature_tva_declaree_le = now(), nature_tva_confirmee_soignant = 'SOIN_THERAPEUTIQUE_EXONERE',
+       nature_tva_confirmee_par = pg_temp.rr_id(4), nature_tva_confirmee_le = now(), statut_validation_tva = 'CONFIRMEE'
+ WHERE id = pg_temp.rr_id(28);
+SELECT set_config('jolene.tva_mission_managed', 'false', true);
+SELECT set_config('jolene.sync_in_progress', 'true', true);
+UPDATE public.missions SET statut = 'OUVERTE', soignant_assigne_id = NULL, modifie_le = now() WHERE id = pg_temp.rr_id(28);
+SELECT set_config('jolene.sync_in_progress', '', true);
+DO $rr_tva_constat$
+DECLARE
+  v_m record;
+BEGIN
+  SELECT statut::text AS statut, soignant_assigne_id, type_contrat_applique::text AS regime, nature_tva_prestation,
+         nature_tva_confirmee_soignant, nature_tva_confirmee_par, statut_validation_tva
+    INTO v_m FROM public.missions WHERE id = pg_temp.rr_id(28);
+  IF v_m.statut <> 'ASSIGNEE' OR v_m.soignant_assigne_id IS DISTINCT FROM pg_temp.rr_id(4) OR v_m.regime IS DISTINCT FROM 'LIBERAL'
+  THEN RAISE EXCEPTION 'REGIME_ROUVERTE P1 : libération non annulée ou régime non rétabli : %', to_jsonb(v_m); END IF;
+  IF v_m.nature_tva_prestation IS DISTINCT FROM 'SOIN_THERAPEUTIQUE_EXONERE'
+     OR v_m.nature_tva_confirmee_soignant IS NOT NULL OR v_m.nature_tva_confirmee_par IS NOT NULL
+     OR v_m.statut_validation_tva IS DISTINCT FROM 'NON_REQUISE'
+  THEN RAISE EXCEPTION 'REGIME_ROUVERTE P2 : état TVA différent du constat documenté (mettre à jour P et l''en-tête de 20261212120000) : %',
+    to_jsonb(v_m); END IF;
+END
+$rr_tva_constat$;
+
+-- ── R. Réattribution au même soignant après rupture : nouveau contrat, l'ancien reste rompu ─────────────────────────
+-- Revue de la PR web #1237. 29 : le salarié annule sa candidature acceptée (contrat RUPTURE_SOIGNANT, mission OUVERTE),
+-- puis le support lui réattribue la mission (fn_assigner_mission_admin → fn_finaliser_attribution_mission).
+INSERT INTO public.missions (id, etablissement_id, intitule, profession_requise, debut_le, fin_le, duree_heures,
+  taux_horaire_base, statut, type_contrat_recherche, est_urgente)
+VALUES (pg_temp.rr_id(29), '7e9a0000-0000-4000-8000-000000000001', 'Banc régime 29', 'SAGE_FEMME',
+        '2035-07-15 09:00+02', '2035-07-15 17:00+02', 8, 30, 'OUVERTE', 'TOUS', false);
+DO $rr_rupture_attribution$
+DECLARE
+  v_r jsonb;
+BEGIN
+  v_r := public.fn_finaliser_attribution_mission(pg_temp.rr_id(29), pg_temp.rr_id(3), 'SALARIE');
+  IF COALESCE((v_r->>'success')::boolean, false) IS NOT TRUE THEN RAISE EXCEPTION 'REGIME_ROUVERTE R0 : %', v_r; END IF;
+END
+$rr_rupture_attribution$;
+INSERT INTO public.candidatures (id, mission_id, soignant_id, statut, acceptee_a, type_contrat_choisi)
+VALUES (pg_temp.rr_id(129), pg_temp.rr_id(29), pg_temp.rr_id(3), 'ACCEPTEE', now() - interval '2 days', 'SALARIE');
+SET LOCAL ROLE authenticated;
+DO $rr_rupture_annulation$
+DECLARE
+  v_r jsonb;
+BEGIN
+  PERFORM pg_temp.rr_sous('7e9a0000-0000-4000-8000-000000000003');
+  v_r := public.fn_annuler_candidature_soignant(pg_temp.rr_id(129), 'AUTRE', 'Suite régime : réattribution', NULL);
+  IF COALESCE((v_r->>'success')::boolean, false) IS NOT TRUE THEN RAISE EXCEPTION 'REGIME_ROUVERTE R1 : %', v_r; END IF;
+  PERFORM pg_temp.rr_sous('');
+END
+$rr_rupture_annulation$;
+RESET ROLE;
+DO $rr_rupture_reattribution$
+DECLARE
+  v_ancien uuid := (SELECT id FROM public.contrats_mission WHERE mission_id = pg_temp.rr_id(29));
+  v_r jsonb;
+  v_nouveau uuid;
+  v_etat text;
+  v_message text;
+BEGIN
+  IF (SELECT statut FROM public.contrats_mission WHERE id = v_ancien) IS DISTINCT FROM 'RUPTURE_SOIGNANT'
+     OR (SELECT statut::text FROM public.missions WHERE id = pg_temp.rr_id(29)) <> 'OUVERTE'
+  THEN RAISE EXCEPTION 'REGIME_ROUVERTE R2 : rupture non posée'; END IF;
+  v_r := public.fn_finaliser_attribution_mission(pg_temp.rr_id(29), pg_temp.rr_id(3), 'SALARIE');
+  IF COALESCE((v_r->>'success')::boolean, false) IS NOT TRUE THEN RAISE EXCEPTION 'REGIME_ROUVERTE R3 : %', v_r; END IF;
+  v_nouveau := (v_r->>'contrat_id')::uuid;
+  IF v_nouveau IS NULL OR v_nouveau = v_ancien
+     OR (SELECT count(*) FROM public.contrats_mission WHERE mission_id = pg_temp.rr_id(29) AND soignant_id = pg_temp.rr_id(3)) <> 2
+     OR (SELECT statut FROM public.contrats_mission WHERE id = v_nouveau) IS DISTINCT FROM 'EN_ATTENTE_SIGNATURES'
+     OR (SELECT numero_contrat FROM public.contrats_mission WHERE id = v_nouveau) IS DISTINCT FROM v_r->>'contrat_numero'
+     OR (SELECT statut FROM public.contrats_mission WHERE id = v_ancien) IS DISTINCT FROM 'RUPTURE_SOIGNANT'
+     OR NOT EXISTS (SELECT 1 FROM public.missions WHERE id = pg_temp.rr_id(29) AND statut = 'ASSIGNEE'
+                      AND soignant_assigne_id = pg_temp.rr_id(3))
+  THEN RAISE EXCEPTION 'REGIME_ROUVERTE R4 : contrat rompu réutilisé ou nouveau contrat absent : % (ancien %)', v_r, v_ancien; END IF;
+  -- L'ancien contrat reste non signable, même titulaire revenu.
+  BEGIN
+    UPDATE public.contrats_mission SET signature_soignant = true, signature_soignant_le = now(), statut = 'SIGNE_SOIGNANT'
+     WHERE id = v_ancien;
+  EXCEPTION WHEN OTHERS THEN
+    GET STACKED DIAGNOSTICS v_etat = RETURNED_SQLSTATE, v_message = MESSAGE_TEXT;
+  END;
+  IF v_etat IS DISTINCT FROM '23514' OR v_message <> 'Ce contrat ne peut plus être signé.' THEN
+    RAISE EXCEPTION 'REGIME_ROUVERTE R5 : signature du contrat rompu non refusée (% %)', v_etat, v_message;
+  END IF;
+  -- Le nouveau contrat se signe.
+  UPDATE public.contrats_mission SET signature_soignant = true, signature_soignant_le = now(), statut = 'SIGNE_SOIGNANT'
+   WHERE id = v_nouveau;
+  IF (SELECT statut FROM public.contrats_mission WHERE id = v_nouveau) IS DISTINCT FROM 'SIGNE_SOIGNANT'
+     OR (SELECT signature_soignant FROM public.contrats_mission WHERE id = v_ancien)
+     OR (SELECT statut FROM public.contrats_mission WHERE id = v_ancien) IS DISTINCT FROM 'RUPTURE_SOIGNANT'
+  THEN RAISE EXCEPTION 'REGIME_ROUVERTE R6 : nouveau contrat non signable ou ancien modifié'; END IF;
+END
+$rr_rupture_reattribution$;
 
 ROLLBACK;

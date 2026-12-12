@@ -28,6 +28,19 @@
 --     (dec_penalite_annulation, dec_proteger_mission_soignant, trg_coherence_statut_soignant), avant
 --     zzzz_calculer_financier ; couvre la libération posée par un déclencheur et rétablit le régime si la libération
 --     a été annulée.
+-- Limite connue (revue B8 de la PR #1236, remarque 1), non corrigée ici : quand dec_proteger_mission_soignant annule
+-- une libération, le premier point d'accroche a déjà vidé le régime ; trg_05_proteger_validation_tva_mission (UPDATE OF
+-- soignant_assigne_id, trié avant le second point d'accroche) voit alors un régime changé avec un titulaire présent et
+-- remet nature_tva_confirmee_* à NULL et statut_validation_tva à NON_REQUISE, y compris sur une mission libérale. Le
+-- second point d'accroche rétablit le régime, pas l'état TVA. Sans cette migration, l'UPDATE était sans effet.
+-- Déplacer le premier point d'accroche après dec_proteger_mission_soignant laisserait cinq lecteurs du régime
+-- (dec_docs_fin_mission, dec_eligibilite_liberal, dec_mission_plafond_rist, dec_mission_z_finance,
+-- dec_mission_zz_commission, ordre relu dans pg_trigger en production le 12/12/2026) calculer avec le régime périmé
+-- d'une mission libérée : écarté. Atteignable seulement par un UPDATE direct de libération que
+-- dec_proteger_mission_soignant annule : contexte jolene.sync_in_progress, ou appelant que pol_mission_update laisse
+-- passer sans que est_admin_etablissement() soit vrai (compte multi-établissements dont le rôle courant n'est pas
+-- déterministe, relevé par la revue). Les RPC de libération ne passent pas par ce chemin. Le comportement
+-- est consigné par la suite tests/security/regime-mission-rouverte.test.sql (cas P), qui échouera le jour où il change.
 -- Statuts autres que OUVERTE (annulation, absence, ...) : régime conservé, c'est l'historique du contrat de l'ancien
 -- titulaire (indemnité d'annulation, rupture, déclaration annulée).
 --
@@ -126,8 +139,9 @@ BEGIN
                    AND tgname COLLATE "C" < 'zzzz_0_regime_mission_rouverte'))
       OR (prosrc ~ 'NEW\.soignant_assigne_id\s*:=\s*NULL'
           AND NOT tgname COLLATE "C" < 'zzzz_0_regime_mission_rouverte');
-  -- zzzz_calculer_financier lit le régime après le second point d'accroche : il ne se déclenche qu'avec une colonne
-  -- financière dans la liste SET, et lit alors la valeur déjà remise à NULL par le premier.
+  -- zzzz_calculer_financier (UPDATE OF colonnes financières) est trié après le second point d'accroche ('0' < 'c') :
+  -- il lit toujours la valeur finale du régime, celle que le second point d'accroche a posée. Hors de la fenêtre, sans
+  -- dommage.
   v_mal_places := NULLIF(array_to_string(array_remove(string_to_array(v_mal_places, ', '), 'zzzz_calculer_financier'), ', '), '');
   IF v_mal_places IS NOT NULL THEN
     RAISE EXCEPTION 'REGIME_ROUVERTE_POSTCONDITION : déclencheur(s) hors de la fenêtre des deux points d''accroche : %', v_mal_places;

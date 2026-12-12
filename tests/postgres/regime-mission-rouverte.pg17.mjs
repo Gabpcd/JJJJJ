@@ -11,6 +11,9 @@
 //        (RUPTURE_SOIGNANT refusé par contrats_mission_statut_check) ;
 //      * sur une mission à deux contrats (24), l'annulation par le nouveau titulaire vise le contrat de l'ancien et
 //        enfile une DPAE_ANNULATION pour lui (migration 20261212123000 : contrat du soignant qui annule) ;
+//      * sur une mission réattribuée (26), l'ancien titulaire qui annule sa candidature restée ACCEPTEE libère le
+//        titulaire actuel, puis échoue en 23514 (contrat ANNULE) : tout est annulé ; après les migrations, refus
+//        STATUT_INVALIDE avant toute écriture (garde titulaire de 20261212123000) ;
 //   2. les trois migrations, puis la suite SQL tests/security/regime-mission-rouverte.test.sql telle que le staging
 //      l'exécute (BEGIN … ROLLBACK) ;
 //   3. le même constat après : régime NULL sur les trois chemins, montants égaux à ceux de la jumelle, validations du
@@ -119,16 +122,18 @@ INSERT INTO public.missions (id, etablissement_id, intitule, profession_requise,
 SELECT ('7e9b0000-0000-4000-8000-0000000000' || n)::uuid, '${ETAB}', 'Banc régime B ' || n, 'SAGE_FEMME',
   (jour || ' 09:00+02')::timestamptz, (jour || ' 17:00+02')::timestamptz, 8, 30, 'OUVERTE', 'TOUS', n IN (18, 20)
 FROM (VALUES (10, '2035-06-05'), (11, '2035-06-12'), (12, '2035-06-13'), (13, '2035-06-14'), (14, '2035-06-15'),
-             (18, '2035-06-22'), (20, '2035-06-27'), (24, '2035-07-05')) AS t(n, jour);
+             (18, '2035-06-22'), (20, '2035-06-27'), (24, '2035-07-05'), (26, '2035-07-10')) AS t(n, jour);
 SELECT public.fn_finaliser_attribution_mission(('7e9b0000-0000-4000-8000-0000000000' || n)::uuid, '${LIB}', 'LIBERAL')
   FROM unnest(ARRAY[11, 13, 14]) AS n;
 SELECT public.fn_finaliser_attribution_mission('${id(18)}', '${SAL}', 'SALARIE');
 SELECT public.fn_finaliser_attribution_mission('${id(12)}', '${SAL}', 'SALARIE');
 SELECT public.fn_finaliser_attribution_mission('${id(24)}', '${SAL}', 'SALARIE');
+SELECT public.fn_finaliser_attribution_mission('${id(26)}', '${SAL}', 'SALARIE');
 UPDATE public.contrats_mission SET statut = 'SIGNE_COMPLET', signature_soignant = true, signature_soignant_le = now(),
   signature_etablissement = true, signature_etablissement_le = now(), modifie_le = now() WHERE mission_id = '${id(24)}';
 INSERT INTO public.candidatures (id, mission_id, soignant_id, statut, acceptee_a, type_contrat_choisi)
-VALUES ('${id(112)}', '${id(12)}', '${SAL}', 'ACCEPTEE', now() - interval '2 days', 'SALARIE');
+VALUES ('${id(112)}', '${id(12)}', '${SAL}', 'ACCEPTEE', now() - interval '2 days', 'SALARIE'),
+       ('${id(126)}', '${id(26)}', '${SAL}', 'ACCEPTEE', now() - interval '2 days', 'SALARIE');
 SELECT set_config('jolene.admin_seed_override_reason', '', true);
 CREATE TEMP TABLE banc_etats (cle text, etat jsonb);
 GRANT ALL ON banc_etats TO authenticated;
@@ -138,6 +143,7 @@ SELECT public.fn_annuler_mission_soignant('${id(11)}', 'Banc : annulation');
 ${sous(SAL)}
 SELECT public.fn_annuler_mission_soignant('${id(18)}', 'Banc : urgence');
 SELECT public.fn_annuler_mission_soignant('${id(24)}', 'Banc : deux contrats');
+SELECT public.fn_annuler_mission_soignant('${id(26)}', 'Banc : candidature périmée');
 ${capture('annulation_candidature_12', `public.fn_annuler_candidature_soignant('${id(112)}', 'AUTRE', 'Banc : candidature retirée', NULL)`)}
 ${sous(LIB)}
 CREATE TEMP TABLE banc_candidature AS
@@ -169,6 +175,27 @@ INSERT INTO banc_etats SELECT 'deux_contrats_24', jsonb_build_object(
                          AND (a.payload->>'contrat_id')::uuid = c.id),
   'dpae', (SELECT count(*) FROM public.externalisation_actions
             WHERE type_action = 'DPAE_ANNULATION' AND source_id = '${id(124)}'));
+-- Candidature périmée (26) : le salarié a annulé la mission, réattribuée au libéral ; il appelle l'annulation de sa
+-- candidature restée ACCEPTEE.
+SELECT public.fn_finaliser_attribution_mission('${id(26)}', '${LIB}', 'LIBERAL');
+CREATE TEMP TABLE banc_compteurs_26 AS SELECT
+  (SELECT count(*) FROM public.evenements_score_soignant WHERE soignant_id = '${SAL}') AS score,
+  (SELECT count(*) FROM public.externalisation_actions) AS actions,
+  (SELECT count(*) FROM public.journaux_audit) AS audit,
+  (SELECT count(*) FROM public.notifications) AS notifications;
+${sous(SAL)}
+${capture('candidature_perimee_26', `public.fn_annuler_candidature_soignant('${id(126)}', 'AUTRE', 'Banc : candidature périmée', NULL)`)}
+${SERVICE}
+INSERT INTO banc_etats SELECT 'perimee_26', jsonb_build_object(
+  'mission', (SELECT ${ETAT} || jsonb_build_object('titulaire_lib', soignant_assigne_id = '${LIB}') FROM public.missions WHERE id = '${id(26)}'),
+  'candidature', (SELECT statut FROM public.candidatures WHERE id = '${id(126)}'),
+  'contrat_lib', (SELECT statut FROM public.contrats_mission WHERE mission_id = '${id(26)}' AND soignant_id = '${LIB}'),
+  'contrat_sal', (SELECT statut FROM public.contrats_mission WHERE mission_id = '${id(26)}' AND soignant_id = '${SAL}'),
+  'ecritures', (SELECT jsonb_build_object(
+     'score', (SELECT count(*) FROM public.evenements_score_soignant WHERE soignant_id = '${SAL}') - b.score,
+     'actions', (SELECT count(*) FROM public.externalisation_actions) - b.actions,
+     'audit', (SELECT count(*) FROM public.journaux_audit) - b.audit,
+     'notifications', (SELECT count(*) FROM public.notifications) - b.notifications) FROM banc_compteurs_26 b));
 GRANT SELECT ON banc_candidature TO authenticated;
 ${sous(ETAB)}
 ${capture('validation_urgence', `public.fn_etab_valider_acceptation_urgence((SELECT (r->>'candidature_id')::uuid FROM banc_candidature WHERE n = 18), 'VALIDER', NULL)`)}
@@ -183,9 +210,10 @@ SELECT jsonb_object_agg(cle, etat) AS etats FROM banc_etats;`;
  */
 export const CREATIONS = [
   { schema: 'public', nom: 'dec_reinitialiser_regime_mission_rouverte', avant: null, apres: '74bc8c3f6a5a7202faee83e58baacaac' },
-  { schema: 'public', nom: 'dec_contrat_rupture_terminale', avant: null, apres: '7a313d30a85ae2d185c163d4b949a71b' },
+  { schema: 'public', nom: 'dec_contrat_rupture_terminale', avant: null, apres: 'e331088ab42af40e6dc2a4413527ff12' },
+  { schema: 'public', nom: 'fn_finaliser_attribution_mission', avant: 'eac4a3061cd95566b49de8f460fdb848', apres: '0fdc6af4eaa5c39a32aa2917651da864' },
   { schema: 'public', nom: 'fn_etab_valider_acceptation_urgence', avant: 'e6612d5b3bb4f8e838d2fe7b6d5926e9', apres: '09110a0bc8eb8c8ed39b93d359049a83' },
-  { schema: 'public', nom: 'fn_annuler_candidature_soignant', avant: 'de94f91ff48fb57c98bd5e4963560452', apres: 'dfbeda88b24c726d8cb66c980b1bbda5' },
+  { schema: 'public', nom: 'fn_annuler_candidature_soignant', avant: 'de94f91ff48fb57c98bd5e4963560452', apres: 'fe9d0ee952b031e342fe7886cfe71115' },
 ];
 
 test('dump épinglé AVANT les migrations ; dump courant AVANT ou APRÈS (sans base)', () => {
@@ -201,7 +229,16 @@ test('dump épinglé AVANT les migrations ; dump courant AVANT ou APRÈS (sans b
   assert.ok(['AVANT', 'APRES'].includes(courant.etat), `dump courant incohérent avec les migrations : ${JSON.stringify(courant.fonctions)}`);
 });
 
-test('réouverture et réattribution d\'une mission : constat sur le LIVE, corrigé par les migrations', { timeout: 900_000 }, async () => {
+// Mission 26 après le refus (ou l'échec) de l'annulation par l'ancien titulaire : le libéral reste titulaire, au régime
+// libéral, son contrat en attente ; le contrat de l'ancien reste ANNULE ; candidature restée ACCEPTEE ; aucune pénalité,
+// action externalisée, ligne d'audit ni notification.
+const perimee = e => ({ ...e.perimee_26,
+  mission: [e.perimee_26.mission.statut, e.perimee_26.mission.titulaire_lib, e.perimee_26.mission.regime] });
+const PERIMEE_INCHANGEE = { mission: ['ASSIGNEE', true, 'LIBERAL'], candidature: 'ACCEPTEE',
+  contrat_lib: 'EN_ATTENTE_SIGNATURES', contrat_sal: 'ANNULE',
+  ecritures: { score: 0, actions: 0, audit: 0, notifications: 0 } };
+
+test('réouverture et réattribution d\'une mission : constat sur le LIVE, corrigé par les migrations',{ timeout: 900_000 }, async () => {
   const m = await moteur();
   const executer = m.executer;
   const avant = racineAvant(DUMP_AVANT_REGIME_ROUVERTE);
@@ -247,6 +284,11 @@ test('réouverture et réattribution d\'une mission : constat sur le LIVE, corri
     assert.deepEqual(e1.deux_contrats_24, { contrats: 2, ancien_statut_avant: 'SIGNE_COMPLET', ancien_modifie: false,
       nouveau_statut: 'ANNULE', dpae_sur_ancien: 1, dpae: 1 },
     'constat non reproduit : contrat de l\'ancien titulaire visé par l\'annulation du nouveau');
+    // Candidature périmée (26) : sur le corps LIVE, l'ancien titulaire libère le titulaire actuel, puis l'écriture de
+    // RUPTURE_SOIGNANT sur un contrat ANNULE échoue (23514) et annule tout. Avec 121000 et la sélection de 123000
+    // seules, cet appel réussissait (revue B8 de #1236, B1) : seule la garde titulaire l'arrête.
+    assert.equal(e1.candidature_perimee_26.code, '23514', `constat non reproduit : ${JSON.stringify(e1.candidature_perimee_26)}`);
+    assert.deepEqual(perimee(e1), PERIMEE_INCHANGEE, 'candidature périmée : état modifié malgré l\'échec');
 
     // 2. Migrations, puis la suite du staging telle quelle.
     for (const migration of MIGRATIONS) await executer(readFileSync(join(RACINE, migration), 'utf8'));
@@ -279,6 +321,10 @@ test('réouverture et réattribution d\'une mission : constat sur le LIVE, corri
     assert.equal(e2.annulation_candidature_24.resultat?.success, true, JSON.stringify(e2.annulation_candidature_24));
     assert.deepEqual(e2.deux_contrats_24, { contrats: 2, ancien_statut_avant: 'SIGNE_COMPLET', ancien_modifie: false,
       nouveau_statut: 'RUPTURE_SOIGNANT', dpae_sur_ancien: 0, dpae: 0 }, 'deux contrats : seul celui du soignant qui annule');
+    assert.deepEqual(e2.candidature_perimee_26.resultat, { success: false, error_code: 'STATUT_INVALIDE',
+      error: 'Cette mission ne vous est plus attribuée : la candidature ne peut plus être annulée.' },
+    `candidature périmée : refus attendu : ${JSON.stringify(e2.candidature_perimee_26)}`);
+    assert.deepEqual(perimee(e2), PERIMEE_INCHANGEE, 'candidature périmée : rien ne doit être écrit');
 
     const [residus] = await executer(`SELECT
       (SELECT count(*)::int FROM auth.users WHERE id::text LIKE '7e9_0000-%') AS comptes,
