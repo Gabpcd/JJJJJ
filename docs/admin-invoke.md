@@ -56,10 +56,10 @@ Chaque invocation génère un `request_id` (UUID v4) propagé dans :
 ## Auth (3 couches)
 
 1. **JWT valide** (verify_jwt=true dans config.toml)
-2. **Admin Jolene** (raw_app_meta_data.role = 'ADMIN_PLATEFORME', pas banni, email confirmé)
+2. **Admin Jolene** (raw_app_meta_data.role = 'ADMIN_PLATEFORME', pas banni, email confirmé, puis le contrôle partagé `verifyAdminOrServiceRole` : ligne `equipe_admin` active à accès complet)
 3. **X-Admin-Confirm header** : `SHA256(user_id + ":" + minute_window + ":" + ADMIN_INVOKE_SALT)`
    - Valide la minute courante ET la minute précédente (tolérance horloge)
-   - Salt en env var `ADMIN_INVOKE_SALT`
+   - Salt en env var `ADMIN_INVOKE_SALT`, obligatoire : sans lui la fonction refuse l'appel (500), il n'existe aucune valeur de repli
 
 ## Rate limit
 

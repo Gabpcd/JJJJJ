@@ -206,6 +206,40 @@ const ALWAYS_SEND_TRANSACTIONAL_TYPES = new Set([
   'DPAE_DECLAREE_SOIGNANT', 'DPAE_ANNULATION_RAPPEL',
 ]);
 
+// Types fermés par défaut. Un type absent des deux listes ci-dessous n'est
+// accepté que d'un appel de service (autres Edge, crons, fonctions SQL), jamais
+// d'un jeton d'utilisateur. Ouvrir un type = l'ajouter ici, avec son appelant.
+// Garde : tests/admin/security/send-email-types-reserves-service.test.ts.
+//
+// Types demandés par les écrans de l'application (web et Android embarqué),
+// pour tout utilisateur connecté ; la cible reste contrôlée plus bas.
+const TYPES_OUVERTS_AUX_CLIENTS = new Set([
+  'MISSION_ACCEPTEE_SOIGNANT', 'MISSION_ACCEPTEE_ETABLISSEMENT',
+  'MISSION_TERMINEE', 'CONTRAT_SIGNE', 'CONTRAT_TRAVAIL_DEPOSE',
+  'PAIEMENT_SOIGNANT_DECLARE', 'MISSION_PROPOSEE', 'MISSION_URGENTE',
+]);
+
+// Types demandés par les pages d'administration : administrateur plateforme
+// vérifié (verifyAdminOrServiceRole, plus haut) ou appel de service.
+const TYPES_OUVERTS_ADMIN = new Set([
+  'ADMIN_BROADCAST', 'RAPPEL_FACTURE', 'RAPPEL_DOCUMENTS',
+  // Envoi d'essai d'un modèle à soi-même (page des modèles d'e-mail).
+  'BIENVENUE_SOIGNANT', 'BIENVENUE_ETABLISSEMENT', 'FACTURE_EMISE', 'EVALUATION_RECUE',
+]);
+
+// Lien de bouton construit à partir d'un chemin fourni : seul un chemin
+// relatif du site est retenu, sinon le chemin par défaut.
+function lienDuSite(chemin: unknown, parDefaut: string): string {
+  const valeur = typeof chemin === 'string' ? chemin : '';
+  const sur = /^\/(?![\/\\])[A-Za-z0-9\/_\-.~?=&%]*$/.test(valeur) ? valeur : parDefaut;
+  return escapeHtml(`${APP_URL}${sur}`);
+}
+
+// Segment d'URL issu d'un identifiant fourni.
+function segment(valeur: unknown): string {
+  return escapeHtml(encodeURIComponent(String(valeur ?? '')));
+}
+
 interface TemplateResult { subject: string; html: string; hasAttachment?: boolean }
 
 function renderTemplate(type: string, rawData: Record<string, unknown>): TemplateResult | null {
@@ -290,7 +324,7 @@ function renderTemplate(type: string, rawData: Record<string, unknown>): Templat
             <span style="color:#334155;">💰 ${data.taux_horaire} €/h</span>
           `)}
           <p style="color:#334155;">⚠️ Pensez à <strong>signer votre contrat</strong> dans l'app avant le début de la mission.</p>
-          ${BUTTON('Voir la mission →', `${APP_URL}/soignant/missions/${data.mission_id || ''}`)}
+          ${BUTTON('Voir la mission →', `${APP_URL}/soignant/missions/${segment(rawData.mission_id)}`)}
           ${SECURITY_NOTE}
         `),
       };
@@ -307,7 +341,7 @@ function renderTemplate(type: string, rawData: Record<string, unknown>): Templat
             <span style="color:#334155;">📅 ${data.date}</span>
           `)}
           <p style="color:#334155;">Un contrat sera généré automatiquement. Vous recevrez un email pour le signer.</p>
-          ${BUTTON('Voir la mission →', `${APP_URL}/etablissement/missions/${data.mission_id || ''}`)}
+          ${BUTTON('Voir la mission →', `${APP_URL}/etablissement/missions/${segment(rawData.mission_id)}`)}
           ${SECURITY_NOTE}
         `),
       };
@@ -333,7 +367,7 @@ function renderTemplate(type: string, rawData: Record<string, unknown>): Templat
           <p style="color:#334155;">Bonjour ${data.prenom || ''},</p>
           <p style="color:#334155;">Le contrat pour la mission <strong>"${data.mission}"</strong> est désormais signé par les deux parties.</p>
           ${INFO_BOX('Le soignant peut maintenant pointer son arrivée le jour de la mission.')}
-          ${BUTTON('Voir le contrat →', `${APP_URL}/contrat/${data.contrat_id}`)}
+          ${BUTTON('Voir le contrat →', `${APP_URL}/contrat/${segment(rawData.contrat_id)}`)}
           ${SECURITY_NOTE}
         `),
       };
@@ -394,7 +428,7 @@ function renderTemplate(type: string, rawData: Record<string, unknown>): Templat
           `)}
           ${BUTTON('Consulter le document →', data.famille_document === 'HONORAIRES'
             ? `${APP_URL}/etablissement/facturation`
-            : `${APP_URL}/etablissement/facturation/${data.facture_id || ''}`)}
+            : `${APP_URL}/etablissement/facturation/${segment(rawData.facture_id)}`)}
           ${SECURITY_NOTE}
         `),
       };
@@ -455,7 +489,7 @@ function renderTemplate(type: string, rawData: Record<string, unknown>): Templat
           <p style="color:#334155;">Bonjour,</p>
           ${aSoldeCommissionEmail(data) ? `<p style="color:#334155;">La facture <strong>${data.numero}</strong> est toujours en attente de paiement.</p>${CARD_BOX(montantsCommissionEmail(data))}` : `<p style="color:#334155;">La facture <strong>${data.numero}</strong> d'un montant de <strong>${data.montant_ttc} € TTC</strong> est toujours en attente de paiement.</p>`}
           ${INFO_BOX(`Échéance : <strong>${data.date_echeance}</strong>`)}
-          ${BUTTON('Consulter et payer →', `${APP_URL}/etablissement/facturation/${data.facture_id || ''}`)}
+          ${BUTTON('Consulter et payer →', `${APP_URL}/etablissement/facturation/${segment(rawData.facture_id)}`)}
           ${SECURITY_NOTE}
         `),
       };
@@ -523,7 +557,7 @@ function renderTemplate(type: string, rawData: Record<string, unknown>): Templat
             <span style="color:#334155;">💰 ${data.taux_horaire} €/h</span>
           `)}
           ${INFO_BOX('<strong style="color:#0F172A;">⏰ Place limitée</strong> — le premier soignant qui accepte remporte la mission.')}
-          ${BUTTON('Voir la mission →', `${APP_URL}/soignant/missions/${data.mission_id || ''}`)}
+          ${BUTTON('Voir la mission →', `${APP_URL}/soignant/missions/${segment(rawData.mission_id)}`)}
           ${SECURITY_NOTE}
         `),
       };
@@ -1003,7 +1037,7 @@ function renderTemplate(type: string, rawData: Record<string, unknown>): Templat
             <strong style="color:#0F172A;">Date paiement déclarée :</strong> ${data.date_paiement_fr || data.date_paiement || '—'}
           `)}
           ${INFO_BOX(`⚠️ <strong>Action requise</strong> : connectez-vous pour confirmer que vous avez bien reçu ce paiement sur votre compte bancaire. En cas de désaccord, vous pouvez ouvrir une contestation.`)}
-          ${BUTTON('Confirmer la réception dans mon espace Jolene', `${APP_URL}${data.deep_link || '/soignant/mes-gains'}`)}
+          ${BUTTON('Confirmer la réception dans mon espace Jolene', lienDuSite(rawData.deep_link, '/soignant/mes-gains'))}
           <p style="font-size:12px;color:#94A3B8;margin-top:16px;">
             Cette déclaration a été faite par l'établissement sous attestation sur l'honneur (URSSAF + Code pénal art. 441-1).
             Vous avez 30 jours pour confirmer ou contester.
@@ -1166,7 +1200,7 @@ function renderTemplate(type: string, rawData: Record<string, unknown>): Templat
           <p style="color:#334155;">Bonjour ${data.prenom || ''},</p>
           <p style="color:#334155;">Votre établissement <strong>${data.nom_etablissement || ''}</strong> a déposé votre contrat de travail pour la mission <strong>${data.intitule_mission || 'à venir'}</strong>${data.date_debut ? ` qui débute le <strong>${data.date_debut}</strong>` : ''}.</p>
           ${INFO_BOX(`Vous pouvez télécharger votre contrat depuis le détail de la mission sur la plateforme Jolene.`)}
-          ${BUTTON('Accéder à ma mission →', `${APP_URL}/soignant/missions/${data.mission_id || ''}`)}
+          ${BUTTON('Accéder à ma mission →', `${APP_URL}/soignant/missions/${segment(rawData.mission_id)}`)}
         `),
       };
 
@@ -1752,6 +1786,23 @@ Deno.serve(async (req) => {
     if (!ALLOWED_TYPES.has(type)) {
       return new Response(JSON.stringify({ error: 'Type inconnu' }), {
         status: 400,
+        headers: { ...corsHeaders(req), 'Content-Type': 'application/json' },
+      });
+    }
+
+    // Fermé par défaut, avant toute lecture du destinataire : un jeton
+    // d'utilisateur ne demande qu'un type ouvert à son rôle (listes plus haut).
+    // isPlatformAdmin a déjà été confirmé par verifyAdminOrServiceRole.
+    const typeOuvert = isServiceRole
+      || TYPES_OUVERTS_AUX_CLIENTS.has(type)
+      || (isPlatformAdmin && TYPES_OUVERTS_ADMIN.has(type));
+    if (!typeOuvert) {
+      console.warn('[send-email] type réservé au service refusé', type);
+      return new Response(JSON.stringify({
+        error: `Type ${type} réservé aux envois du serveur (send-email : TYPES_OUVERTS_AUX_CLIENTS, TYPES_OUVERTS_ADMIN)`,
+        code: 'TYPE_RESERVE_SERVICE',
+      }), {
+        status: 403,
         headers: { ...corsHeaders(req), 'Content-Type': 'application/json' },
       });
     }

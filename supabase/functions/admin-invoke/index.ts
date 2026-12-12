@@ -3,8 +3,11 @@
  *
  * AUTH : 3 couches cumulatives
  * 1. verify_jwt = true (config.toml)
- * 2. JWT doit correspondre à un admin Jolene validé
+ * 2. JWT doit correspondre à un admin Jolene validé : rôle ADMIN_PLATEFORME, puis
+ *    le contrôle partagé verifyAdminOrServiceRole (e-mail confirmé, equipe_admin
+ *    actif à accès complet), le même que celui des cibles appelées
  * 3. X-Admin-Confirm = SHA256(user_id:minute:ADMIN_INVOKE_SALT) — timing-safe comparison
+ *    Le sel est obligatoire : sans ADMIN_INVOKE_SALT, la fonction refuse l'appel (500).
  *
  * ALLOWLIST stricte, hardcodée. Étendue en mode dev via SUPABASE_ENV=dev.
  * RATE LIMIT : 20/admin/h, 100 global/h — advisory lock anti-race-condition.
@@ -16,6 +19,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2';
 import { maskSensitive } from '../_shared/mask-sensitive.ts';
 import { corsHeaders, preflightResponse } from '../_shared/cors.ts';
 import { cibleExigeUnJeton, clePublique, cleSecrete, enTetesAppelService } from '../_shared/cles-supabase.ts';
+import { verifyAdminOrServiceRole } from '../_shared/appel-service.ts';
 
 /* ── Allowlist (A4: env-aware) ── */
 const ALLOWED_FUNCTIONS_PROD = [
@@ -83,7 +87,7 @@ Deno.serve(async (req) => {
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
   const serviceRoleKey = cleSecrete();
-  const adminInvokeSalt = Deno.env.get('ADMIN_INVOKE_SALT') || 'jolene-ops-default-salt-change-me';
+  const adminInvokeSalt = Deno.env.get('ADMIN_INVOKE_SALT') || '';
 
   const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
 
@@ -111,10 +115,29 @@ Deno.serve(async (req) => {
       console.warn(`[admin-invoke][${requestId}] Non-admin attempt by ${userEmail}`);
       return json(req, { error: 'Accès réservé aux administrateurs Jolene', request_id: requestId }, 403);
     }
+    // La cible reçoit la clé de service : ce relais ne doit rien lui demander
+    // qu'un appel direct de l'administrateur n'obtiendrait pas.
+    const controleAdmin = await verifyAdminOrServiceRole(req);
+    if (!controleAdmin.ok) {
+      console.warn(`[admin-invoke][${requestId}] Contrôle administrateur refusé`);
+      return json(req, { error: controleAdmin.error, request_id: requestId }, controleAdmin.status);
+    }
+    if (controleAdmin.isServiceRole || controleAdmin.userId !== userId) {
+      return json(req, { error: 'Accès réservé aux administrateurs Jolene', request_id: requestId }, 403);
+    }
 
     const isTestAdmin = userMeta.is_test_admin === true;
 
     // ── Auth layer 3: X-Admin-Confirm (V5: timing-safe) ──
+    // Sans sel configuré, cette couche ne protégerait rien : refus net, jamais
+    // de valeur de repli (docs/admin-invoke.md).
+    if (!adminInvokeSalt) {
+      console.error(`[admin-invoke][${requestId}] ADMIN_INVOKE_SALT absent : appel refusé`);
+      return json(req, {
+        error: 'Configuration serveur incomplète : ADMIN_INVOKE_SALT absent (docs/admin-invoke.md)',
+        request_id: requestId,
+      }, 500);
+    }
     const confirmHeader = req.headers.get('X-Admin-Confirm') || '';
     const currentMinute = Math.floor(Date.now() / 60000);
     const expectedCurrent = await sha256(`${userId}:${currentMinute}:${adminInvokeSalt}`);

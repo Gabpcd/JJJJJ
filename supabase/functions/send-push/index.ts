@@ -81,6 +81,17 @@ const ALLOWED_DATA_KEYS = new Set([
 const IDEMPOTENCY_KEY_PATTERN =
   /^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$/;
 
+// Repli e-mail (NOTIFICATION_PUSH_FALLBACK) d'un envoi demandé par un jeton
+// d'utilisateur : send-email ferme ce type aux utilisateurs, ce relais ne
+// l'envoie donc qu'avec un texte tenu ici, celui des écrans qui appellent
+// send-push (src/pages/PoolUrgenceEtablissement.tsx, inchangé depuis Android
+// 1.0.8). Tout autre texte garde sa notification push, sans repli e-mail.
+// Garde : tests/admin/security/send-push-repli-email.test.ts.
+const TEXTES_REPLI_EMAIL_CLIENTS: ReadonlyArray<Readonly<{ titre: string; corps: string }>> = Object.freeze([
+  Object.freeze({ titre: '🚨 Mission urgente disponible', corps: 'Un établissement a besoin de vous en urgence.' }),
+  Object.freeze({ titre: '🚨 Mission urgente', corps: 'Remplacement urgent disponible.' }),
+]);
+
 async function sha256Hex(value: string): Promise<string> {
   const digest = await crypto.subtle.digest(
     'SHA-256',
@@ -846,6 +857,25 @@ Deno.serve(async (req) => {
 
     // Tous les tokens étaient invalides/expirés : fallback email avec sa
     // propre clé Resend, puis acquittement du dispatch push.
+    const texteRepli = auth.isServiceRole
+      ? { titre, corps }
+      : TEXTES_REPLI_EMAIL_CLIENTS.find((t) => t.titre === titre && t.corps === corps) ?? null;
+    if (!texteRepli) {
+      try {
+        await finalizeIdempotency('ERREUR', null, 'Repli e-mail refusé : texte non tenu par le serveur');
+      } catch (finalizationError) {
+        console.error('[send-push] finalisation repli refusé impossible', finalizationError);
+      }
+      console.warn('[send-push] repli e-mail refusé pour un texte fourni par un utilisateur');
+      return jsonResponse(req, {
+        success: false,
+        error: 'Push non livré ; repli e-mail réservé aux textes du serveur (send-push : TEXTES_REPLI_EMAIL_CLIENTS)',
+        code: 'REPLI_EMAIL_TEXTE_RESERVE',
+        sent: 0,
+        total: totalTokens,
+        email_fallback: false,
+      }, 403);
+    }
     const fallbackIdempotencyKey = `push-fallback.${requestFingerprint}`;
     let fallbackResponse: Response;
     let fallbackData: Record<string, any> | null;
@@ -859,7 +889,7 @@ Deno.serve(async (req) => {
             type: "NOTIFICATION_PUSH_FALLBACK",
             destinataire_id,
             idempotency_key: fallbackIdempotencyKey,
-            data: { titre, corps: corps || "", ...(lien ? { lien } : {}) },
+            data: { titre: texteRepli.titre, corps: texteRepli.corps || "", ...(lien ? { lien } : {}) },
           }),
         },
       );
