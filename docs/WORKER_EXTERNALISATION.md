@@ -167,6 +167,56 @@ https://www.net-entreprises.fr/declaration-prealable-embauche/.
 
 Option B future : API tiers déclarant URSSAF directe (Sprint 5+).
 
+#### Verrou du rappel (12/12/2026) — ne part pas tant qu'il n'est pas validé
+
+**Ce qui est verrouillé.** Toute action `DPAE_ANNULATION`, quel que soit l'écrivain
+(`fn_annuler_mission_etab`, `fn_annuler_candidature_soignant`,
+`fn_declarer_empechement_imperieux`, `fn_annuler_mission_complete`), est créée au statut
+`CANCELLED` tant que `parametres_systeme.dpae_annulation_rappel_actif` ne vaut pas 1
+(défaut 0 ; paramètre absent ou illisible : verrouillé). Déclencheur BEFORE INSERT
+`dec_verrou_rappel_dpae_annulation` (migration
+`20261212130500_verrou_rappel_dpae_annulation.sql`) : `traite_le` posé, motif
+`DPAE_ANNULATION_RAPPEL_VERROUILLE` dans `derniere_erreur` et `resultat`. Le worker ne prend
+jamais une action `CANCELLED`, l'administration ne peut pas la relancer, la transaction
+d'annulation n'est jamais interrompue. Aucun e-mail ni notification push de rappel ne part.
+
+**Pourquoi.** Jusqu'au 12/12/2026, aucun rappel n'était jamais parti : l'Edge exige un
+contrat au statut `RUPTURE_ETAB`, que `dec_proteger_signature_contrat` remettait à
+`SIGNE_COMPLET` sur tout contrat signé des deux côtés. La migration
+`20261212131000_rupture_contrat_signe_enregistree.sql` fait tenir la rupture : sans verrou,
+l'annulation par l'établissement d'un contrat salarié signé (CDD, CDDU, VACATION) enverrait
+pour la première fois le rappel ci-dessous à l'établissement, sans condition sur la DPAE
+déclarée. Ce texte expose une démarche et un délai à un utilisateur : HARD STOP n°4. Le dépôt
+ne contient aucune source primaire du délai « 48 heures » (seules mentions : ce document, le
+payload `echeance_legale_h: 48` des fonctions SQL et l'Edge).
+
+**Texte exact qui partirait** (canal, destinataire : le compte établissement du contrat) :
+
+- e-mail `DPAE_ANNULATION_RAPPEL` (`supabase/functions/send-email/index.ts`, l. 1550-1564 ;
+  type transactionnel toujours envoyé, l. 185 et 206) :
+  - objet : « Action requise — annuler la DPAE du contrat {numero_contrat} » ;
+  - titre : « Annulation DPAE à effectuer » ;
+  - « Le contrat {numero_contrat} a été annulé. » ;
+  - encadré : « Type : {type_contrat} », « DPAE : {dpae_numero, ou —} », « Délai : 48 heures » ;
+  - encadré : « Effectuez l’annulation sur Net-Entreprises et conservez la preuve dans votre dossier. » ;
+  - bouton « Ouvrir Net-Entreprises → » vers https://www.net-entreprises.fr/declaration-prealable-embauche/ ;
+- notification push (`supabase/functions/process-externalisation-actions/index.ts`,
+  l. 849-862) : titre « ⚠️ Annulation DPAE à effectuer », corps « Contrat {numero_contrat}
+  annulé. Annulez la DPAE sur Net-Entreprises sous 48h. », lien `/contrat/{contrat_id}`.
+
+**À valider par la fondatrice avant de passer le paramètre à 1.**
+
+1. Le texte de l'e-mail et de la notification, et le fondement du délai annoncé (source
+   primaire à citer, ou retrait du délai).
+2. La condition d'envoi : aujourd'hui `fn_annuler_mission_etab` enfile l'action pour tout
+   contrat salarié signé, que la DPAE ait été déclarée ou non (`fn_declarer_empechement_imperieux`
+   exige `dpae_effectuee` ou `dpae_numero`).
+3. Le statut d'un contrat signé après un empêchement impérieux (resté `SIGNE_COMPLET` : l'Edge
+   refuse son action).
+
+Activation : passer le paramètre à 1 ; seules les actions créées ensuite partent, les actions
+verrouillées restent `CANCELLED`.
+
 ### `AVOIR_PDF_GENERATION`
 
 Payload :
