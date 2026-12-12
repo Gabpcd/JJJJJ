@@ -4,8 +4,8 @@
 --   20261212130000_pointage_contrat_du_titulaire : fn_pointer_arrivee et fn_scanner_code_pointage
 --     exigent le contrat SIGNE_COMPLET du titulaire actuel, avec leurs messages d'erreur d'origine ;
 --   20261212130500_verrou_rappel_dpae_annulation : toute action DPAE_ANNULATION ou DPAE_ANNULATION_NOTIF
---     insérée avec un autre statut que CANCELLED ou DONE est créée CANCELLED tant que
---     parametres_systeme.dpae_annulation_rappel_actif ne vaut pas 1 ;
+--     insérée avec un autre statut que CANCELLED ou DONE est créée CANCELLED, sans condition (aucun
+--     paramètre : lever le verrou demande une migration) ;
 --   20261212131000_rupture_contrat_signe_enregistree : dec_proteger_signature_contrat ne recalcule
 --     plus le statut quand le serveur écrit ANNULE, RUPTURE_SOIGNANT ou RUPTURE_ETAB ;
 --     fn_annuler_candidature_soignant lit le contrat avant de libérer la mission ;
@@ -25,14 +25,16 @@
 --      fn_annuler_candidature_soignant lit le contrat avant la libération ; seule politique UPDATE
 --      permissive de contrats_mission : administrateur plateforme ;
 --   E. l'établissement annule une mission au contrat signé : RUPTURE_ETAB enregistré, tenu après un
---      UPDATE ultérieur du contrat et de la mission ; paramètre à 0 : DPAE_ANNULATION créée CANCELLED
+--      UPDATE ultérieur du contrat et de la mission ; DPAE_ANNULATION créée CANCELLED
 --      avec le motif du verrou, rien à traiter pour le worker (statu quo d'envoi) ;
---   W. paramètre à 0, insertions directes (écrivain futur) : DPAE_ANNULATION_NOTIF PENDING ou
+--   W. insertions directes (écrivain futur) : DPAE_ANNULATION_NOTIF PENDING ou
 --      PROCESSING, DPAE_ANNULATION ERROR ou PENDING_AIFE créées CANCELLED avec le motif ; DONE et
 --      CANCELLED laissés tels quels ; un autre type d'action n'est pas touché ;
---   V. paramètre à 1 : la même annulation crée une DPAE_ANNULATION PENDING, sur un contrat CDD
---      RUPTURE_ETAB de la mission (conditions de l'Edge dispatchDpaeAnnulation réunies) ; une
---      DPAE_ANNULATION_NOTIF PENDING ou une DPAE_ANNULATION ERROR insérée garde son statut ;
+--   V. verrou inconditionnel : même avec une ligne parametres_systeme dpae_annulation_rappel_actif = 1
+--      (ancien interrupteur, retiré), la même annulation, sur un contrat CDD RUPTURE_ETAB de la mission
+--      (conditions de l'Edge dispatchDpaeAnnulation réunies), crée la DPAE_ANNULATION CANCELLED avec le
+--      motif ; une DPAE_ANNULATION_NOTIF PENDING ou une DPAE_ANNULATION ERROR insérée aussi : une
+--      réintroduction d'un interrupteur casse ce cas ;
 --   D. « Mes DPAE » du soignant : ses contrats signés des deux côtés puis rompus (RUPTURE_ETAB, avec
 --      le numéro de DPAE ; RUPTURE_SOIGNANT) ou annulés (ANNULE) restent listés, avec leur statut ;
 --      un contrat annulé sans double signature n'est pas listé ;
@@ -138,7 +140,8 @@ BEGIN
      OR NOT EXISTS (SELECT 1 FROM pg_trigger t
                      WHERE t.tgrelid = 'public.externalisation_actions'::regclass AND NOT t.tgisinternal
                        AND t.tgname = 'dec_verrou_rappel_dpae_annulation' AND t.tgenabled = 'O')
-     OR NOT EXISTS (SELECT 1 FROM public.parametres_systeme WHERE cle = 'dpae_annulation_rappel_actif')
+     OR (SELECT md5(prosrc) FROM pg_proc WHERE oid = to_regprocedure('public.dec_verrou_rappel_dpae_annulation()'))
+        IS DISTINCT FROM '84eaf07cad2888fe174907c7b123d73e'
      OR pg_get_triggerdef((SELECT t.oid FROM pg_trigger t WHERE t.tgrelid = 'public.externalisation_actions'::regclass
                              AND t.tgname = 'dec_verrou_rappel_dpae_annulation')) NOT LIKE '%DPAE_ANNULATION_NOTIF%'
   THEN RAISE EXCEPTION 'RUPTURE_SIGNE A7 : verrou du rappel DPAE_ANNULATION absent'; END IF;
@@ -266,8 +269,6 @@ BEGIN
   THEN RAISE EXCEPTION 'RUPTURE_SIGNE P0 : mise en place inattendue'; END IF;
 END
 $rc_reattribution_34$;
--- Rappel DPAE_ANNULATION verrouillé (valeur par défaut), quel que soit l'état du staging ; rétabli par le ROLLBACK.
-UPDATE public.parametres_systeme SET valeur = 0 WHERE cle = 'dpae_annulation_rappel_actif';
 SELECT set_config('jolene.admin_seed_override_reason', '', true);
 
 -- ── C. Écritures directes des clients : aucune ligne atteinte ──────────────
@@ -572,52 +573,56 @@ BEGIN
 END
 $rc_pointage_accepte_controle$;
 
--- ── V. Rappel activé : l'action est traitable ──────────────────────────────
-UPDATE public.parametres_systeme SET valeur = 1 WHERE cle = 'dpae_annulation_rappel_actif';
+-- ── V. Verrou inconditionnel : un ancien interrupteur à 1 n'y change rien ──
+-- Ligne de paramètre de l'interrupteur retiré, posée à 1 (rétablie par le ROLLBACK) : si un interrupteur était
+-- réintroduit sous ce nom, ce cas échouerait.
+INSERT INTO public.parametres_systeme(cle, valeur, label, description, unite, val_min, val_max, categorie, avertissement, cablee)
+VALUES ('dpae_annulation_rappel_actif', 1, 'Banc rupture', 'Banc rupture : interrupteur retiré', 'booléen', 0, 1,
+        'OPERATIONS', 'Banc rupture', true)
+ON CONFLICT (cle) DO UPDATE SET valeur = 1;
 SET LOCAL ROLE authenticated;
-DO $rc_rappel_actif$
+DO $rc_rappel_parametre$
 DECLARE
   v_r jsonb;
 BEGIN
   PERFORM pg_temp.rc_sous('7e9c0000-0000-4000-8000-000000000001');
-  v_r := public.fn_annuler_mission_etab(pg_temp.rc_id(37), 'BESOIN_DISPARU', 'Suite rupture : rappel activé, besoin disparu');
+  v_r := public.fn_annuler_mission_etab(pg_temp.rc_id(37), 'BESOIN_DISPARU', 'Suite rupture : interrupteur retiré, besoin disparu');
   PERFORM pg_temp.rc_sous('');
   IF COALESCE((v_r->>'success')::boolean, false) IS NOT TRUE THEN RAISE EXCEPTION 'RUPTURE_SIGNE V1 : %', v_r; END IF;
 END
-$rc_rappel_actif$;
+$rc_rappel_parametre$;
 RESET ROLE;
-DO $rc_rappel_actif_controle$
+DO $rc_rappel_parametre_controle$
 DECLARE
   v_contrat uuid := pg_temp.rc_contrat(37, 3);
+  v_statuts text;
 BEGIN
-  -- Conditions de dispatchDpaeAnnulation : source ANNULATION_MISSION, source_id = mission, contrat de la mission,
-  -- CDD/CDDU/VACATION au statut RUPTURE_ETAB.
+  -- Conditions de dispatchDpaeAnnulation réunies (source ANNULATION_MISSION, source_id = mission, contrat de la
+  -- mission, CDD/CDDU/VACATION au statut RUPTURE_ETAB) : seul le verrou empêche l'envoi.
   IF (SELECT count(*) FROM public.externalisation_actions a JOIN public.contrats_mission c
         ON c.id = (a.payload->>'contrat_id')::uuid
        WHERE a.type_action = 'DPAE_ANNULATION' AND a.source = 'ANNULATION_MISSION' AND a.source_id = pg_temp.rc_id(37)
-         AND a.statut = 'PENDING' AND a.derniere_erreur IS NULL AND a.traite_le IS NULL
+         AND a.statut = 'CANCELLED' AND a.resultat->>'verrou' = 'DPAE_ANNULATION_RAPPEL_VERROUILLE'
+         AND a.traite_le IS NOT NULL AND a.next_retry_at IS NULL
          AND c.id = v_contrat AND c.mission_id = pg_temp.rc_id(37) AND c.statut = 'RUPTURE_ETAB'
          AND c.type_contrat IN ('CDD', 'CDDU', 'VACATION')) <> 1
-  THEN RAISE EXCEPTION 'RUPTURE_SIGNE V2 : action DPAE_ANNULATION non traitable rappel activé : %',
+     OR EXISTS (SELECT 1 FROM public.externalisation_actions
+                 WHERE type_action = 'DPAE_ANNULATION' AND source_id = pg_temp.rc_id(37) AND statut <> 'CANCELLED')
+  THEN RAISE EXCEPTION 'RUPTURE_SIGNE V2 : interrupteur à 1, action DPAE_ANNULATION non verrouillée : %',
     (SELECT jsonb_agg(jsonb_build_object('statut', statut, 'erreur', derniere_erreur)) FROM public.externalisation_actions
       WHERE type_action = 'DPAE_ANNULATION' AND source_id = pg_temp.rc_id(37)); END IF;
-END
-$rc_rappel_actif_controle$;
-DO $rc_rappel_actif_types$
-DECLARE
-  v_statuts text;
-BEGIN
+
   INSERT INTO public.externalisation_actions (type_action, payload, source, source_id, statut)
   VALUES ('DPAE_ANNULATION_NOTIF', jsonb_build_object('banc', 'rupture-contrat-signe'), 'AUTRE', pg_temp.rc_id(37), 'PENDING'),
          ('DPAE_ANNULATION', jsonb_build_object('banc', 'rupture-contrat-signe'), 'AUTRE', pg_temp.rc_id(37), 'ERROR');
   SELECT string_agg(type_action || ':' || statut || ':' || COALESCE(resultat->>'verrou', '-'), ',' ORDER BY type_action DESC)
     INTO v_statuts FROM public.externalisation_actions WHERE payload->>'banc' = 'rupture-contrat-signe';
-  IF v_statuts IS DISTINCT FROM 'DPAE_ANNULATION_NOTIF:PENDING:-,DPAE_ANNULATION:ERROR:-'
-  THEN RAISE EXCEPTION 'RUPTURE_SIGNE V3 : rappel activé, statut inséré modifié : %', v_statuts; END IF;
+  IF v_statuts IS DISTINCT FROM
+       'DPAE_ANNULATION_NOTIF:CANCELLED:DPAE_ANNULATION_RAPPEL_VERROUILLE,DPAE_ANNULATION:CANCELLED:DPAE_ANNULATION_RAPPEL_VERROUILLE'
+  THEN RAISE EXCEPTION 'RUPTURE_SIGNE V3 : interrupteur à 1, statut inséré conservé : %', v_statuts; END IF;
   DELETE FROM public.externalisation_actions WHERE payload->>'banc' = 'rupture-contrat-signe';
 END
-$rc_rappel_actif_types$;
-UPDATE public.parametres_systeme SET valeur = 0 WHERE cle = 'dpae_annulation_rappel_actif';
+$rc_rappel_parametre_controle$;
 
 -- ── Y. Contexte système ────────────────────────────────────────────────────
 DO $rc_systeme$

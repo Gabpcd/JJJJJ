@@ -12,18 +12,17 @@
 -- Ce texte cite une démarche et un délai (« sous 48h », « Délai : 48 heures ») sans source primaire dans le dépôt : il
 -- relève du HARD STOP n°4 et ne part pas avant la validation de la fondatrice. La rupture, elle, doit s'enregistrer.
 --
--- Verrou (principe « un gap connu reste verrouillé ») :
---   - paramètre parametres_systeme.dpae_annulation_rappel_actif, à 0 par défaut (ON CONFLICT DO NOTHING : un rejeu ne
---     modifie jamais une valeur posée par l'administrateur) ;
---   - déclencheur BEFORE INSERT dec_verrou_rappel_dpae_annulation sur externalisation_actions, limité aux types
---     DPAE_ANNULATION et DPAE_ANNULATION_NOTIF : tant que le paramètre ne vaut pas 1 (absent ou illisible compris), toute
---     action de ces types insérée avec un autre statut que CANCELLED ou DONE (PENDING par défaut, mais aussi ERROR,
---     PENDING_AIFE ou PROCESSING, que le worker ou l'administration pourraient reprendre) est insérée CANCELLED,
---     traite_le posé, next_retry_at, cron_lock_at et cron_lock_par vidés, avec le motif DPAE_ANNULATION_RAPPEL_VERROUILLE
---     dans derniere_erreur et resultat (document : docs/WORKER_EXTERNALISATION.md). Aucune exception : la transaction
---     d'annulation n'est jamais interrompue.
---   Limite : le verrou agit à l'insertion. Une action créée PENDING pendant que le paramètre vaut 1 n'est pas arrêtée
---   si le paramètre repasse à 0 (l'annuler depuis l'administration : fn_admin_externalisation_cancel).
+-- Verrou inconditionnel (principe « un gap connu reste verrouillé ») :
+--   déclencheur BEFORE INSERT dec_verrou_rappel_dpae_annulation sur externalisation_actions, limité aux types
+--   DPAE_ANNULATION et DPAE_ANNULATION_NOTIF : toute action de ces types insérée avec un autre statut que CANCELLED ou
+--   DONE (PENDING par défaut, mais aussi ERROR, PENDING_AIFE ou PROCESSING, que le worker ou l'administration pourraient
+--   reprendre) est insérée CANCELLED, traite_le posé, next_retry_at, cron_lock_at et cron_lock_par vidés, avec le motif
+--   DPAE_ANNULATION_RAPPEL_VERROUILLE dans derniere_erreur et resultat (document : docs/WORKER_EXTERNALISATION.md).
+--   Aucune exception : la transaction d'annulation n'est jamais interrompue. Aucun paramètre ni interrupteur
+--   d'administration : la fonction ne lit aucune table. Lever le verrou demande une migration, dans une PR soumise à la
+--   validation de la fondatrice (HARD STOP n°4) ; la documentation liste ce qu'elle doit valider et régler avant.
+--   Limite : le verrou agit à l'insertion. Il ne touche pas une action déjà présente ni une mise à jour ultérieure de
+--   statut (relance administrateur : fn_admin_externalisation_retry n'accepte que ERROR et PENDING_AIFE).
 -- Pourquoi ici et pas dans l'Edge : CANCELLED est déjà un état terminal admis (externalisation_actions_statut_check),
 -- ignoré par le worker (fn_externalisations_a_traiter ne prend que PENDING, PENDING_AIFE échu et PROCESSING expiré),
 -- jamais relancé (fn_admin_externalisation_retry n'accepte que ERROR et PENDING_AIFE), accepté par
@@ -34,15 +33,14 @@
 -- quels que soient l'écrivain et le statut inséré, sans redéploiement d'Edge.
 -- Effet visible : seulement en administration ; les actions DPAE_ANNULATION que l'Edge refusait (statut ERROR après
 -- tentatives) apparaissent désormais « Annulée » avec le motif du verrou, dès leur création.
--- Activation : passer le paramètre à 1 après validation ; seules les actions créées ensuite sont traitées (aucune reprise
--- des actions verrouillées), et l'Edge n'accepte que celles dont le contrat est RUPTURE_ETAB (voir la documentation).
+-- Lever le verrou : par migration seulement (voir la documentation) ; seules les actions créées ensuite seraient traitées
+-- (aucune reprise des actions verrouillées), et l'Edge n'accepte que celles dont le contrat est RUPTURE_ETAB.
 -- Fonction de déclencheur non SECURITY DEFINER, search_path public, sans EXECUTE pour PUBLIC, anon ni authenticated.
 -- Aucune donnée existante modifiée (production au 12/12/2026 : aucune ligne DPAE_ANNULATION).
 
 DO $verrou_dpae_preflight$
 BEGIN
-  IF pg_catalog.to_regclass('public.parametres_systeme') IS NULL
-     OR pg_catalog.to_regclass('public.externalisation_actions') IS NULL THEN
+  IF pg_catalog.to_regclass('public.externalisation_actions') IS NULL THEN
     RAISE EXCEPTION 'VERROU_DPAE_PREFLIGHT : table absente';
   END IF;
   IF COALESCE((SELECT pg_catalog.pg_get_constraintdef(c.oid) FROM pg_catalog.pg_constraint c
@@ -64,32 +62,23 @@ BEGIN
 END;
 $verrou_dpae_preflight$;
 
-INSERT INTO public.parametres_systeme(cle, valeur, label, description, unite, val_min, val_max, categorie, avertissement, cablee)
-VALUES ('dpae_annulation_rappel_actif', 0, 'Rappel DPAE_ANNULATION aux établissements actif',
- 'À 0, toute action DPAE_ANNULATION ou DPAE_ANNULATION_NOTIF est créée annulée (CANCELLED) : aucun e-mail ni notification push de rappel ne part. À 1, les actions créées ensuite sont traitées par process-externalisation-actions. Voir docs/WORKER_EXTERNALISATION.md.',
- 'booléen', 0, 1, 'OPERATIONS',
- 'Ne passer à 1 qu''après validation par la fondatrice du texte du rappel et de son fondement (HARD STOP n°4).', true)
-ON CONFLICT (cle) DO NOTHING;
-
 CREATE OR REPLACE FUNCTION public.dec_verrou_rappel_dpae_annulation()
 RETURNS trigger
 LANGUAGE plpgsql
 SET search_path TO 'public'
 AS $dec_verrou_rappel_dpae$
 BEGIN
-  -- Paramètre absent ou illisible : verrouillé.
+  -- Inconditionnel : aucune table lue, aucun paramètre.
   IF NEW.type_action IN ('DPAE_ANNULATION', 'DPAE_ANNULATION_NOTIF')
-     AND COALESCE(NEW.statut, 'PENDING') NOT IN ('CANCELLED', 'DONE')
-     AND COALESCE((SELECT p.valeur FROM public.parametres_systeme p WHERE p.cle = 'dpae_annulation_rappel_actif'), 0) <> 1 THEN
+     AND COALESCE(NEW.statut, 'PENDING') NOT IN ('CANCELLED', 'DONE') THEN
     NEW.statut := 'CANCELLED';
     NEW.traite_le := now();
     NEW.next_retry_at := NULL;
     NEW.cron_lock_at := NULL;
     NEW.cron_lock_par := NULL;
-    NEW.derniere_erreur := 'DPAE_ANNULATION_RAPPEL_VERROUILLE : rappel non activé (parametres_systeme.dpae_annulation_rappel_actif), voir docs/WORKER_EXTERNALISATION.md';
+    NEW.derniere_erreur := 'DPAE_ANNULATION_RAPPEL_VERROUILLE : rappel non activé, voir docs/WORKER_EXTERNALISATION.md';
     NEW.resultat := COALESCE(NEW.resultat, '{}'::jsonb) || jsonb_build_object(
       'verrou', 'DPAE_ANNULATION_RAPPEL_VERROUILLE',
-      'parametre', 'dpae_annulation_rappel_actif',
       'document', 'docs/WORKER_EXTERNALISATION.md');
   END IF;
   RETURN NEW;
@@ -123,8 +112,8 @@ BEGIN
                     AND pg_catalog.pg_get_triggerdef(t.oid) LIKE '%''DPAE_ANNULATION_NOTIF''%') THEN
     RAISE EXCEPTION 'VERROU_DPAE_POSTCONDITION : déclencheur absent ou inattendu';
   END IF;
-  IF NOT EXISTS (SELECT 1 FROM public.parametres_systeme WHERE cle = 'dpae_annulation_rappel_actif') THEN
-    RAISE EXCEPTION 'VERROU_DPAE_POSTCONDITION : paramètre absent';
+  IF (SELECT p.prosrc FROM pg_catalog.pg_proc p WHERE p.oid = v_fonction) ILIKE '%parametres_systeme%' THEN
+    RAISE EXCEPTION 'VERROU_DPAE_POSTCONDITION : le verrou ne doit lire aucun paramètre';
   END IF;
 END;
 $verrou_dpae_postcondition$;

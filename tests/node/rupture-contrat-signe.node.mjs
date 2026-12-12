@@ -2,8 +2,8 @@
 // verrouillé (migrations du 12/12/2026), contrôles sans réseau ni base :
 //   * 20261212130000 : fn_pointer_arrivee et fn_scanner_code_pointage ne diffèrent du corps du dump (LIVE relu en
 //     production le 12/12/2026) que par les écarts déclarés ; messages d'erreur inchangés ;
-//   * 20261212130500 : paramètre à 0 par défaut, ON CONFLICT DO NOTHING, déclencheur limité à DPAE_ANNULATION et
-//     DPAE_ANNULATION_NOTIF, tout statut inséré autre que CANCELLED ou DONE, aucune exception levée ;
+//   * 20261212130500 : verrou inconditionnel (aucun paramètre, aucune table lue), déclencheur limité à DPAE_ANNULATION
+//     et DPAE_ANNULATION_NOTIF, tout statut inséré autre que CANCELLED ou DONE, aucune exception levée ;
 //   * 20261212131000 : dec_proteger_signature_contrat = corps du dump + la seule branche terminale ;
 //     fn_annuler_candidature_soignant = corps de 20261212123000 avec la lecture du contrat avant la libération ;
 //   * 20261212131500 : fn_mes_dpae = corps du dump + le seul filtre des contrats signés puis annulés ou rompus ;
@@ -47,6 +47,8 @@ const EMPREINTES = {
   fn_annuler_candidature_soignant: ['fe9d0ee952b031e342fe7886cfe71115', '25b2d27564d0079592e1e3809638ed9f'],
   fn_mes_dpae: ['d039081ef6328df33c983199b984f240', '541c32d8d8a8ae6c3c07e9de0aa18f16'],
 };
+// Fonction neuve (pas de corps LIVE) : empreinte du corps, la même que l'assertion A7 de la suite staging.
+const EMPREINTE_VERROU = '84eaf07cad2888fe174907c7b123d73e';
 
 test('migrations : horodatages après #1236, sans transaction interne ni $$ nu, préflights sur les empreintes', () => {
   const versions = readdirSync(new URL('../../supabase/migrations/', import.meta.url)).filter(n => /^\d{14}_/.test(n)).sort();
@@ -113,13 +115,16 @@ test('rupture : branche terminale seule dans dec_proteger_signature_contrat, con
   assert.match(annuler, /IF v_contrat\.id IS NOT NULL THEN\n    UPDATE public\.contrats_mission SET\n      statut = 'RUPTURE_SOIGNANT'/);
 });
 
-test('verrou du rappel : paramètre à 0, jamais réarmé au rejeu, déclencheur sans exception sur les deux types du rappel', () => {
+test('verrou du rappel : inconditionnel, sans paramètre, sans exception, sur les deux types du rappel', () => {
   const sql = read(`supabase/migrations/${VERROU}`);
-  assert.match(sql, /VALUES \('dpae_annulation_rappel_actif', 0,[\s\S]*?ON CONFLICT \(cle\) DO NOTHING;/);
+  // Aucun interrupteur d'administration : lever le verrou passe par une migration validée (HARD STOP n°4).
+  assert.doesNotMatch(sql, /dpae_annulation_rappel_actif/);
+  assert.doesNotMatch(sql, /INSERT INTO public\.parametres_systeme/);
   assert.match(sql, /BEFORE INSERT ON public\.externalisation_actions\s+FOR EACH ROW\s+WHEN \(NEW\.type_action IN \('DPAE_ANNULATION', 'DPAE_ANNULATION_NOTIF'\)\)/);
   const fonction = corps(sql, 'CREATE OR REPLACE FUNCTION public.dec_verrou_rappel_dpae_annulation(', '$dec_verrou_rappel_dpae$');
   assert.doesNotMatch(fonction, /RAISE/);
-  assert.match(fonction, /COALESCE\(\(SELECT p\.valeur FROM public\.parametres_systeme p WHERE p\.cle = 'dpae_annulation_rappel_actif'\), 0\) <> 1/);
+  assert.equal(md5(fonction), EMPREINTE_VERROU);
+  assert.doesNotMatch(fonction, /parametres_systeme|SELECT/, 'le verrou ne lit aucune table');
   assert.match(fonction, /NEW\.statut := 'CANCELLED';/);
   assert.match(fonction, /NEW\.type_action IN \('DPAE_ANNULATION', 'DPAE_ANNULATION_NOTIF'\)\n\s+AND COALESCE\(NEW\.statut, 'PENDING'\) NOT IN \('CANCELLED', 'DONE'\)/);
   assert.doesNotMatch(fonction, /NEW\.statut = 'PENDING'/, 'tout statut inséré est couvert, pas seulement PENDING');
@@ -129,9 +134,10 @@ test('verrou du rappel : paramètre à 0, jamais réarmé au rejeu, déclencheur
   assert.match(sql, /REVOKE ALL ON FUNCTION public\.dec_verrou_rappel_dpae_annulation\(\) FROM PUBLIC, anon, authenticated;/);
   assert.doesNotMatch(sql, /SECURITY DEFINER\s*\n\s*SET search_path TO 'public'\s*\nAS \$dec_verrou/);
   const doc = read('docs/WORKER_EXTERNALISATION.md');
-  for (const fragment of ['dpae_annulation_rappel_actif', VERROU, 'Annulez la DPAE sur Net-Entreprises sous 48h.',
-    'Action requise — annuler la DPAE du contrat', 'À régler par la fondatrice', 'DPAE_ANNULATION_NOTIF', '**Limite.**',
-    'Aucune trace d\'audit', 'fn_admin_maj_parametre', 'RUPTURE_SOIGNANT', 'l. 850-869', 'l. 857-858']) {
+  assert.ok(!doc.includes('dpae_annulation_rappel_actif'), 'documentation : plus de paramètre');
+  for (const fragment of ['inconditionnel', 'par une migration', VERROU, 'Annulez la DPAE sur Net-Entreprises sous 48h.',
+    'Action requise — annuler la DPAE du contrat', 'validée par la fondatrice', 'DPAE_ANNULATION_NOTIF', '**Limite.**',
+    'HARD STOP n°4', 'RUPTURE_SOIGNANT', 'l. 850-869', 'l. 857-858']) {
     assert.ok(doc.includes(fragment), `documentation du verrou : ${fragment}`);
   }
   // Le texte documenté est bien celui de l'Edge (aucune modification de l'Edge par ce lot).

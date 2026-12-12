@@ -73,7 +73,7 @@
 -- pour un contrat salarié signé (CDD, CDDU, VACATION) deviendrait traitable par l'Edge process-externalisation-actions
 -- (e-mail DPAE_ANNULATION_RAPPEL et notification push à l'établissement, jamais envoyés jusqu'ici). Le verrou de
 -- 20261212130500_verrou_rappel_dpae_annulation (prérequis vérifié en préflight) garde le statu quo : l'action est créée
--- CANCELLED tant que parametres_systeme.dpae_annulation_rappel_actif ne vaut pas 1 (docs/WORKER_EXTERNALISATION.md).
+-- CANCELLED, sans condition ; le lever demande une migration validée (docs/WORKER_EXTERNALISATION.md).
 
 -- Non traité ici (listé dans la PR) : statut d'un contrat signé après un empêchement impérieux (décision de la
 -- fondatrice) ; EXPIRE n'est pas protégé (jamais écrit sur un contrat signé des deux côtés) ; lecteurs dont l'affichage

@@ -236,7 +236,7 @@ test('contrat signé : rupture refusée en silence et pointage sur le contrat d\
     assert.deepEqual([e2.contrat_30, e2.contrat_31, e2.contrat_32, e2.contrat_33],
       ['RUPTURE_ETAB', 'RUPTURE_SOIGNANT', 'ANNULE', 'ANNULE'], 'statuts terminaux attendus');
     assert.deepEqual([e2.dpae_30, e2.dpae_131], [1, 1], 'DPAE_ANNULATION toujours enfilées une fois');
-    // Rupture enregistrée, mais rappel verrouillé (paramètre à 0 par défaut) : rien à traiter pour le worker.
+    // Rupture enregistrée, mais rappel verrouillé sans condition : rien à traiter pour le worker.
     assert.deepEqual([e2.dpae_statut_30, e2.dpae_statut_131], ['CANCELLED', 'CANCELLED'], 'rappel DPAE_ANNULATION verrouillé');
     // « Mes DPAE » après : les mêmes contrats restent listés (statu quo d'affichage), avec leur statut réel.
     assert.deepEqual(e2.mes_dpae, [
