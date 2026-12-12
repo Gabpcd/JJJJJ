@@ -82,7 +82,8 @@ export function ModaleAnnulationMissionEtab({
   const [calculLoading, setCalculLoading] = useState(true);
   // Aperçu des conséquences impossible à établir (lecture refusée ou en échec) :
   // la modale n'affiche alors ni palier, ni montant, ni « aucune indemnité »,
-  // et l'erreur reste visible jusqu'à la prochaine ouverture.
+  // et l'erreur reste visible jusqu'à la prochaine lecture (réouverture de la
+  // modale, ou nouvel objet `mission` reçu du parent).
   const [erreurApercu, setErreurApercu] = useState<string | null>(null);
   const apercuIndisponible = erreurApercu !== null;
 
@@ -166,6 +167,10 @@ export function ModaleAnnulationMissionEtab({
   const bucket = determinerBucket(mission.statut, contratSigne, pointageEnCours);
   const indemniteMontant = indemnite?.montant ?? 0;
   const revueForceMajeure = motif === 'CAS_FORCE_MAJEURE' && mission.statut !== 'OUVERTE';
+  // La demande de revue pour force majeure n'annule rien et n'applique aucune
+  // conséquence : elle ne dépend pas de l'aperçu et reste possible sans lui.
+  const blocageApercu = apercuIndisponible && !revueForceMajeure;
+  const erreurAffichee = erreur || (blocageApercu ? erreurApercu : null);
 
   async function confirmer() {
     if (loading) return;
@@ -295,7 +300,7 @@ export function ModaleAnnulationMissionEtab({
           </label>
 
           {/* Coche obligatoire si conséquences */}
-          {bucket.points < 0 && !apercuIndisponible && (
+          {bucket.points < 0 && !blocageApercu && (
             <label className="flex items-start gap-2 rounded-lg border border-border bg-background p-3 cursor-pointer">
               <input
                 type="checkbox"
@@ -322,9 +327,9 @@ export function ModaleAnnulationMissionEtab({
           </div>
         </DialogResponsiveBody>
         <DialogResponsiveFooter className="flex-col sm:flex-col">
-          {(erreur || erreurApercu) && (
+          {erreurAffichee && (
             <p role="alert" className="w-full rounded-lg border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
-              {erreur || erreurApercu}
+              {erreurAffichee}
             </p>
           )}
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
@@ -333,7 +338,7 @@ export function ModaleAnnulationMissionEtab({
             </button>
             <button
               onClick={confirmer}
-              disabled={loading || calculLoading || apercuIndisponible || !motif || texte.trim().length < 10 || (bucket.points < 0 && !accepte)}
+              disabled={loading || calculLoading || blocageApercu || !motif || texte.trim().length < 10 || (bucket.points < 0 && !accepte)}
               className="btn-primary min-h-[44px] disabled:opacity-50 inline-flex items-center justify-center gap-2"
             >
               {loading && <Loader2 className="h-4 w-4 animate-spin" />}

@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ModaleAnnulationMissionEtab } from './ModaleAnnulationMissionEtab';
 
@@ -171,5 +171,25 @@ describe('ModaleAnnulationMissionEtab — contrat retenu pour l’aperçu', () =
     expect(screen.queryByText(/Indemnité à verser au soignant/)).not.toBeInTheDocument();
     expect(screen.queryByText('Contrat signé avant pointage')).not.toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('button', { name: 'Confirmer l’annulation' })).toBeDisabled());
+  });
+
+  it('aperçu en échec : la demande de revue pour force majeure reste possible, l’annulation reste bloquée', async () => {
+    // La revue n'annule rien et n'applique aucune conséquence : elle ne dépend pas de l'aperçu.
+    tables.contrats_mission = () => fausseTable([], { message: 'Failed to fetch' });
+    rendre();
+    expect(await screen.findByRole('alert')).toHaveTextContent('Erreur de connexion. Vérifiez votre accès internet.');
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Inondation du service, fermeture décidée.' } });
+
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'CAS_FORCE_MAJEURE' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Demander la revue' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByRole('button', { name: 'Demander la revue' })).toBeEnabled();
+
+    // Retour à un motif d'annulation : l'aperçu manque toujours, la confirmation reste bloquée.
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'AUTRE' } });
+    expect(screen.getByRole('alert')).toHaveTextContent('Erreur de connexion. Vérifiez votre accès internet.');
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Confirmer l’annulation' })).toBeDisabled();
   });
 });
