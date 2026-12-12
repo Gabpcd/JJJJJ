@@ -12,11 +12,12 @@ vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => ({ user: { id: banc.us
 vi.mock('@/integrations/supabase/client', () => ({ supabase: {
   from: (table: string) => {
     let missionId: string;
+    const filtres: Record<string, string> = {};
     const requete = {
       select: () => requete,
-      eq: (_: string, valeur: string) => { missionId = valeur; return requete; },
+      eq: (colonne: string, valeur: string) => { filtres[colonne] = valeur; if (colonne === 'mission_id') missionId = valeur; return requete; },
       order: () => requete, limit: () => requete,
-      abortSignal: (signal: AbortSignal) => banc.lire(table, missionId, signal),
+      abortSignal: (signal: AbortSignal) => banc.lire(table, missionId, signal, filtres),
     };
     return requete;
   },
@@ -48,6 +49,26 @@ describe('SuiviMission : lectures bornées et isolées', () => {
     expect(screen.getByRole('link', { name: 'Consulter le contrat' })).toHaveAttribute('href', '/contrat/contrat-mission-b');
     const ancienSignal = banc.lire.mock.calls.find(c => c[1] === 'mission-a')?.[2] as AbortSignal;
     expect(ancienSignal.aborted).toBe(true);
+  });
+
+  it('mission réattribuée : seul le contrat du titulaire actuel est lu, jamais celui de l’ancien titulaire', async () => {
+    banc.userId = 'gestionnaire';
+    banc.permission.mockResolvedValue({ error: null, data: { success: true, etablissement_id: 'etab', permissions: {} } });
+    // Base simulée : contrat rompu de l'ancien titulaire plus récent que celui du titulaire actuel
+    // (attribution sans nouveau contrat), lu comme PostgREST le ferait avec les filtres reçus.
+    const contrats = [
+      { id: 'contrat-ancien', soignant_id: 'ancien', cree_le: '2099-08-05', statut: 'SIGNE_COMPLET', signature_soignant: true, signature_etablissement: true },
+      { id: 'contrat-actuel', soignant_id: 'soignant', cree_le: '2099-08-01', statut: 'EN_ATTENTE_SIGNATURES', signature_soignant: false, signature_etablissement: true },
+    ];
+    banc.lire.mockImplementation((table, _missionId, _signal, filtres: Record<string, string>) => table === 'contrats_mission'
+      ? reponse(contrats.filter(c => !filtres.soignant_id || c.soignant_id === filtres.soignant_id)
+        .sort((a, b) => b.cree_le.localeCompare(a.cree_le)).slice(0, 1))
+      : reponse([]));
+    render(vue(mission.id, 'ADMIN_ETABLISSEMENT'));
+    ouvrirDetail();
+    expect(await screen.findByRole('link', { name: 'Consulter le contrat' })).toHaveAttribute('href', '/contrat/contrat-actuel');
+    expect(screen.getByTestId('suivi-contrat')).toHaveTextContent('Signatures à compléter');
+    expect(screen.getByTestId('suivi-contrat')).not.toHaveTextContent('Deux signatures enregistrées');
   });
 
   it('une lecture qui ne répond pas devient indisponible après 10 s, sans rester bloquée', async () => {

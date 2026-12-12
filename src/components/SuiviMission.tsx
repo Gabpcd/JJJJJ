@@ -95,8 +95,10 @@ function SuiviMissionPourCompte({ mission, role, candidatureEnvoyee, litigeActif
       return { documents, paiements, escrow };
     }
     void Promise.all([
+      // Contrat du titulaire actuel seulement : une mission réattribuée garde le contrat de l'ancien titulaire.
       lire(supabase.from('contrats_mission').select('id,statut,signature_soignant,signature_etablissement')
-        .eq('mission_id', mission.id).order('cree_le', { ascending: false }).limit(1).abortSignal(controller.signal)),
+        .eq('mission_id', mission.id).eq('soignant_id', mission.soignant_assigne_id as string)
+        .order('cree_le', { ascending: false }).limit(1).abortSignal(controller.signal)),
       lire(supabase.from('presences').select('pointage_arrivee_le,pointage_depart_le,valide_par_etablissement')
         .eq('mission_id', mission.id).abortSignal(controller.signal)),
       lireFinances(),
