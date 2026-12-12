@@ -1,4 +1,4 @@
-import { expect, type Page, type TestInfo } from '@playwright/test';
+import { expect, type Page, type Request, type TestInfo } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 
 export const ids = { user: '69000000-0000-4000-8000-000000000071', mission: '69000000-0000-4000-8000-000000000072', etab: '69000000-0000-4000-8000-000000000073', serie: '69000000-0000-4000-8000-000000000074' };
@@ -26,6 +26,19 @@ export const mission = { id: ids.mission, cree_le: new Date().toISOString(), int
 type Row = Record<string, any>;
 export const simulations = new WeakMap<Page, {unknown:string[];errors:string[];calls:unknown[]}>();
 const reseaux = new WeakMap<Page, { enCours:Set<unknown>; dernierMouvement:number }>();
+/**
+ * Requêtes qui doivent être terminées avant une navigation de test : lectures
+ * API, et modules ou feuilles de style locaux. Une transition SPA (navigate())
+ * charge la page cible en lazy avant de lancer ses lectures : sans suivre ces
+ * modules, la fenêtre de calme expirait pendant leur chargement et le goto
+ * suivant annulait le module (« Importing a module script failed ») ou la
+ * lecture partie juste après (WebKit : « … due to access control checks. »).
+ */
+function requeteSuivie(request:Request) {
+ const url=new URL(request.url());
+ if(/\/(auth|rest|functions|storage)\/v1\//.test(url.pathname))return true;
+ return ['script','stylesheet'].includes(request.resourceType())&&['127.0.0.1','localhost'].includes(url.hostname);
+}
 /** Contrats de lecture explicites : un nom absent produit une erreur 501 et fait échouer la recette. */
 export async function simulerSoignant(page: Page, mode: Mode = 'complet') {
  const reseau = { enCours:new Set<unknown>(), dernierMouvement:Date.now() };
@@ -34,7 +47,7 @@ export async function simulerSoignant(page: Page, mode: Mode = 'complet') {
   // Une navigation remet la fenêtre de calme à zéro : les lectures de son
   // nouveau document n'ont pas forcément démarré à l'événement load.
   if(request.isNavigationRequest()&&request.resourceType()==='document')reseau.dernierMouvement=Date.now();
-  if(/\/(auth|rest|functions|storage)\/v1\//.test(request.url())){reseau.enCours.add(request);reseau.dernierMouvement=Date.now();}
+  if(requeteSuivie(request)){reseau.enCours.add(request);reseau.dernierMouvement=Date.now();}
  });
  page.on('requestfinished',request=>{if(reseau.enCours.delete(request))reseau.dernierMouvement=Date.now();});
  page.on('requestfailed',request=>{if(reseau.enCours.delete(request))reseau.dernierMouvement=Date.now();});
