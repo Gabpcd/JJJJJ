@@ -185,10 +185,8 @@ prend jamais une action `CANCELLED`, l'administration ne peut pas la relancer, e
 transaction d'annulation n'est jamais interrompue. Par la file d'actions, aucun e-mail ni
 notification push de rappel ne part.
 
-**Périmètre : la file d'actions seulement.** Le verrou ne couvre que `externalisation_actions`.
-L'Edge `send-email` accepte encore un appel direct avec le type `DPAE_ANNULATION_RAPPEL`
-(type transactionnel, `supabase/functions/send-email/index.ts`, l. 185, 206 et 1550). C'est
-un défaut connu, antérieur à ce verrou, traité dans un lot dédié.
+**Périmètre.** Le verrou couvre la file d'actions. La réservation du gabarit e-mail aux
+appels de service est traitée par un lot dédié.
 
 **Limite.** Le verrou agit à l'insertion seulement : il ne touche ni une action déjà présente
 dans la table, ni un changement de statut ultérieur.

@@ -1,4 +1,4 @@
--- « Mes DPAE » : un contrat signé des deux côtés puis annulé ou rompu reste listé si une DPAE y a été déclarée.
+-- « Mes DPAE » : un contrat signé des deux côtés puis annulé ou rompu reste listé, sans doublon par mission.
 --
 -- Constat (dump re-baseliné du 10/12/2026, supabase/schema/public.sql, l. 42363-42401 ; empreinte relue en production
 -- le 12/12/2026 : d039081ef6328df33c983199b984f240) : public.fn_mes_dpae() ne liste que les contrats
@@ -9,11 +9,16 @@
 -- soignant perdrait la vue du numéro de DPAE saisi par l'établissement.
 --
 -- Correction (statu quo d'affichage) : redéfinition depuis le corps LIVE (préflight par empreinte), un seul écart :
--- un contrat au statut ANNULE, RUPTURE_ETAB ou RUPTURE_SOIGNANT portant les deux signatures reste listé si une DPAE y
--- a été déclarée (dpae_effectuee, le critère par lequel la page sépare « Validées » de « À confirmer par l'étab »).
--- Sans DPAE déclarée, il n'est pas listé : après une rupture puis une réattribution au même soignant, l'ancien contrat
--- apparaîtrait sinon comme une DPAE à confirmer, à côté de celle du contrat vivant. Un contrat annulé ou rompu avant la
--- double signature reste exclu, comme avant (il n'était jamais SIGNE_COMPLET).
+-- un contrat au statut ANNULE, RUPTURE_ETAB ou RUPTURE_SOIGNANT portant les deux signatures reste listé (statu quo
+-- d'avant le lot, où il restait SIGNE_COMPLET), sauf s'il existe pour la même mission et le même soignant un contrat
+-- plus récent (cree_le, puis id) que la fonction liste elle-même (SIGNE_COMPLET, SIGNE_PARTIEL, ou terminal portant les
+-- deux signatures) ; il n'est alors listé que si une DPAE y a été déclarée (dpae_effectuee, le critère par lequel la
+-- page sépare « Validées » de « À confirmer par l'étab »). Effet : par mission et par soignant, seul le contrat signé le
+-- plus récent peut apparaître « à confirmer » (pas de doublon après une rupture puis une réattribution au même
+-- soignant, ni après une double rupture) ; un contrat signé ne disparaît jamais tant qu'il est le seul.
+-- Écart admis : tant que le contrat de la réattribution n'est pas signé (EN_ATTENTE_SIGNATURES, non listé), l'ancien
+-- contrat rompu reste listé ; il disparaît (sans DPAE déclarée) à la signature du nouveau.
+-- Un contrat annulé ou rompu avant la double signature reste exclu, comme avant (il n'était jamais SIGNE_COMPLET).
 -- Le champ statut_contrat renvoie désormais le statut réel ; la page web ne l'affiche pas et n'en dérive aucune action
 -- (badge, numéro et boutons dépendent de dpae_effectuee et dpae_numero) ; aucune app native ne lit cette RPC.
 -- Messages, forme du retour, ordre, signature, propriétaire, STABLE, SECURITY DEFINER, search_path et droits inchangés
@@ -25,9 +30,7 @@
 -- contrat rompu (décision de la fondatrice à confirmer, voir la PR).
 --
 -- Empreintes (md5 de prosrc) :
---   fn_mes_dpae()  LIVE d039081ef6328df33c983199b984f240 → 22bb7f5e8d3c8ca2f9c7047127c274de
---   (première version de cette migration, sans le critère de DPAE déclarée : 541c32d8d8a8ae6c3c07e9de0aa18f16,
---   acceptée en préflight)
+--   fn_mes_dpae()  LIVE d039081ef6328df33c983199b984f240 → 46073f37173b2d017e40a28f5ed1d154
 
 DO $mes_dpae_rompu_preflight$
 DECLARE
@@ -40,9 +43,8 @@ BEGIN
   IF NOT FOUND THEN
     RAISE EXCEPTION 'MES_DPAE_ROMPU_PREFLIGHT : fn_mes_dpae() absente';
   END IF;
-  -- Corps LIVE d'avant, première version de cette migration (541c32d8d8a8ae6c3c07e9de0aa18f16, sans le critère de DPAE déclarée,
-  -- poussée sur la branche de la PR), ou corps final (rejeu).
-  IF pg_catalog.md5(p.prosrc) NOT IN ('d039081ef6328df33c983199b984f240', '541c32d8d8a8ae6c3c07e9de0aa18f16', '22bb7f5e8d3c8ca2f9c7047127c274de') THEN
+  -- Corps LIVE d'avant, ou celui de cette migration (rejeu).
+  IF pg_catalog.md5(p.prosrc) NOT IN ('d039081ef6328df33c983199b984f240', '46073f37173b2d017e40a28f5ed1d154') THEN
     RAISE EXCEPTION 'MES_DPAE_ROMPU_PREFLIGHT : fn_mes_dpae() différente de la définition LIVE relue (md5 %)',
       pg_catalog.md5(p.prosrc);
   END IF;
@@ -109,12 +111,21 @@ BEGIN
   WHERE cm.soignant_id = v_uid
     AND public.fn_type_contrat_salarie(cm.type_contrat)
     AND (cm.statut IN ('SIGNE_COMPLET', 'SIGNE_PARTIEL')
-         -- Contrat signé des deux côtés puis annulé ou rompu, DPAE déclarée : reste listé (numéro de DPAE visible),
-         -- comme avant que le statut terminal ne s'enregistre (20261212131000). Sans DPAE déclarée, il n'est pas
-         -- listé : il compterait sinon dans les DPAE à confirmer.
+         -- Contrat signé des deux côtés puis annulé ou rompu : reste listé, comme avant que le statut terminal ne
+         -- s'enregistre (20261212131000), sauf s'il existe pour la même mission et le même soignant un contrat plus
+         -- récent que cette fonction liste elle-même : il n'est alors listé que si une DPAE y a été déclarée (pas
+         -- deux lignes « à confirmer » pour la même mission).
          OR (cm.statut IN ('RUPTURE_SOIGNANT', 'RUPTURE_ETAB', 'ANNULE')
              AND cm.signature_soignant IS TRUE AND cm.signature_etablissement IS TRUE
-             AND cm.dpae_effectuee IS TRUE));
+             AND (cm.dpae_effectuee IS TRUE
+                  OR NOT EXISTS (
+                    SELECT 1 FROM public.contrats_mission cr
+                     WHERE cr.mission_id = cm.mission_id AND cr.soignant_id = cm.soignant_id
+                       AND (cr.cree_le, cr.id) > (cm.cree_le, cm.id)
+                       AND public.fn_type_contrat_salarie(cr.type_contrat)
+                       AND (cr.statut IN ('SIGNE_COMPLET', 'SIGNE_PARTIEL')
+                            OR (cr.statut IN ('RUPTURE_SOIGNANT', 'RUPTURE_ETAB', 'ANNULE')
+                                AND cr.signature_soignant IS TRUE AND cr.signature_etablissement IS TRUE))))));
 
   RETURN jsonb_build_object('success', true, 'dpae', v_dpae);
 END;
@@ -122,7 +133,7 @@ $fn_mes_dpae_rompu$;
 
 INSERT INTO private.security_definer_inventory (signature, categorie, definition_md5, justification, recense_le)
 SELECT 'fn_mes_dpae()', 'RPC_UTILISATEUR_AUTH_INTERNE', pg_catalog.md5(p.prosrc),
-       'RPC authenticated: identité interne observée (contrats du soignant connecté). Contrat signé des deux côtés puis annulé ou rompu toujours listé si la DPAE y est déclarée. Source : 20261212131500_mes_dpae_contrat_signe_rompu.sql',
+       'RPC authenticated: identité interne observée (contrats du soignant connecté). Contrat signé des deux côtés puis annulé ou rompu toujours listé, sauf contrat plus récent de la même mission (alors seulement avec DPAE déclarée). Source : 20261212131500_mes_dpae_contrat_signe_rompu.sql',
        pg_catalog.now()
   FROM pg_catalog.pg_proc p
  WHERE p.oid = pg_catalog.to_regprocedure('public.fn_mes_dpae()')
@@ -136,7 +147,7 @@ DECLARE
   p record;
 BEGIN
   SELECT * INTO p FROM pg_catalog.pg_proc WHERE oid = pg_catalog.to_regprocedure('public.fn_mes_dpae()');
-  IF pg_catalog.md5(p.prosrc) IS DISTINCT FROM '22bb7f5e8d3c8ca2f9c7047127c274de' THEN
+  IF pg_catalog.md5(p.prosrc) IS DISTINCT FROM '46073f37173b2d017e40a28f5ed1d154' THEN
     RAISE EXCEPTION 'MES_DPAE_ROMPU_POSTCONDITION : corps inattendu';
   END IF;
   IF NOT p.prosecdef OR p.provolatile <> 's' OR p.proconfig IS DISTINCT FROM ARRAY['search_path=public']::text[]

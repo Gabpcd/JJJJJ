@@ -6,8 +6,8 @@
 //     et DPAE_ANNULATION_NOTIF, tout statut inséré autre que CANCELLED ou DONE, aucune exception levée ;
 //   * 20261212131000 : dec_proteger_signature_contrat = corps du dump + la seule branche terminale ;
 //     fn_annuler_candidature_soignant = corps de 20261212123000 avec la lecture du contrat avant la libération ;
-//   * 20261212131500 : fn_mes_dpae = corps du dump + le seul filtre des contrats signés puis annulés ou rompus, DPAE
-//     déclarée (dpae_effectuee) ; préflight acceptant aussi la première version de la migration (541c32d8…) ;
+//   * 20261212131500 : fn_mes_dpae = corps du dump + le seul filtre des contrats signés puis annulés ou rompus (sauf
+//     contrat plus récent de la même mission listé, alors DPAE déclarée) ; préflight : empreinte LIVE ou finale seulement ;
 //   * règles de migration (horodatage, pas de BEGIN/COMMIT ni de $$ nu, préflight sur les empreintes LIVE) ;
 //   * câblage : validate-pr (étape node, suite staging, banc PostgreSQL 17), documentation du verrou.
 import test from 'node:test';
@@ -46,7 +46,7 @@ const EMPREINTES = {
   fn_scanner_code_pointage: ['4568c8a01be5be24587cffa9bdd9c1c3', 'e7d16e35daa54ba46de82598558067f8'],
   dec_proteger_signature_contrat: ['74fc529a241273583515084a5e27a1d5', '0a9ca587f70235487c98088b19365708'],
   fn_annuler_candidature_soignant: ['fe9d0ee952b031e342fe7886cfe71115', '25b2d27564d0079592e1e3809638ed9f'],
-  fn_mes_dpae: ['d039081ef6328df33c983199b984f240', '22bb7f5e8d3c8ca2f9c7047127c274de'],
+  fn_mes_dpae: ['d039081ef6328df33c983199b984f240', '46073f37173b2d017e40a28f5ed1d154'],
 };
 // Fonction neuve (pas de corps LIVE) : empreinte du corps, la même que l'assertion A7 de la suite staging.
 const EMPREINTE_VERROU = '84eaf07cad2888fe174907c7b123d73e';
@@ -139,8 +139,8 @@ test('verrou du rappel : inconditionnel, sans paramètre, sans exception, sur le
   for (const fragment of ['inconditionnel', 'par une migration', VERROU, 'Annulez la DPAE sur Net-Entreprises sous 48h.',
     'Action requise — annuler la DPAE du contrat', 'validée par la fondatrice', 'DPAE_ANNULATION_NOTIF', '**Limite.**',
     'HARD STOP n°4', 'RUPTURE_SOIGNANT', 'l. 850-869', 'l. 857-858',
-    // Le verrou ne couvre que la file d'actions : l'appel direct de send-email reste un défaut connu (lot dédié).
-    'Périmètre : la file d\'actions seulement', 'appel direct avec le type `DPAE_ANNULATION_RAPPEL`']) {
+    // Périmètre : la file d'actions ; la réservation du gabarit e-mail relève d'un lot dédié.
+    'Le verrou couvre la file d\'actions. La réservation du gabarit e-mail aux\nappels de service est traitée par un lot dédié.']) {
     assert.ok(doc.includes(fragment), `documentation du verrou : ${fragment}`);
   }
   // Le texte documenté est bien celui de l'Edge (aucune modification de l'Edge par ce lot).
@@ -148,21 +148,32 @@ test('verrou du rappel : inconditionnel, sans paramètre, sans exception, sur le
     .includes('corps: `Contrat ${contrat.numero_contrat || ""} annulé. Annulez la DPAE sur Net-Entreprises sous 48h.`'));
 });
 
-test('« Mes DPAE » : contrat signé puis annulé ou rompu listé si la DPAE y est déclarée, un seul écart', () => {
+test('« Mes DPAE » : contrat signé puis annulé ou rompu listé sans doublon par mission, un seul écart', () => {
   const sql = read(`supabase/migrations/${MES_DPAE}`);
   const fonction = corps(sql, 'CREATE OR REPLACE FUNCTION public.fn_mes_dpae(', '$fn_mes_dpae_rompu$');
   assert.equal(md5(corpsDump('fn_mes_dpae')), EMPREINTES.fn_mes_dpae[0], 'dump : corps LIVE relu');
   assert.equal(fonction, derive(corpsDump('fn_mes_dpae'), [[
     "    AND cm.statut IN ('SIGNE_COMPLET', 'SIGNE_PARTIEL');\n",
     "    AND (cm.statut IN ('SIGNE_COMPLET', 'SIGNE_PARTIEL')\n"
-    + "         -- Contrat signé des deux côtés puis annulé ou rompu, DPAE déclarée : reste listé (numéro de DPAE visible),\n"
-    + "         -- comme avant que le statut terminal ne s'enregistre (20261212131000). Sans DPAE déclarée, il n'est pas\n"
-    + "         -- listé : il compterait sinon dans les DPAE à confirmer.\n"
+    + "         -- Contrat signé des deux côtés puis annulé ou rompu : reste listé, comme avant que le statut terminal ne\n"
+    + "         -- s'enregistre (20261212131000), sauf s'il existe pour la même mission et le même soignant un contrat plus\n"
+    + "         -- récent que cette fonction liste elle-même : il n'est alors listé que si une DPAE y a été déclarée (pas\n"
+    + "         -- deux lignes « à confirmer » pour la même mission).\n"
     + "         OR (cm.statut IN ('RUPTURE_SOIGNANT', 'RUPTURE_ETAB', 'ANNULE')\n"
     + "             AND cm.signature_soignant IS TRUE AND cm.signature_etablissement IS TRUE\n"
-    + "             AND cm.dpae_effectuee IS TRUE));\n"]], 'fn_mes_dpae'));
-  assert.match(sql, /NOT IN \('d039081ef6328df33c983199b984f240', '541c32d8d8a8ae6c3c07e9de0aa18f16', '[0-9a-f]{32}'\)/,
-    'préflight : LIVE, première version de la migration, corps final');
+    + "             AND (cm.dpae_effectuee IS TRUE\n"
+    + "                  OR NOT EXISTS (\n"
+    + "                    SELECT 1 FROM public.contrats_mission cr\n"
+    + "                     WHERE cr.mission_id = cm.mission_id AND cr.soignant_id = cm.soignant_id\n"
+    + "                       AND (cr.cree_le, cr.id) > (cm.cree_le, cm.id)\n"
+    + "                       AND public.fn_type_contrat_salarie(cr.type_contrat)\n"
+    + "                       AND (cr.statut IN ('SIGNE_COMPLET', 'SIGNE_PARTIEL')\n"
+    + "                            OR (cr.statut IN ('RUPTURE_SOIGNANT', 'RUPTURE_ETAB', 'ANNULE')\n"
+    + "                                AND cr.signature_soignant IS TRUE AND cr.signature_etablissement IS TRUE))))));\n"]], 'fn_mes_dpae'));
+  // Préflight : une seule empreinte de départ (production), plus l'empreinte finale pour le rejeu, par leur valeur.
+  assert.ok(sql.includes(`IF pg_catalog.md5(p.prosrc) NOT IN ('${EMPREINTES.fn_mes_dpae[0]}', '${EMPREINTES.fn_mes_dpae[1]}') THEN`),
+    'préflight : empreinte LIVE ou finale seulement');
+  assert.equal(sql.match(/'[0-9a-f]{32}'/g).length, 4, 'préflight (2), prérequis (1), post-condition (1) : aucune autre empreinte');
   assert.equal(md5(fonction), EMPREINTES.fn_mes_dpae[1]);
   assert.match(sql, /CREATE OR REPLACE FUNCTION public\.fn_mes_dpae\(\)\nRETURNS jsonb\nLANGUAGE plpgsql\nSTABLE SECURITY DEFINER\nSET search_path TO 'public'\n/);
   // Préflight : prérequis 20261212131000 exigé (version de dec_proteger_signature_contrat).

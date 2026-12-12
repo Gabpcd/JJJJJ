@@ -10,7 +10,8 @@
 --     plus le statut quand le serveur écrit ANNULE, RUPTURE_SOIGNANT ou RUPTURE_ETAB ;
 --     fn_annuler_candidature_soignant lit le contrat avant de libérer la mission ;
 --   20261212131500_mes_dpae_contrat_signe_rompu : fn_mes_dpae liste toujours un contrat signé des
---     deux côtés puis annulé ou rompu, si une DPAE y a été déclarée (dpae_effectuee).
+--     deux côtés puis annulé ou rompu, sauf s'il existe un contrat plus récent de la même mission et du
+--     même soignant qu'elle liste elle-même ; dans ce cas, seulement si une DPAE y a été déclarée.
 -- Prérequis : migrations 20261212121000 et 20261212123000 (PR #1236).
 --
 -- ⚠️  JAMAIS EN PROD. Staging CI : job « sql-transaction » de validate-pr.yml,
@@ -35,11 +36,14 @@
 --      (conditions de l'Edge dispatchDpaeAnnulation réunies), crée la DPAE_ANNULATION CANCELLED avec le
 --      motif ; une DPAE_ANNULATION_NOTIF PENDING ou une DPAE_ANNULATION ERROR insérée aussi : une
 --      réintroduction d'un interrupteur casse ce cas ;
---   D. « Mes DPAE » du soignant : (a) contrat signé puis rompu avec DPAE déclarée (RUPTURE_ETAB) :
---      listé, numéro visible ; (b) contrats signés puis rompus ou annulés sans DPAE (RUPTURE_SOIGNANT,
---      ANNULE) : absents ; (c) rupture puis réattribution au même soignant, nouveau contrat signé :
---      une seule ligne pour la mission, « à confirmer », celle du contrat vivant ; aucune ligne à
---      confirmer sur un contrat terminal ;
+--   D. « Mes DPAE » du soignant (contrat terminal portant les deux signatures) :
+--      (a) rompu avec DPAE déclarée, sans remplaçant : listé, numéro visible ;
+--      (b) annulé sans DPAE, sans remplaçant : listé, à confirmer ; de même (D2) après un pointage ;
+--      (c) rupture puis réattribution au même soignant, nouveau contrat signé : une seule ligne pour
+--          la mission, celle du contrat vivant ;
+--      (c bis) même situation, DPAE déclarée sur l'ancien : deux lignes, l'ancienne avec son numéro ;
+--      (e) double rupture sans DPAE : une seule ligne, celle du contrat le plus récent ;
+--      (d, D2) contrat terminal portant une seule signature, DPAE déclarée : absent ;
 --   S. le soignant annule sa candidature acceptée (contrat signé) : RUPTURE_SOIGNANT, DPAE_ANNULATION
 --      enfilée une fois ; le soignant annule une mission (fn_annuler_mission_soignant) : ANNULE ;
 --   R. réattribution au même soignant après la rupture : nouveau contrat en attente de signatures,
@@ -147,12 +151,12 @@ BEGIN
      OR pg_get_triggerdef((SELECT t.oid FROM pg_trigger t WHERE t.tgrelid = 'public.externalisation_actions'::regclass
                              AND t.tgname = 'dec_verrou_rappel_dpae_annulation')) NOT LIKE '%DPAE_ANNULATION_NOTIF%'
   THEN RAISE EXCEPTION 'RUPTURE_SIGNE A7 : verrou du rappel DPAE_ANNULATION absent'; END IF;
-  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.fn_mes_dpae()'::regprocedure) IS DISTINCT FROM '22bb7f5e8d3c8ca2f9c7047127c274de'
+  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.fn_mes_dpae()'::regprocedure) IS DISTINCT FROM '46073f37173b2d017e40a28f5ed1d154'
      OR NOT (SELECT prosecdef FROM pg_proc WHERE oid = 'public.fn_mes_dpae()'::regprocedure)
      OR NOT has_function_privilege('authenticated', 'public.fn_mes_dpae()'::regprocedure, 'EXECUTE')
      OR has_function_privilege('anon', 'public.fn_mes_dpae()'::regprocedure, 'EXECUTE')
      OR NOT EXISTS (SELECT 1 FROM private.security_definer_inventory i
-                     WHERE i.signature = 'fn_mes_dpae()' AND i.definition_md5 = '22bb7f5e8d3c8ca2f9c7047127c274de')
+                     WHERE i.signature = 'fn_mes_dpae()' AND i.definition_md5 = '46073f37173b2d017e40a28f5ed1d154')
   THEN RAISE EXCEPTION 'RUPTURE_SIGNE A8 : fn_mes_dpae inattendue'; END IF;
 END
 $rc_catalogue$;
@@ -416,54 +420,84 @@ $rc_reattribution$;
 
 -- ── D. « Mes DPAE » du soignant ────────────────────────────────────────────
 -- Le nouveau contrat de 31 (R) est signé des deux côtés (écriture de service, comme les fixtures) : contrat vivant,
--- DPAE non déclarée, à côté de l'ancien contrat RUPTURE_SOIGNANT sans DPAE.
+-- DPAE non déclarée, à côté de l'ancien contrat RUPTURE_SOIGNANT sans DPAE. Les deux contrats sont créés dans la même
+-- transaction (même cree_le) : le nouveau est daté d'une minute plus tard, comme il le serait en production.
 UPDATE public.contrats_mission
    SET signature_soignant = true, signature_soignant_le = now(),
-       signature_etablissement = true, signature_etablissement_le = now(), modifie_le = now()
+       signature_etablissement = true, signature_etablissement_le = now(),
+       cree_le = now() + interval '1 minute', modifie_le = now()
  WHERE mission_id = pg_temp.rc_id(31) AND soignant_id = pg_temp.rc_id(3) AND statut = 'EN_ATTENTE_SIGNATURES';
-CREATE TEMP TABLE rc_mes_dpae (resultat jsonb);
+CREATE TEMP TABLE rc_mes_dpae (cle text, resultat jsonb);
 GRANT ALL ON rc_mes_dpae TO authenticated;
+-- Lignes de « Mes DPAE » d'une capture pour une mission : contrat, statut, DPAE déclarée, numéro.
+CREATE FUNCTION pg_temp.rc_dpae(p_cle text, p_mission int) RETURNS jsonb LANGUAGE sql STABLE AS $rc_dpae$
+  SELECT COALESCE(jsonb_agg(jsonb_build_object('c', x->>'contrat_id', 's', x->>'statut_contrat',
+           'e', (x->>'dpae_effectuee')::boolean, 'n', x->>'dpae_numero') ORDER BY x->>'statut_contrat', x->>'contrat_id'), '[]')
+    FROM rc_mes_dpae r, jsonb_array_elements(r.resultat->'dpae') x
+   WHERE r.cle = p_cle AND x->>'mission_id' = pg_temp.rc_id(p_mission)::text;
+$rc_dpae$;
+-- Le contrat de 31 autre que le premier (le nouveau, celui de la réattribution).
+CREATE FUNCTION pg_temp.rc_contrat_31_nouveau() RETURNS uuid LANGUAGE sql STABLE AS $rc_contrat_31_nouveau$
+  SELECT id FROM public.contrats_mission
+   WHERE mission_id = pg_temp.rc_id(31) AND soignant_id = pg_temp.rc_id(3) AND id <> pg_temp.rc_contrat(31, 3);
+$rc_contrat_31_nouveau$;
+
+-- (a), (b), (c) : état après la réattribution.
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.rc_sous('7e9c0000-0000-4000-8000-000000000003');
-INSERT INTO rc_mes_dpae SELECT public.fn_mes_dpae();
+INSERT INTO rc_mes_dpae SELECT 'c', public.fn_mes_dpae();
+SELECT pg_temp.rc_sous('');
+RESET ROLE;
+-- (c bis) : DPAE déclarée sur l'ancien contrat de 31.
+UPDATE public.contrats_mission
+   SET dpae_effectuee = true, dpae_numero = 'BANCRC0031', dpae_effectuee_le = now(), modifie_le = now()
+ WHERE id = pg_temp.rc_contrat(31, 3);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.rc_sous('7e9c0000-0000-4000-8000-000000000003');
+INSERT INTO rc_mes_dpae SELECT 'cbis', public.fn_mes_dpae();
+SELECT pg_temp.rc_sous('');
+RESET ROLE;
+-- (e) : pas de DPAE sur l'ancien, et le nouveau contrat de 31 est rompu à son tour (écriture de service).
+UPDATE public.contrats_mission
+   SET dpae_effectuee = false, dpae_numero = NULL, dpae_effectuee_le = NULL, modifie_le = now()
+ WHERE id = pg_temp.rc_contrat(31, 3);
+UPDATE public.contrats_mission SET statut = 'RUPTURE_SOIGNANT', modifie_le = now() WHERE id = pg_temp.rc_contrat_31_nouveau();
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.rc_sous('7e9c0000-0000-4000-8000-000000000003');
+INSERT INTO rc_mes_dpae SELECT 'e', public.fn_mes_dpae();
 SELECT pg_temp.rc_sous('');
 RESET ROLE;
 DO $rc_mes_dpae_controle$
 DECLARE
-  v_r jsonb := (SELECT resultat FROM rc_mes_dpae);
-  v_listes jsonb;
-  v_attendus jsonb;
+  v_ancien text := pg_temp.rc_contrat(31, 3)::text;
+  v_nouveau text := pg_temp.rc_contrat_31_nouveau()::text;
 BEGIN
-  SELECT COALESCE(jsonb_agg(jsonb_build_object('c', x->>'contrat_id', 's', x->>'statut_contrat') ORDER BY x->>'contrat_id'), '[]')
-    INTO v_listes
-    FROM jsonb_array_elements(v_r->'dpae') x WHERE x->>'mission_id' LIKE '7e9c0000-%';
-  -- Attendus : contrats du soignant 03 signés des deux côtés, encore signés, ou annulés / rompus avec DPAE déclarée.
-  SELECT COALESCE(jsonb_agg(jsonb_build_object('c', id::text, 's', statut) ORDER BY id::text), '[]')
-    INTO v_attendus
-    FROM public.contrats_mission
-   WHERE soignant_id = pg_temp.rc_id(3) AND mission_id::text LIKE '7e9c0000-%'
-     AND signature_soignant IS TRUE AND signature_etablissement IS TRUE
-     AND (statut IN ('SIGNE_COMPLET', 'SIGNE_PARTIEL') OR dpae_effectuee IS TRUE);
-  IF COALESCE((v_r->>'success')::boolean, false) IS NOT TRUE OR v_listes IS DISTINCT FROM v_attendus
-     -- (a) rompu, DPAE déclarée : listé, numéro visible.
-     OR NOT v_listes @> jsonb_build_array(jsonb_build_object('c', pg_temp.rc_contrat(30, 3)::text, 's', 'RUPTURE_ETAB'))
-     OR (SELECT x->>'dpae_numero' FROM jsonb_array_elements(v_r->'dpae') x
-          WHERE x->>'contrat_id' = pg_temp.rc_contrat(30, 3)::text) IS DISTINCT FROM 'BANCRC0001'
-     -- (b) rompu ou annulé sans DPAE : absents (l'ancien contrat de 31, RUPTURE_SOIGNANT ; celui de 32, ANNULE).
-     OR (SELECT statut FROM public.contrats_mission WHERE id = pg_temp.rc_contrat(31, 3)) IS DISTINCT FROM 'RUPTURE_SOIGNANT'
-     OR (SELECT statut FROM public.contrats_mission WHERE id = pg_temp.rc_contrat(32, 3)) IS DISTINCT FROM 'ANNULE'
-     OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_listes) x
-                 WHERE x->>'c' IN (pg_temp.rc_contrat(31, 3)::text, pg_temp.rc_contrat(32, 3)::text))
-     -- (c) rupture puis réattribution : une seule ligne pour 31, à confirmer, celle du contrat vivant.
-     OR (SELECT count(*) FROM jsonb_array_elements(v_r->'dpae') x WHERE x->>'mission_id' = pg_temp.rc_id(31)::text) <> 1
-     OR NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_r->'dpae') x
-                     WHERE x->>'mission_id' = pg_temp.rc_id(31)::text AND x->>'contrat_id' <> pg_temp.rc_contrat(31, 3)::text
-                       AND x->>'statut_contrat' = 'SIGNE_COMPLET' AND (x->>'dpae_effectuee')::boolean IS NOT TRUE)
-     -- Aucune ligne « à confirmer » sur un contrat terminal.
-     OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_r->'dpae') x
-                 WHERE (x->>'dpae_effectuee')::boolean IS NOT TRUE
-                   AND x->>'statut_contrat' IN ('ANNULE', 'RUPTURE_ETAB', 'RUPTURE_SOIGNANT'))
-  THEN RAISE EXCEPTION 'RUPTURE_SIGNE D1 : « Mes DPAE » inattendue : listés %, attendus %', v_listes, v_attendus; END IF;
+  IF EXISTS (SELECT 1 FROM rc_mes_dpae WHERE COALESCE((resultat->>'success')::boolean, false) IS NOT TRUE)
+  THEN RAISE EXCEPTION 'RUPTURE_SIGNE D0 : fn_mes_dpae en échec : %', (SELECT jsonb_agg(resultat) FROM rc_mes_dpae); END IF;
+  -- (a) rompu avec DPAE déclarée, sans remplaçant : listé, numéro visible.
+  IF pg_temp.rc_dpae('c', 30) IS DISTINCT FROM jsonb_build_array(jsonb_build_object(
+       'c', pg_temp.rc_contrat(30, 3)::text, 's', 'RUPTURE_ETAB', 'e', true, 'n', 'BANCRC0001'))
+  THEN RAISE EXCEPTION 'RUPTURE_SIGNE D1 (a) : %', pg_temp.rc_dpae('c', 30); END IF;
+  -- (b) annulé sans DPAE, sans remplaçant : listé, à confirmer.
+  IF pg_temp.rc_dpae('c', 32) IS DISTINCT FROM jsonb_build_array(jsonb_build_object(
+       'c', pg_temp.rc_contrat(32, 3)::text, 's', 'ANNULE', 'e', false, 'n', NULL))
+  THEN RAISE EXCEPTION 'RUPTURE_SIGNE D2 (b) : %', pg_temp.rc_dpae('c', 32); END IF;
+  -- (c) rupture puis réattribution, nouveau contrat signé : une seule ligne, celle du contrat vivant.
+  IF pg_temp.rc_dpae('c', 31) IS DISTINCT FROM jsonb_build_array(jsonb_build_object(
+       'c', v_nouveau, 's', 'SIGNE_COMPLET', 'e', false, 'n', NULL))
+  THEN RAISE EXCEPTION 'RUPTURE_SIGNE D3 (c) : %', pg_temp.rc_dpae('c', 31); END IF;
+  -- (c bis) DPAE déclarée sur l'ancien : deux lignes, l'ancienne avec son numéro.
+  IF pg_temp.rc_dpae('cbis', 31) IS DISTINCT FROM jsonb_build_array(
+       jsonb_build_object('c', v_ancien, 's', 'RUPTURE_SOIGNANT', 'e', true, 'n', 'BANCRC0031'),
+       jsonb_build_object('c', v_nouveau, 's', 'SIGNE_COMPLET', 'e', false, 'n', NULL))
+  THEN RAISE EXCEPTION 'RUPTURE_SIGNE D4 (c bis) : %', pg_temp.rc_dpae('cbis', 31); END IF;
+  -- (e) double rupture sans DPAE : une seule ligne, celle du contrat le plus récent.
+  IF pg_temp.rc_dpae('e', 31) IS DISTINCT FROM jsonb_build_array(jsonb_build_object(
+       'c', v_nouveau, 's', 'RUPTURE_SOIGNANT', 'e', false, 'n', NULL))
+  THEN RAISE EXCEPTION 'RUPTURE_SIGNE D5 (e) : %', pg_temp.rc_dpae('e', 31); END IF;
+  -- La mission 31 a exactement deux contrats : l'ancien et celui de la réattribution.
+  IF (SELECT count(*) FROM public.contrats_mission WHERE mission_id = pg_temp.rc_id(31)) <> 2
+  THEN RAISE EXCEPTION 'RUPTURE_SIGNE D6 : contrats de 31 inattendus'; END IF;
 END
 $rc_mes_dpae_controle$;
 
@@ -584,6 +618,36 @@ BEGIN
   THEN RAISE EXCEPTION 'RUPTURE_SIGNE T3 : présences ou missions inattendues après pointage'; END IF;
 END
 $rc_pointage_accepte_controle$;
+
+-- ── D2. « Mes DPAE » : a pointé puis annulé ; une seule signature ──────────
+-- (b) Le titulaire de 35 a pointé (T) ; son contrat, sans DPAE, est annulé (écriture de service) : listé, à confirmer.
+UPDATE public.contrats_mission SET statut = 'ANNULE', modifie_le = now() WHERE id = pg_temp.rc_contrat(35, 3);
+-- (d) Contrat de 36 rompu avec une DPAE déclarée mais une seule signature (celle du soignant) : absent.
+UPDATE public.contrats_mission
+   SET signature_etablissement = false, signature_etablissement_le = NULL, statut = 'RUPTURE_ETAB',
+       dpae_effectuee = true, dpae_numero = 'BANCRC0036', dpae_effectuee_le = now(), modifie_le = now()
+ WHERE id = pg_temp.rc_contrat(36, 6);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.rc_sous('7e9c0000-0000-4000-8000-000000000003');
+INSERT INTO rc_mes_dpae SELECT 'pointe', public.fn_mes_dpae();
+SELECT pg_temp.rc_sous('7e9c0000-0000-4000-8000-000000000006');
+INSERT INTO rc_mes_dpae SELECT 'une_signature', public.fn_mes_dpae();
+SELECT pg_temp.rc_sous('');
+RESET ROLE;
+DO $rc_mes_dpae_controle_2$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM public.presences WHERE mission_id = pg_temp.rc_id(35))
+     OR pg_temp.rc_dpae('pointe', 35) IS DISTINCT FROM jsonb_build_array(jsonb_build_object(
+          'c', pg_temp.rc_contrat(35, 3)::text, 's', 'ANNULE', 'e', false, 'n', NULL))
+  THEN RAISE EXCEPTION 'RUPTURE_SIGNE D7 (b, pointé) : %', pg_temp.rc_dpae('pointe', 35); END IF;
+  IF (SELECT signature_soignant IS TRUE AND signature_etablissement IS NOT TRUE AND statut = 'RUPTURE_ETAB'
+             AND dpae_effectuee IS TRUE
+        FROM public.contrats_mission WHERE id = pg_temp.rc_contrat(36, 6)) IS NOT TRUE
+     OR COALESCE((SELECT (resultat->>'success')::boolean FROM rc_mes_dpae WHERE cle = 'une_signature'), false) IS NOT TRUE
+     OR pg_temp.rc_dpae('une_signature', 36) <> '[]'::jsonb
+  THEN RAISE EXCEPTION 'RUPTURE_SIGNE D8 (d) : %', pg_temp.rc_dpae('une_signature', 36); END IF;
+END
+$rc_mes_dpae_controle_2$;
 
 -- ── V. Verrou inconditionnel : un ancien interrupteur à 1 n'y change rien ──
 -- Ligne de paramètre de l'interrupteur retiré, posée à 1 (rétablie par le ROLLBACK) : si un interrupteur était
