@@ -547,17 +547,32 @@ class JoleneUITestCase: XCTestCase {
     /// `c4a848244`), tentative 1, UI — iphone, `DemoPointageQRTests.testQRDetecteDeuxFoisNEnvoieQuUnScan` : pendant
     /// l'attente de la session (`toucherSeConnecter`, condition `tabBarExists`), `allElementsBoundByIndex` a compté six
     /// boutons dans la barre, puis la barre n'en exposait plus que cinq quand `.label` a résolu l'élément d'index 5 :
-    /// échec XCTest « No matches found for Element at index 5 », que l'attente ne peut pas rattraper. Instantané
-    /// impossible : repli sur la lecture par index d'avant (jamais une liste vide qui ferait passer « aucune barre »).
+    /// échec XCTest « No matches found for Element at index 5 », que l'attente ne peut pas rattraper.
+    ///
+    /// Instantané impossible, ou instantané sans aucun bouton d'onglet : lecture par index d'avant (jamais une liste
+    /// vide tirée du seul instantané). Série 48979738165 (tête `5148bb121`, instantané seul), UI — iphone et
+    /// ipad-portrait : `DemoSwipeTests.testLienVersLeSwipePuisDetailDUneCarte`, les deux tests de `DemoEtabLiensTests`
+    /// et `DemoRevenusTests.testTapPushFactureEmiseOuvreLesFacturesSurLeWeb` ont lu « aucune barre » à chacune des 20 à
+    /// 27 évaluations de l'attente de la session, alors qu'ils passaient avec la lecture par requête (main
+    /// `3346c1e04`). Leur point commun : une feuille présentée dès l'ouverture de la session (quiz du swipe, renvoi
+    /// web d'un lien ou d'une notification). Pourquoi l'instantané de l'app n'y lit aucun bouton d'onglet n'est pas
+    /// établi (pas de reproduction locale) : la lecture d'avant est donc gardée pour ce cas, à l'identique. La course
+    /// d'index du run 48646599681 n'est plus possible quand l'instantané lit la barre ; elle le reste sur ce repli.
     var tabLabels: [String] {
         var seen = Set<String>()
-        let libelles = libellesOngletsInstantane() ?? tabButtons.allElementsBoundByIndex.map(\.label)
+        let libelles: [String]
+        if let lus = libellesOngletsInstantane(), !lus.isEmpty {
+            libelles = lus
+        } else {
+            libelles = tabButtons.allElementsBoundByIndex.map(\.label)
+        }
         return libelles.filter { seen.insert($0).inserted }
     }
 
     /// Libellés des boutons d'onglet, dans l'ordre de l'arbre, lus dans UN instantané de l'app avec la règle de
     /// `tabButtons` : les boutons de la première `TabBar` s'il y en a une, sinon les boutons dont l'identifiant est l'un
-    /// de `tabSymbols` (clés ou symboles). `nil` si l'instantané est impossible.
+    /// de `tabSymbols` (clés ou symboles). `nil` si l'instantané est impossible ; une liste vide n'est pas une preuve
+    /// d'absence de barre (`tabLabels` relit alors par requête).
     private func libellesOngletsInstantane() -> [String]? {
         guard let racine = try? app.snapshot() else { return nil }
         func premiereBarre(_ element: XCUIElementSnapshot) -> XCUIElementSnapshot? {
