@@ -88,6 +88,25 @@ test('SOIGNANT — Mes missions : la mascotte des états vides n’est pas annon
     await verifierEtatVide(onglets[0], '-apres-rechargement');
   });
 
+  // En-têtes d'accueil (mascotte happy) : le titre h1 voisin porte le sens, la
+  // mascotte n'annonce plus un « succès » qui n'a pas eu lieu.
+  for (const [route, titre] of [
+    ['/soignant/tableau-de-bord', /Bonjour|Bonsoir/],
+    ['/soignant/mon-compte', /.+/],
+  ] as const) {
+    await test.step(`en-tête ${route}`, async () => {
+      await aller(page, route);
+      const main = page.locator('main');
+      await expect(main.getByRole('heading', { level: 1 }).first()).toHaveText(titre);
+      const entete = main.locator('[data-mascotte-etat="happy"]').first();
+      await expect(entete).toBeVisible();
+      await expect(entete).toHaveAttribute('aria-hidden', 'true');
+      await expect(main.getByRole('img', { name: /Logo Jolene/ })).toHaveCount(0);
+      await expect(page.locator('[aria-label*="succès" i][role="img"]')).toHaveCount(0);
+      await preuve(page, `mascotte-entete${route.replaceAll('/', '-')}`, info);
+    });
+  }
+
   expect(state.unknown, 'Aucun endpoint simulé implicitement').toEqual([]);
   expect(state.errors, 'Aucune exception JavaScript').toEqual([]);
 });

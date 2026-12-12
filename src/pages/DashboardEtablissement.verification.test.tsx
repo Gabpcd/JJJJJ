@@ -50,6 +50,9 @@ describe('Accueil d’un compte établissement sans dossier', () => {
     </Routes></MemoryRouter>);
     expect(screen.getByRole('heading', { name: 'Préparez votre première mission' })).toBeInTheDocument();
     expect(screen.getByText('À compléter avant publication')).toBeInTheDocument();
+    // Héros : la mascotte est décorative, le titre porte seul le sens (aucun « traitement en cours »).
+    expect(screen.queryByRole('img', { name: /Logo Jolene/ })).not.toBeInTheDocument();
+    expect(document.querySelector('[data-mascotte-etat="thinking"]')).toHaveAttribute('aria-hidden', 'true');
     expect(screen.queryByText('Paiements à jour')).not.toBeInTheDocument();
     expect(screen.queryByText('Soignants ce mois')).not.toBeInTheDocument();
     expect(screen.queryByText('Vérification en cours')).not.toBeInTheDocument();
