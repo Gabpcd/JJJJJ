@@ -50,7 +50,7 @@ export const CREATIONS = [
   { schema: 'public', nom: 'fn_pointer_arrivee', avant: '1b7f48c277e8ec53a353fb13702f6f90', apres: '0c9abee2f3913b5bbd4b6035af786852' },
   { schema: 'public', nom: 'fn_scanner_code_pointage', avant: '4568c8a01be5be24587cffa9bdd9c1c3', apres: 'e7d16e35daa54ba46de82598558067f8' },
   { schema: 'public', nom: 'dec_proteger_signature_contrat', avant: '74fc529a241273583515084a5e27a1d5', apres: '0a9ca587f70235487c98088b19365708' },
-  { schema: 'public', nom: 'fn_mes_dpae', avant: 'd039081ef6328df33c983199b984f240', apres: '541c32d8d8a8ae6c3c07e9de0aa18f16' },
+  { schema: 'public', nom: 'fn_mes_dpae', avant: 'd039081ef6328df33c983199b984f240', apres: '22bb7f5e8d3c8ca2f9c7047127c274de' },
 ];
 const ANNULATION_1236 = 'fe9d0ee952b031e342fe7886cfe71115';
 const ANNULATION_APRES = '25b2d27564d0079592e1e3809638ed9f';
@@ -238,10 +238,10 @@ test('contrat signé : rupture refusée en silence et pointage sur le contrat d\
     assert.deepEqual([e2.dpae_30, e2.dpae_131], [1, 1], 'DPAE_ANNULATION toujours enfilées une fois');
     // Rupture enregistrée, mais rappel verrouillé sans condition : rien à traiter pour le worker.
     assert.deepEqual([e2.dpae_statut_30, e2.dpae_statut_131], ['CANCELLED', 'CANCELLED'], 'rappel DPAE_ANNULATION verrouillé');
-    // « Mes DPAE » après : les mêmes contrats restent listés (statu quo d'affichage), avec leur statut réel.
-    assert.deepEqual(e2.mes_dpae, [
-      { m: '30', s: 'RUPTURE_ETAB', n: 'BANCRC0001' }, { m: '31', s: 'RUPTURE_SOIGNANT', n: null }, { m: '32', s: 'ANNULE', n: null },
-    ], 'contrats signés puis rompus toujours listés dans « Mes DPAE »');
+    // « Mes DPAE » après : le contrat rompu à la DPAE déclarée reste listé, numéro visible ; les contrats rompus ou
+    // annulés sans DPAE déclarée ne sont plus listés (ils compteraient sinon dans les DPAE à confirmer).
+    assert.deepEqual(e2.mes_dpae, [{ m: '30', s: 'RUPTURE_ETAB', n: 'BANCRC0001' }],
+      'seul le contrat signé puis rompu à la DPAE déclarée reste listé dans « Mes DPAE »');
     assert.equal(e2.reattribution_31.success, true, JSON.stringify(e2.reattribution_31));
     assert.equal(e2.contrats_31, 2, 'réattribution : nouveau contrat attendu');
     assert.deepEqual([e2.pointer_nouveau, e2.pointer_systeme], [REFUS_POINTER, REFUS_POINTER]);

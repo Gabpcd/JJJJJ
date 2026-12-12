@@ -10,7 +10,7 @@
 --     plus le statut quand le serveur écrit ANNULE, RUPTURE_SOIGNANT ou RUPTURE_ETAB ;
 --     fn_annuler_candidature_soignant lit le contrat avant de libérer la mission ;
 --   20261212131500_mes_dpae_contrat_signe_rompu : fn_mes_dpae liste toujours un contrat signé des
---     deux côtés puis annulé ou rompu.
+--     deux côtés puis annulé ou rompu, si une DPAE y a été déclarée (dpae_effectuee).
 -- Prérequis : migrations 20261212121000 et 20261212123000 (PR #1236).
 --
 -- ⚠️  JAMAIS EN PROD. Staging CI : job « sql-transaction » de validate-pr.yml,
@@ -35,9 +35,11 @@
 --      (conditions de l'Edge dispatchDpaeAnnulation réunies), crée la DPAE_ANNULATION CANCELLED avec le
 --      motif ; une DPAE_ANNULATION_NOTIF PENDING ou une DPAE_ANNULATION ERROR insérée aussi : une
 --      réintroduction d'un interrupteur casse ce cas ;
---   D. « Mes DPAE » du soignant : ses contrats signés des deux côtés puis rompus (RUPTURE_ETAB, avec
---      le numéro de DPAE ; RUPTURE_SOIGNANT) ou annulés (ANNULE) restent listés, avec leur statut ;
---      un contrat annulé sans double signature n'est pas listé ;
+--   D. « Mes DPAE » du soignant : (a) contrat signé puis rompu avec DPAE déclarée (RUPTURE_ETAB) :
+--      listé, numéro visible ; (b) contrats signés puis rompus ou annulés sans DPAE (RUPTURE_SOIGNANT,
+--      ANNULE) : absents ; (c) rupture puis réattribution au même soignant, nouveau contrat signé :
+--      une seule ligne pour la mission, « à confirmer », celle du contrat vivant ; aucune ligne à
+--      confirmer sur un contrat terminal ;
 --   S. le soignant annule sa candidature acceptée (contrat signé) : RUPTURE_SOIGNANT, DPAE_ANNULATION
 --      enfilée une fois ; le soignant annule une mission (fn_annuler_mission_soignant) : ANNULE ;
 --   R. réattribution au même soignant après la rupture : nouveau contrat en attente de signatures,
@@ -145,12 +147,12 @@ BEGIN
      OR pg_get_triggerdef((SELECT t.oid FROM pg_trigger t WHERE t.tgrelid = 'public.externalisation_actions'::regclass
                              AND t.tgname = 'dec_verrou_rappel_dpae_annulation')) NOT LIKE '%DPAE_ANNULATION_NOTIF%'
   THEN RAISE EXCEPTION 'RUPTURE_SIGNE A7 : verrou du rappel DPAE_ANNULATION absent'; END IF;
-  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.fn_mes_dpae()'::regprocedure) IS DISTINCT FROM '541c32d8d8a8ae6c3c07e9de0aa18f16'
+  IF (SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.fn_mes_dpae()'::regprocedure) IS DISTINCT FROM '22bb7f5e8d3c8ca2f9c7047127c274de'
      OR NOT (SELECT prosecdef FROM pg_proc WHERE oid = 'public.fn_mes_dpae()'::regprocedure)
      OR NOT has_function_privilege('authenticated', 'public.fn_mes_dpae()'::regprocedure, 'EXECUTE')
      OR has_function_privilege('anon', 'public.fn_mes_dpae()'::regprocedure, 'EXECUTE')
      OR NOT EXISTS (SELECT 1 FROM private.security_definer_inventory i
-                     WHERE i.signature = 'fn_mes_dpae()' AND i.definition_md5 = '541c32d8d8a8ae6c3c07e9de0aa18f16')
+                     WHERE i.signature = 'fn_mes_dpae()' AND i.definition_md5 = '22bb7f5e8d3c8ca2f9c7047127c274de')
   THEN RAISE EXCEPTION 'RUPTURE_SIGNE A8 : fn_mes_dpae inattendue'; END IF;
 END
 $rc_catalogue$;
@@ -413,8 +415,11 @@ END
 $rc_reattribution$;
 
 -- ── D. « Mes DPAE » du soignant ────────────────────────────────────────────
--- Le nouveau contrat de 31 (non signé, R) est annulé en contexte système : annulé sans double signature, il n'est pas listé.
-UPDATE public.contrats_mission SET statut = 'ANNULE', modifie_le = now()
+-- Le nouveau contrat de 31 (R) est signé des deux côtés (écriture de service, comme les fixtures) : contrat vivant,
+-- DPAE non déclarée, à côté de l'ancien contrat RUPTURE_SOIGNANT sans DPAE.
+UPDATE public.contrats_mission
+   SET signature_soignant = true, signature_soignant_le = now(),
+       signature_etablissement = true, signature_etablissement_le = now(), modifie_le = now()
  WHERE mission_id = pg_temp.rc_id(31) AND soignant_id = pg_temp.rc_id(3) AND statut = 'EN_ATTENTE_SIGNATURES';
 CREATE TEMP TABLE rc_mes_dpae (resultat jsonb);
 GRANT ALL ON rc_mes_dpae TO authenticated;
@@ -432,25 +437,32 @@ BEGIN
   SELECT COALESCE(jsonb_agg(jsonb_build_object('c', x->>'contrat_id', 's', x->>'statut_contrat') ORDER BY x->>'contrat_id'), '[]')
     INTO v_listes
     FROM jsonb_array_elements(v_r->'dpae') x WHERE x->>'mission_id' LIKE '7e9c0000-%';
-  -- Attendus : contrats du soignant 03 signés des deux côtés (encore signés, ou annulés / rompus ensuite).
+  -- Attendus : contrats du soignant 03 signés des deux côtés, encore signés, ou annulés / rompus avec DPAE déclarée.
   SELECT COALESCE(jsonb_agg(jsonb_build_object('c', id::text, 's', statut) ORDER BY id::text), '[]')
     INTO v_attendus
     FROM public.contrats_mission
    WHERE soignant_id = pg_temp.rc_id(3) AND mission_id::text LIKE '7e9c0000-%'
-     AND signature_soignant IS TRUE AND signature_etablissement IS TRUE;
+     AND signature_soignant IS TRUE AND signature_etablissement IS TRUE
+     AND (statut IN ('SIGNE_COMPLET', 'SIGNE_PARTIEL') OR dpae_effectuee IS TRUE);
   IF COALESCE((v_r->>'success')::boolean, false) IS NOT TRUE OR v_listes IS DISTINCT FROM v_attendus
-     OR NOT v_listes @> jsonb_build_array(
-          jsonb_build_object('c', pg_temp.rc_contrat(30, 3)::text, 's', 'RUPTURE_ETAB'),
-          jsonb_build_object('c', pg_temp.rc_contrat(32, 3)::text, 's', 'ANNULE'))
-     OR NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_listes) x WHERE x->>'s' = 'RUPTURE_SOIGNANT')
-     -- Le contrat annulé sans double signature existe et n'est pas listé.
-     OR NOT EXISTS (SELECT 1 FROM public.contrats_mission c
-                     WHERE c.mission_id = pg_temp.rc_id(31) AND c.statut = 'ANNULE' AND c.signature_soignant IS NOT TRUE)
-     OR EXISTS (SELECT 1 FROM public.contrats_mission c
-                 WHERE c.mission_id = pg_temp.rc_id(31) AND c.statut = 'ANNULE' AND c.signature_soignant IS NOT TRUE
-                   AND v_listes @> jsonb_build_array(jsonb_build_object('c', c.id::text, 's', 'ANNULE')))
+     -- (a) rompu, DPAE déclarée : listé, numéro visible.
+     OR NOT v_listes @> jsonb_build_array(jsonb_build_object('c', pg_temp.rc_contrat(30, 3)::text, 's', 'RUPTURE_ETAB'))
      OR (SELECT x->>'dpae_numero' FROM jsonb_array_elements(v_r->'dpae') x
           WHERE x->>'contrat_id' = pg_temp.rc_contrat(30, 3)::text) IS DISTINCT FROM 'BANCRC0001'
+     -- (b) rompu ou annulé sans DPAE : absents (l'ancien contrat de 31, RUPTURE_SOIGNANT ; celui de 32, ANNULE).
+     OR (SELECT statut FROM public.contrats_mission WHERE id = pg_temp.rc_contrat(31, 3)) IS DISTINCT FROM 'RUPTURE_SOIGNANT'
+     OR (SELECT statut FROM public.contrats_mission WHERE id = pg_temp.rc_contrat(32, 3)) IS DISTINCT FROM 'ANNULE'
+     OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_listes) x
+                 WHERE x->>'c' IN (pg_temp.rc_contrat(31, 3)::text, pg_temp.rc_contrat(32, 3)::text))
+     -- (c) rupture puis réattribution : une seule ligne pour 31, à confirmer, celle du contrat vivant.
+     OR (SELECT count(*) FROM jsonb_array_elements(v_r->'dpae') x WHERE x->>'mission_id' = pg_temp.rc_id(31)::text) <> 1
+     OR NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_r->'dpae') x
+                     WHERE x->>'mission_id' = pg_temp.rc_id(31)::text AND x->>'contrat_id' <> pg_temp.rc_contrat(31, 3)::text
+                       AND x->>'statut_contrat' = 'SIGNE_COMPLET' AND (x->>'dpae_effectuee')::boolean IS NOT TRUE)
+     -- Aucune ligne « à confirmer » sur un contrat terminal.
+     OR EXISTS (SELECT 1 FROM jsonb_array_elements(v_r->'dpae') x
+                 WHERE (x->>'dpae_effectuee')::boolean IS NOT TRUE
+                   AND x->>'statut_contrat' IN ('ANNULE', 'RUPTURE_ETAB', 'RUPTURE_SOIGNANT'))
   THEN RAISE EXCEPTION 'RUPTURE_SIGNE D1 : « Mes DPAE » inattendue : listés %, attendus %', v_listes, v_attendus; END IF;
 END
 $rc_mes_dpae_controle$;

@@ -6,7 +6,8 @@
 //     et DPAE_ANNULATION_NOTIF, tout statut inséré autre que CANCELLED ou DONE, aucune exception levée ;
 //   * 20261212131000 : dec_proteger_signature_contrat = corps du dump + la seule branche terminale ;
 //     fn_annuler_candidature_soignant = corps de 20261212123000 avec la lecture du contrat avant la libération ;
-//   * 20261212131500 : fn_mes_dpae = corps du dump + le seul filtre des contrats signés puis annulés ou rompus ;
+//   * 20261212131500 : fn_mes_dpae = corps du dump + le seul filtre des contrats signés puis annulés ou rompus, DPAE
+//     déclarée (dpae_effectuee) ; préflight acceptant aussi la première version de la migration (541c32d8…) ;
 //   * règles de migration (horodatage, pas de BEGIN/COMMIT ni de $$ nu, préflight sur les empreintes LIVE) ;
 //   * câblage : validate-pr (étape node, suite staging, banc PostgreSQL 17), documentation du verrou.
 import test from 'node:test';
@@ -45,7 +46,7 @@ const EMPREINTES = {
   fn_scanner_code_pointage: ['4568c8a01be5be24587cffa9bdd9c1c3', 'e7d16e35daa54ba46de82598558067f8'],
   dec_proteger_signature_contrat: ['74fc529a241273583515084a5e27a1d5', '0a9ca587f70235487c98088b19365708'],
   fn_annuler_candidature_soignant: ['fe9d0ee952b031e342fe7886cfe71115', '25b2d27564d0079592e1e3809638ed9f'],
-  fn_mes_dpae: ['d039081ef6328df33c983199b984f240', '541c32d8d8a8ae6c3c07e9de0aa18f16'],
+  fn_mes_dpae: ['d039081ef6328df33c983199b984f240', '22bb7f5e8d3c8ca2f9c7047127c274de'],
 };
 // Fonction neuve (pas de corps LIVE) : empreinte du corps, la même que l'assertion A7 de la suite staging.
 const EMPREINTE_VERROU = '84eaf07cad2888fe174907c7b123d73e';
@@ -137,7 +138,9 @@ test('verrou du rappel : inconditionnel, sans paramètre, sans exception, sur le
   assert.ok(!doc.includes('dpae_annulation_rappel_actif'), 'documentation : plus de paramètre');
   for (const fragment of ['inconditionnel', 'par une migration', VERROU, 'Annulez la DPAE sur Net-Entreprises sous 48h.',
     'Action requise — annuler la DPAE du contrat', 'validée par la fondatrice', 'DPAE_ANNULATION_NOTIF', '**Limite.**',
-    'HARD STOP n°4', 'RUPTURE_SOIGNANT', 'l. 850-869', 'l. 857-858']) {
+    'HARD STOP n°4', 'RUPTURE_SOIGNANT', 'l. 850-869', 'l. 857-858',
+    // Le verrou ne couvre que la file d'actions : l'appel direct de send-email reste un défaut connu (lot dédié).
+    'Périmètre : la file d\'actions seulement', 'appel direct avec le type `DPAE_ANNULATION_RAPPEL`']) {
     assert.ok(doc.includes(fragment), `documentation du verrou : ${fragment}`);
   }
   // Le texte documenté est bien celui de l'Edge (aucune modification de l'Edge par ce lot).
@@ -145,17 +148,21 @@ test('verrou du rappel : inconditionnel, sans paramètre, sans exception, sur le
     .includes('corps: `Contrat ${contrat.numero_contrat || ""} annulé. Annulez la DPAE sur Net-Entreprises sous 48h.`'));
 });
 
-test('« Mes DPAE » : contrat signé puis annulé ou rompu toujours listé, un seul écart', () => {
+test('« Mes DPAE » : contrat signé puis annulé ou rompu listé si la DPAE y est déclarée, un seul écart', () => {
   const sql = read(`supabase/migrations/${MES_DPAE}`);
   const fonction = corps(sql, 'CREATE OR REPLACE FUNCTION public.fn_mes_dpae(', '$fn_mes_dpae_rompu$');
   assert.equal(md5(corpsDump('fn_mes_dpae')), EMPREINTES.fn_mes_dpae[0], 'dump : corps LIVE relu');
   assert.equal(fonction, derive(corpsDump('fn_mes_dpae'), [[
     "    AND cm.statut IN ('SIGNE_COMPLET', 'SIGNE_PARTIEL');\n",
     "    AND (cm.statut IN ('SIGNE_COMPLET', 'SIGNE_PARTIEL')\n"
-    + "         -- Contrat signé des deux côtés puis annulé ou rompu : reste listé (numéro de DPAE visible), comme avant que\n"
-    + "         -- le statut terminal ne s'enregistre (20261212131000).\n"
+    + "         -- Contrat signé des deux côtés puis annulé ou rompu, DPAE déclarée : reste listé (numéro de DPAE visible),\n"
+    + "         -- comme avant que le statut terminal ne s'enregistre (20261212131000). Sans DPAE déclarée, il n'est pas\n"
+    + "         -- listé : il compterait sinon dans les DPAE à confirmer.\n"
     + "         OR (cm.statut IN ('RUPTURE_SOIGNANT', 'RUPTURE_ETAB', 'ANNULE')\n"
-    + "             AND cm.signature_soignant IS TRUE AND cm.signature_etablissement IS TRUE));\n"]], 'fn_mes_dpae'));
+    + "             AND cm.signature_soignant IS TRUE AND cm.signature_etablissement IS TRUE\n"
+    + "             AND cm.dpae_effectuee IS TRUE));\n"]], 'fn_mes_dpae'));
+  assert.match(sql, /NOT IN \('d039081ef6328df33c983199b984f240', '541c32d8d8a8ae6c3c07e9de0aa18f16', '[0-9a-f]{32}'\)/,
+    'préflight : LIVE, première version de la migration, corps final');
   assert.equal(md5(fonction), EMPREINTES.fn_mes_dpae[1]);
   assert.match(sql, /CREATE OR REPLACE FUNCTION public\.fn_mes_dpae\(\)\nRETURNS jsonb\nLANGUAGE plpgsql\nSTABLE SECURITY DEFINER\nSET search_path TO 'public'\n/);
   // Préflight : prérequis 20261212131000 exigé (version de dec_proteger_signature_contrat).
@@ -163,6 +170,8 @@ test('« Mes DPAE » : contrat signé puis annulé ou rompu toujours listé, un 
   // La page web n'affiche pas statut_contrat et n'en dérive aucune action (statu quo d'affichage).
   const page = read('src/pages/MesDPAE.tsx');
   assert.equal(page.split('statut_contrat').length - 1, 1, 'statut_contrat seulement déclaré dans le type de la page');
+  // Le critère retenu est celui par lequel la page sépare « Validées » de « À confirmer par l'étab ».
+  assert.match(page, /const nbEnAttente = dpae\.filter\(\(d\) => !d\.dpae_effectuee\)\.length;/);
 });
 
 test('câblage : validate-pr (node, suite staging, banc PostgreSQL 17)', () => {
