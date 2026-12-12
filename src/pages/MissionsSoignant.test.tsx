@@ -75,4 +75,19 @@ describe('MissionsSoignant — onglets accessibles', () => {
     expect(passees).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', 'missions-tab-historique');
   });
+
+  it.each([
+    '/soignant/missions?tab=disponibles',
+    '/soignant/missions?onglet=disponibles',
+  ])('%s ouvre « À venir » : la page n’a que trois onglets', (url) => {
+    render(
+      <MemoryRouter initialEntries={[url]}>
+        <MissionsSoignant />
+      </MemoryRouter>,
+    );
+
+    expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['Candidatures', 'À venir', 'Passées']);
+    expect(screen.getByRole('tab', { name: 'À venir' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('aria-labelledby', 'missions-tab-mes_missions');
+  });
 });

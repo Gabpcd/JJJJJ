@@ -135,17 +135,23 @@ export const CarteMissionSoignant = React.memo(function CarteMissionSoignant({ m
           return (
             <span className="text-primary font-bold text-sm inline-flex flex-wrap items-center gap-1" title={infobulle}>
               💰 {tauxBase.toFixed(2)} €/h
+              {/* Badges purement visuels : leur nature et leur pourcentage sont repris,
+                  avec le montant, dans le texte masqué ci-dessous. Sans `aria-hidden`,
+                  un lecteur d'écran annoncerait deux fois « Nuit +25 % ». Les badges
+                  n'existent que si `infobulle` existe (même liste de majorations). */}
               {majorations.map((maj) => (
                 <span
                   key={maj.type}
                   data-testid={`badge-majoration-${maj.type}`}
+                  aria-hidden={infobulle ? true : undefined}
                   className="text-[10px] font-semibold text-warning bg-warning/10 px-1.5 py-0.5 rounded-full"
                 >
                   {libelleBadgeMajoration(maj)}
                 </span>
               ))}
               {/* Le `title` n'est ni annoncé par VoiceOver ni survolable au doigt :
-                  même détail (nature, pourcentage, montant) en texte masqué visuellement. */}
+                  même détail (nature, pourcentage, montant) en texte masqué visuellement,
+                  seule annonce des majorations pour un lecteur d'écran. */}
               {infobulle && (
                 <span className="sr-only" data-testid="detail-majorations">{infobulle}</span>
               )}

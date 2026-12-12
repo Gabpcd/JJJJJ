@@ -1,6 +1,6 @@
 import Foundation
 
-/// Onglets de « Mes missions » (lot 1, T5), dans l'ordre du web (`MissionsSoignant.tsx` l.330-334) :
+/// Onglets de « Mes missions » (lot 1, T5), dans l'ordre du web (`MissionsSoignant.tsx` l.204-208) :
 /// Candidatures · À venir · Passées. La recherche de missions disponibles vit dans Explorer.
 public enum MesMissionsOnglet: String, CaseIterable, Sendable, Identifiable {
     case candidatures
@@ -20,7 +20,7 @@ public enum MesMissionsOnglet: String, CaseIterable, Sendable, Identifiable {
     /// Identifiant d'accessibilité du bouton d'onglet (`missions-tab-candidatures|avenir|passees`).
     public var identifiant: String { "missions-tab-\(rawValue)" }
 
-    /// Onglet initial du web (l.118-126) : `?tab=candidatures` → Candidatures ; `?tab=passees` ou
+    /// Onglet initial du web (l.95-99) : `?tab=candidatures` → Candidatures ; `?tab=passees` ou
     /// l'ancien `?onglet=historique` → Passées ; tout le reste (dont `?tab=a-venir`, cible des
     /// redirections `/soignant/planning` et `/soignant/calendrier-sync`) → À venir. Point de fusion
     /// T10 : le coordinateur de liens choisit l'onglet par cette fonction, jamais par une table à lui.
@@ -31,12 +31,12 @@ public enum MesMissionsOnglet: String, CaseIterable, Sendable, Identifiable {
     }
 }
 
-/// Textes et lignes de « Mes missions », portés de `MissionsSoignant.tsx` (l.425-630). Vouvoiement
+/// Textes et lignes de « Mes missions », portés de `MissionsSoignant.tsx` (l.289-461). Vouvoiement
 /// sobre (décision 9) pour les textes propres à l'app ; la note « net estimé » est reprise mot pour mot
 /// (`AccueilPresentation.noteNetEstime`, HARD STOP n°4). Horaires en heure de Paris (`DateHeureParis`,
 /// jetons date-fns) ; taux et montants = valeurs serveur, jamais recalculées (PRINCIPES §3).
 public enum MesMissionsPresentation {
-    /// Statuts lus par onglet, ceux des requêtes du web (l.183, l.219-225).
+    /// Statuts lus par onglet, ceux des requêtes du web (l.138, l.168-174).
     public static let statutsCandidatures = ["EN_ATTENTE", "EN_ATTENTE_VALIDATION_ETAB"]
     public static let statutsAVenir = ["ASSIGNEE", "EN_COURS"]
     public static let statutsPassees = ["TERMINEE", "ANNULEE_PAR_SOIGNANT", "ANNULEE_PAR_ETABLISSEMENT", "ABSENCE"]
@@ -49,7 +49,7 @@ public enum MesMissionsPresentation {
 
     // MARK: - Planning
 
-    /// Port de `enrichirAvecPlanning` (l.56-99) : `analyserCompletudePlanningMission` sur les seuls
+    /// Port de `enrichirAvecPlanning` (l.36-80) : `analyserCompletudePlanningMission` sur les seuls
     /// créneaux PREVISIONNEL **relus** de la mission (ceux qui portent son id : pager du lot 0 côté
     /// Supabase, `mission_id` des fixtures en démo). Le repli ponctuel ajouté par le planning candidat
     /// (`MissionBusiness.enrich`, sans `mission_id`) n'est jamais compté deux fois : la complétude le
@@ -82,7 +82,7 @@ public enum MesMissionsPresentation {
         }
     }
 
-    /// Pastille d'urgence du web (l.548) : « 🔥 Urgent », `aria-label="Urgent"`.
+    /// Pastille d'urgence du web (l.378) : « 🔥 Urgent », `aria-label="Urgent"`.
     public static let badgeUrgent = Badge("🔥 Urgent", ton: .attention, texteAccessible: "Urgent")
 
     /// Ligne affichée d'un onglet : chaînes déjà formatées, la vue n'ajoute aucune règle.
@@ -108,13 +108,13 @@ public enum MesMissionsPresentation {
     }
 
     /// Taux horaire serveur d'une ligne (« 26,00 €/h », format natif d'Explorer et du détail) ; masqué
-    /// s'il est absent **ou nul**, comme le web (`{m.taux_horaire_base && …}`, l.470 et l.562).
+    /// s'il est absent **ou nul**, comme le web (`{m.taux_horaire_base && …}`, l.334 et l.392).
     public static func remuneration(_ taux: Double?) -> String? {
         guard let taux, taux != 0 else { return nil }
         return AccueilPresentation.remuneration(taux)
     }
 
-    /// Candidature en attente (l.428-485) ; `nil` sans mission relue (le web l'écarte, l.188).
+    /// Candidature en attente (l.290-341) ; `nil` sans mission relue (le web l'écarte, l.141).
     public static func ligne(candidature: CandidatureRecord, maintenant: Date) -> Ligne? {
         guard let mission = candidature.mission else { return nil }
         var badges = [Badge(badgeEnAttente, ton: .attention)]
@@ -133,7 +133,7 @@ public enum MesMissionsPresentation {
                      remuneration: remuneration(mission.record.tauxHoraireBase), montant: nil)
     }
 
-    /// Mission à venir (l.502-560) : statut, urgence, prochain créneau et sa durée.
+    /// Mission à venir (l.348-397) : statut, urgence, prochain créneau et sa durée.
     public static func ligneAVenir(_ mission: Mission, maintenant: Date) -> Ligne {
         var badges = [badgeStatut(mission.record.statut)]
         if mission.record.estUrgente { badges.append(badgeUrgent) }
@@ -157,7 +157,7 @@ public enum MesMissionsPresentation {
                      remuneration: remuneration(mission.record.tauxHoraireBase), montant: nil)
     }
 
-    /// Mission passée (l.566-598) : statut, période, établissement, montant serveur selon le régime.
+    /// Mission passée (l.405-442) : statut, période, établissement, montant serveur selon le régime.
     public static func lignePassee(_ mission: Mission, finance: MissionGainLigne?) -> Ligne {
         Ligne(id: mission.id, badges: [badgeStatut(mission.record.statut)], titre: mission.record.intitule,
               lieu: lieu(mission, avecVille: false), jour: nil, horaire: periodePassee(mission), horaireAConfirmer: false,
@@ -193,12 +193,12 @@ public enum MesMissionsPresentation {
         return Badge(statut(code), ton: ton)
     }
 
-    /// « ★ Priorité historique » : message de candidature contenant « super-like » (l.434, casse ignorée).
+    /// « ★ Priorité historique » : message de candidature contenant « super-like » (l.298, casse ignorée).
     public static func estPrioriteHistorique(_ candidature: CandidatureRecord) -> Bool {
         (candidature.message ?? "").lowercased().contains("super-like")
     }
 
-    /// Mode de contrat choisi (l.443) : « Libéral » pour `LIBERAL`, « Salarié » pour toute autre valeur.
+    /// Mode de contrat choisi (l.322) : « Libéral » pour `LIBERAL`, « Salarié » pour toute autre valeur.
     public static func contratChoisi(_ candidature: CandidatureRecord) -> String? {
         guard let choisi = candidature.typeContratChoisi, !choisi.isEmpty else { return nil }
         return choisi == "LIBERAL" ? "Libéral" : "Salarié"
@@ -263,7 +263,7 @@ public enum MesMissionsPresentation {
         public var action: String
     }
 
-    /// États vides du web (l.488-490, l.562, l.602-604), au vouvoiement ; chacun renvoie vers Explorer.
+    /// États vides du web (l.342-344, l.400, l.453-455), au vouvoiement ; chacun renvoie vers Explorer.
     public static func etatVide(_ onglet: MesMissionsOnglet) -> EtatVide {
         switch onglet {
         case .candidatures:
@@ -281,7 +281,7 @@ public enum MesMissionsPresentation {
         }
     }
 
-    /// Message de chargement du web (l.391-395).
+    /// Message de chargement du web (l.262-267).
     public static func chargement(_ onglet: MesMissionsOnglet) -> String {
         onglet == .candidatures
             ? "Chargement des candidatures — En attente de réponse de l’établissement…"

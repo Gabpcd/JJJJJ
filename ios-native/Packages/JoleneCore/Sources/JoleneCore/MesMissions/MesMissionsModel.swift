@@ -13,14 +13,14 @@ import Combine
 /// - une réponse reçue pour un epoch périmé, ou dépassée par une lecture plus récente du même
 ///   onglet, est abandonnée.
 ///
-/// Pages : lecture **cumulative** du web (« M1 », `range(0, (page + 1) * 50 - 1)`, l.244-246) — le
+/// Pages : lecture **cumulative** du web (« M1 », `range(0, (page + 1) * 50 - 1)`, l.177-179) — le
 /// port rend les pages 0…`page` d'un seul tenant et la liste est **remplacée** (aucun ajout local :
 /// une mission terminée entre deux lectures ne fait sauter aucune ligne). Chaque sélection d'onglet
-/// revient à la première page, comme le web (l.248 : `setPage(0)` au changement d'onglet) ; une
+/// revient à la première page, comme le web (l.202 : `setPage(0)` au changement d'onglet) ; une
 /// relecture (apparition de l'écran, tirer pour actualiser, « Réessayer ») garde les pages déjà
 /// chargées, comme le `refreshTick` du web, liste conservée pendant la relecture. « Charger plus »
 /// (À venir, Passées) relit une page de plus ; il n'est proposé que si la dernière lecture était
-/// pleine (`aSuivre`, web l.623) et actif seulement hors relecture et hors page suivante en cours
+/// pleine (`aSuivre`, web l.460) et actif seulement hors relecture et hors page suivante en cours
 /// (`Liste.peutChargerPlus`, seule règle du modèle et de l'écran : jamais un tap perdu sans retour).
 /// Lecture seule.
 @MainActor

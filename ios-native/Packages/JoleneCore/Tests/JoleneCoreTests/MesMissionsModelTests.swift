@@ -360,7 +360,7 @@ final class MesMissionsModelTests: XCTestCase {
 
     /// Effet (c) de la revue B8 de T5 : tirer pour actualiser (et chaque apparition de l'écran) relit les
     /// pages déjà chargées, comme le web qui garde `page` (`refreshTick`) ; seule une sélection d'onglet
-    /// revient à la première page (`setPage(0)`, l.248).
+    /// revient à la première page (`setPage(0)`, l.202).
     func testRelectureGardeLesPagesChargeesEtSelectionRevientALaPremiere() async throws {
         let port = ScriptedMesMissions(aVenir: [.page(page(["m-1"], aSuivre: true)),
                                                 .page(page(["m-1", "m-2"], page: 1, aSuivre: true)),

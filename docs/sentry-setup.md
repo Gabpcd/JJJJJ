@@ -130,7 +130,7 @@ Filtres de tri utiles :
 | `is:unresolved` | À traiter en priorité |
 | `tag:source:logger` | Erreurs catchées via `logger.error` |
 | `tag:source:handleError` | Erreurs catchées via `handleError(Silent)` |
-| `tag:contexte:*` | Contexte métier (ex. `MissionsSoignant.heuresSemaine`) |
+| `tag:contexte:*` | Contexte métier (ex. `MissionsSoignant.chargement`) |
 | `level:error` | Erreurs (vs warnings, info) |
 | `tag:test:true` | À exclure du dashboard principal |
 

@@ -4,7 +4,7 @@ import Supabase
 import XCTest
 @testable import JoleneSupabase
 
-/// Mes missions du lot 1 (T5) : requêtes de `MissionsSoignant.tsx` l.177-233 sous le JWT du soignant
+/// Mes missions du lot 1 (T5) : requêtes de `MissionsSoignant.tsx` l.133-175 sous le JWT du soignant
 /// — `candidatures` en attente avec la mission embarquée, missions à venir et passées assignées au
 /// soignant, lecture cumulative des pages de 50 comme le web (`range(0, (page + 1) * 50 - 1)`, départage
 /// par `id`) — **sans** l'embed `etablissements(...)` du web : noms par
@@ -136,7 +136,7 @@ final class SupabaseMesMissionsGatewayTests: XCTestCase {
         XCTAssertTrue(registry.unmatched.isEmpty)
     }
 
-    /// Lecture cumulative du web (« M1 », `range(0, (page + 1) * PAGE_SIZE - 1)`, l.244-246) : la page 1
+    /// Lecture cumulative du web (« M1 », `range(0, (page + 1) * PAGE_SIZE - 1)`, l.177-179) : la page 1
     /// relit les lignes 0 à 99 et remplace la liste. Une page disjointe (50-99) sautait une mission quand
     /// une autre sortait de la requête entre deux lectures (`fin_le` dépassée), revue B8 de T5.
     func testAVenirPageSuivanteRelitLesPagesCumuleesCommeLeWeb() async throws {
@@ -152,7 +152,7 @@ final class SupabaseMesMissionsGatewayTests: XCTestCase {
         XCTAssertEqual(lecture.query("order"), "debut_le.asc.nullslast,id.asc.nullslast")
         XCTAssertEqual(page.page, 1)
         XCTAssertEqual(page.missions.map(\.id), ids, "ordre serveur conservé")
-        XCTAssertTrue(page.aSuivre, "lecture pleine (100 = 2 × 50) : « Charger plus de missions » proposé (web l.623)")
+        XCTAssertTrue(page.aSuivre, "lecture pleine (100 = 2 × 50) : « Charger plus de missions » proposé (web l.460)")
         XCTAssertEqual(registry.requests(to: "/rest/v1/mission_creneaux").count, 2, "créneaux des 100 missions relues, deux lots")
         XCTAssertEqual(page.missions.map { $0.creneauxPlanifies.map(\.id) }, ids.map { ["s-\($0)"] })
         XCTAssertTrue(registry.unmatched.isEmpty, "requêtes non stubées : \(registry.unmatched.map(\.path))")

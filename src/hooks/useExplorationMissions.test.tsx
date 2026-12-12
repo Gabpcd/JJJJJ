@@ -126,6 +126,23 @@ describe('chargement et cache Explorer', () => {
     await expect(chargement).resolves.toEqual([offre]);
   });
 
+  it('lit toutes les colonnes financières dont la carte a besoin, régime compris', async () => {
+    const lectures: any[] = [];
+    mocks.from.mockImplementation((table: string) => {
+      const query = builder(table === 'soignants' ? mocks.profils : mocks.missions);
+      if (table === 'missions') lectures.push(query);
+      return query;
+    });
+    await chargerMissionsExploration(options, profil, new AbortController().signal);
+    expect(lectures).toHaveLength(1);
+    const colonnes = String(lectures[0].select.mock.calls[0][0]).split(',').map(c => c.trim());
+    // Champs lus par montantFinanceAfficheMission (src/lib/missionFinanceDisplay.ts).
+    for (const colonne of ['type_contrat_recherche', 'type_contrat_applique', 'soignant_assigne_id',
+      'taux_horaire_base', 'taux_rist_plafonne', 'rist_plafond_applique', 'net_estime', 'net_a_payer', 'total_brut']) {
+      expect(colonnes).toContain(colonne);
+    }
+  });
+
   it('oublie une RCP supprimée puis reflète son remplacement après invalidation', async () => {
     const { wrapper, client } = contexte();
     mocks.profils.mockResolvedValue({ data: { ...profil, type_exercice: 'LIBERAL' }, error: null });
