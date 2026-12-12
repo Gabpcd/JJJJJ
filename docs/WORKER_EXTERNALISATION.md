@@ -167,6 +167,80 @@ https://www.net-entreprises.fr/declaration-prealable-embauche/.
 
 Option B future : API tiers déclarant URSSAF directe (Sprint 5+).
 
+#### Verrou du rappel (12/12/2026) — inconditionnel, levé seulement par une migration validée
+
+**Ce qui est verrouillé.** Le déclencheur BEFORE INSERT `dec_verrou_rappel_dpae_annulation`
+(migration `20261212130500_verrou_rappel_dpae_annulation.sql`) agit sur les actions des deux
+types que l'Edge envoie au même rappel, `DPAE_ANNULATION` et `DPAE_ANNULATION_NOTIF`
+(`process-externalisation-actions/index.ts`, l. 192-194). Le verrou est inconditionnel :
+aucun paramètre, aucun interrupteur d'administration, la fonction ne lit aucune table. Toute
+action de ces types insérée avec un autre statut que
+`CANCELLED` ou `DONE` (`PENDING` par défaut, mais aussi `ERROR`, `PENDING_AIFE` ou
+`PROCESSING`) est insérée `CANCELLED`. Cela vaut quel que soit l'écrivain :
+`fn_annuler_mission_etab`, `fn_annuler_candidature_soignant`,
+`fn_declarer_empechement_imperieux`, `fn_annuler_mission_complete`, ou un écrivain futur.
+`traite_le` est posé, `next_retry_at`, `cron_lock_at` et `cron_lock_par` vidés, et le motif
+`DPAE_ANNULATION_RAPPEL_VERROUILLE` est écrit dans `derniere_erreur` et `resultat`. Le worker ne
+prend jamais une action `CANCELLED`, l'administration ne peut pas la relancer, et la
+transaction d'annulation n'est jamais interrompue. Par la file d'actions, aucun e-mail ni
+notification push de rappel ne part.
+
+**Périmètre.** Le verrou couvre la file d'actions. La réservation du gabarit e-mail aux
+appels de service est traitée par un lot dédié.
+
+**Limite.** Le verrou agit à l'insertion seulement : il ne touche ni une action déjà présente
+dans la table, ni un changement de statut ultérieur.
+
+**Pourquoi.** Jusqu'au 12/12/2026, aucun rappel n'était jamais parti : l'Edge exige un
+contrat au statut `RUPTURE_ETAB`, que `dec_proteger_signature_contrat` remettait à
+`SIGNE_COMPLET` sur tout contrat signé des deux côtés. La migration
+`20261212131000_rupture_contrat_signe_enregistree.sql` fait tenir la rupture : sans verrou,
+l'annulation par l'établissement d'un contrat salarié signé (CDD, CDDU, VACATION) enverrait
+pour la première fois le rappel ci-dessous à l'établissement, sans condition sur la DPAE
+déclarée. Ce texte expose une démarche et un délai à un utilisateur : HARD STOP n°4. Le dépôt
+ne contient aucune source primaire du délai « 48 heures » (seules mentions : ce document, le
+payload `echeance_legale_h: 48` des fonctions SQL, l'Edge et le gabarit de l'e-mail).
+
+**Texte exact qui partirait** (destinataire : le compte établissement du contrat) :
+
+- e-mail `DPAE_ANNULATION_RAPPEL` (gabarit : `supabase/functions/send-email/index.ts`,
+  l. 1550-1564 ; type transactionnel toujours envoyé, l. 185 et 206 ; appel par l'Edge :
+  `process-externalisation-actions/index.ts`, l. 822-848) :
+  - objet : « Action requise — annuler la DPAE du contrat {numero_contrat} » ;
+  - titre : « Annulation DPAE à effectuer » ;
+  - « Le contrat {numero_contrat} a été annulé. » ;
+  - encadré : « Type : {type_contrat} », « DPAE : {dpae_numero, ou —} », « Délai : 48 heures » ;
+  - encadré : « Effectuez l’annulation sur Net-Entreprises et conservez la preuve dans votre dossier. » ;
+  - bouton « Ouvrir Net-Entreprises → » vers https://www.net-entreprises.fr/declaration-prealable-embauche/ ;
+- notification push (`supabase/functions/process-externalisation-actions/index.ts`,
+  envoi l. 850-869, titre et corps l. 857-858) : titre « ⚠️ Annulation DPAE à effectuer »,
+  corps « Contrat {numero_contrat} annulé. Annulez la DPAE sur Net-Entreprises sous 48h. »,
+  lien `/contrat/{contrat_id}`.
+
+**Lever le verrou : par une migration, dans une PR validée par la fondatrice.** Il n'existe
+aucun moyen de l'activer depuis l'administration. Le lever demande une migration qui redéfinit
+ou supprime `dec_verrou_rappel_dpae_annulation`, dans une PR soumise à la validation explicite
+de la fondatrice avant merge (HARD STOP n°4 : le rappel expose une démarche et un délai). La
+PR doit d'abord régler, et la fondatrice valider :
+
+1. Le texte de l'e-mail et de la notification push ci-dessus.
+2. Le fondement du délai annoncé (« sous 48h », « Délai : 48 heures ») : source primaire à
+   citer, ou retrait du délai.
+3. La condition d'envoi : aujourd'hui `fn_annuler_mission_etab` enfile l'action pour tout
+   contrat salarié signé, que la DPAE ait été déclarée ou non (`fn_declarer_empechement_imperieux`
+   exige `dpae_effectuee` ou `dpae_numero`).
+4. Les statuts de contrat que l'Edge accepte. Il n'accepte que les actions dont le contrat est
+   `RUPTURE_ETAB` (`process-externalisation-actions/index.ts`, l. 787-794). Les autres
+   finiraient en `ERROR` (`DPAE_CONTRAT_SALARIE_IDENTITY_MISMATCH`) sans rien envoyer :
+   - celles de l'annulation d'une candidature acceptée (contrat `RUPTURE_SOIGNANT`) ;
+   - celles d'un empêchement impérieux (contrat resté `SIGNE_COMPLET`) ;
+   - celles de `fn_annuler_mission_complete` (litige, payload sans `contrat_id`).
+   Lever le verrou sans changer l'Edge ne couvrirait donc que la rupture par l'établissement.
+5. Le statut d'un contrat signé après un empêchement impérieux.
+
+Une fois le verrou levé, seules les actions créées ensuite seraient traitées : les actions
+verrouillées restent `CANCELLED`.
+
 ### `AVOIR_PDF_GENERATION`
 
 Payload :

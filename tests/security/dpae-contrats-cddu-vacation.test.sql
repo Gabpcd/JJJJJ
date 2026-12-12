@@ -15,8 +15,10 @@
 --     faux ; NULL → NULL), IMMUTABLE, SECURITY INVOKER, search_path vide,
 --     EXECUTE refusé à anon ;
 --   - les cinq fonctions redéfinies : SECURITY DEFINER, propriétaire
---     postgres, search_path et droits attendus, un seul appel au helper, plus
---     aucune liste héritée « 'CDD', 'CDD' » ; inventaire SECURITY DEFINER des
+--     postgres, search_path et droits attendus, nombre attendu d'appels au
+--     helper (un seul ; deux pour fn_mes_dpae depuis 20261212131500, qui teste
+--     aussi le type du contrat plus récent), plus aucune liste héritée
+--     « 'CDD', 'CDD' » ; inventaire SECURITY DEFINER des
 --     trois RPC recensées aligné sur le corps installé ;
 --   - fn_mes_dpae appelée par le soignant (rôle authenticated) liste ses
 --     contrats signés CDD, CDDU et VACATION, jamais REMPLACEMENT_LIBERAL ni un
@@ -65,12 +67,12 @@ BEGIN
 
   -- ── 2. Les cinq fonctions installées ──────────────────────────────────────
   FOR f IN SELECT * FROM (VALUES
-    ('fn_mes_dpae()', ARRAY['search_path=public']::text[], true, 'RPC_UTILISATEUR_AUTH_INTERNE'),
-    ('fn_rappel_dpae_quotidien()', ARRAY['search_path=public']::text[], false, NULL),
-    ('fn_pointer_arrivee(uuid,numeric,numeric,numeric,text,text,text)', ARRAY['search_path=public']::text[], true, 'RPC_UTILISATEUR_AUTH_INTERNE'),
-    ('fn_annuler_candidature_soignant(uuid,text,text,text)', ARRAY['search_path=public']::text[], true, 'RPC_UTILISATEUR_AUTH_INTERNE'),
-    ('dec_email_contrat_signe_complet()', ARRAY['search_path=""']::text[], false, NULL)
-  ) AS t(signature, config, authenticated_execute, categorie) LOOP
+    ('fn_mes_dpae()', ARRAY['search_path=public']::text[], true, 'RPC_UTILISATEUR_AUTH_INTERNE', 2),
+    ('fn_rappel_dpae_quotidien()', ARRAY['search_path=public']::text[], false, NULL, 1),
+    ('fn_pointer_arrivee(uuid,numeric,numeric,numeric,text,text,text)', ARRAY['search_path=public']::text[], true, 'RPC_UTILISATEUR_AUTH_INTERNE', 1),
+    ('fn_annuler_candidature_soignant(uuid,text,text,text)', ARRAY['search_path=public']::text[], true, 'RPC_UTILISATEUR_AUTH_INTERNE', 1),
+    ('dec_email_contrat_signe_complet()', ARRAY['search_path=""']::text[], false, NULL, 1)
+  ) AS t(signature, config, authenticated_execute, categorie, appels_helper) LOOP
     IF NOT EXISTS (
       SELECT FROM pg_proc p
        WHERE p.oid = to_regprocedure('public.' || f.signature)
@@ -78,7 +80,7 @@ BEGIN
          AND pg_get_userbyid(p.proowner) = 'postgres'
          AND p.proconfig IS NOT DISTINCT FROM f.config
          AND (length(p.prosrc) - length(replace(p.prosrc, 'public.fn_type_contrat_salarie(', '')))
-             / length('public.fn_type_contrat_salarie(') = 1
+             / length('public.fn_type_contrat_salarie(') = f.appels_helper
          AND strpos(p.prosrc, 'IN (''CDD'', ''CDD''') = 0)
     THEN RAISE EXCEPTION 'DPAE_SALARIE_CORPS_INSTALLE: %', f.signature; END IF;
     IF has_function_privilege('anon', to_regprocedure('public.' || f.signature), 'EXECUTE')

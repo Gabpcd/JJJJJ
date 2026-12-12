@@ -7,7 +7,10 @@
 --   20261212122000_pool_urgence_validation_attribution : la validation d'une
 --     acceptation du pool d'urgence attribue par fn_finaliser_attribution_mission ;
 --   20261212123000_annulation_candidature_contrat_du_soignant : l'annulation d'une candidature
---     acceptée rompt le contrat du soignant qui annule, pas celui d'un ancien titulaire.
+--     acceptée rompt le contrat du soignant qui annule, pas celui d'un ancien titulaire ;
+--   20261212131000_rupture_contrat_signe_enregistree : l'annulation ou la rupture écrite par le
+--     serveur tient sur un contrat signé des deux côtés (C2bis, O3 ; suite dédiée :
+--     tests/security/rupture-contrat-signe.test.sql).
 --
 -- ⚠️  JAMAIS EN PROD. Staging CI : job « sql-transaction » de validate-pr.yml,
 --     après les migrations candidates, sous SAVEPOINT puis ROLLBACK global ;
@@ -24,7 +27,7 @@
 --   C. annulation d'une candidature acceptée avec contrat (fn_annuler_candidature_soignant),
 --      contrat en attente de signatures puis contrat salarié signé : candidature ANNULEE,
 --      mission OUVERTE au régime NULL ; contrat non signé RUPTURE_SOIGNANT ; contrat signé
---      resté SIGNE_COMPLET (constat d'un défaut antérieur, C2bis) ; DPAE_ANNULATION enfilée
+--      RUPTURE_SOIGNANT aussi (C2bis, migration 20261212131000) ; DPAE_ANNULATION enfilée
 --      une fois pour le contrat salarié signé, jamais pour le contrat non signé ;
 --   D. libération posée par dec_penalite_annulation_tardive : régime NULL ;
 --   E. titulaire retiré seul, statut remis à OUVERTE par trg_coherence_statut_soignant :
@@ -314,13 +317,14 @@ BEGIN
   IF (SELECT statut FROM public.contrats_mission WHERE mission_id = pg_temp.rr_id(12)) IS DISTINCT FROM 'RUPTURE_SOIGNANT'
   THEN RAISE EXCEPTION 'REGIME_ROUVERTE C2 : contrat non signé non rompu : %',
     (SELECT statut FROM public.contrats_mission WHERE mission_id = pg_temp.rr_id(12)); END IF;
-  -- Contrat salarié signé des deux côtés : constat d'un défaut antérieur, hors de ces migrations. dec_proteger_signature_contrat
-  -- recalcule le statut depuis les deux signatures à chaque UPDATE : RUPTURE_SOIGNANT (comme ANNULE posé juste avant par
-  -- fn_trg_annuler_contrat_orphelin) redevient SIGNE_COMPLET, sans erreur. Si ce constat change, mettre à jour C2bis et C3.
-  IF (SELECT statut FROM public.contrats_mission WHERE mission_id = pg_temp.rr_id(19)) IS DISTINCT FROM 'SIGNE_COMPLET'
-  THEN RAISE EXCEPTION 'REGIME_ROUVERTE C2bis : statut du contrat signé changé (%) : mettre à jour ce constat',
+  -- Contrat salarié signé des deux côtés : rompu lui aussi. Avant la migration 20261212131000, dec_proteger_signature_contrat
+  -- recalculait le statut depuis les deux signatures à chaque UPDATE et RUPTURE_SOIGNANT redevenait SIGNE_COMPLET, sans
+  -- erreur ; le statut terminal écrit par le serveur est désormais conservé.
+  IF (SELECT statut FROM public.contrats_mission WHERE mission_id = pg_temp.rr_id(19)) IS DISTINCT FROM 'RUPTURE_SOIGNANT'
+  THEN RAISE EXCEPTION 'REGIME_ROUVERTE C2bis : contrat signé non rompu : %',
     (SELECT statut FROM public.contrats_mission WHERE mission_id = pg_temp.rr_id(19)); END IF;
-  -- DPAE_ANNULATION : seulement dans le cas prévu par la fonction (contrat salarié lu SIGNE_COMPLET), donc pour 119, une fois.
+  -- DPAE_ANNULATION : seulement dans le cas prévu par la fonction (contrat salarié SIGNE_COMPLET au moment de l'annulation,
+  -- lu avant la libération de la mission depuis 20261212131000), donc pour 119, une fois.
   IF EXISTS (SELECT 1 FROM public.externalisation_actions
               WHERE type_action = 'DPAE_ANNULATION' AND source_id = pg_temp.rr_id(112))
      OR (SELECT count(*) FROM public.externalisation_actions
@@ -525,7 +529,7 @@ END
 $rr_pool_reprise_controle$;
 
 -- ── O. Deux contrats sur la même mission : le nouveau titulaire annule sa candidature ──────────────────────────────
--- 24 : ancien titulaire salarié (contrat CDD signé, resté SIGNE_COMPLET après sa libération), nouveau titulaire libéral
+-- 24 : ancien titulaire salarié (contrat CDD signé, ANNULE à sa libération depuis 20261212131000), nouveau titulaire libéral
 --      (contrat en attente). 25 : ancien titulaire libéral (contrat ANNULE à sa libération), nouveau titulaire salarié
 --      (contrat signé). Le nouveau titulaire annule : seul SON contrat est visé, la DPAE_ANNULATION suit SON contrat.
 UPDATE public.soignants SET siret_liberal_verifie = true WHERE id = pg_temp.rr_id(4); -- rétabli après le cas K
@@ -581,7 +585,7 @@ CREATE TEMP TABLE rr_contrats_anciens AS
 DO $rr_deux_contrats_etat$
 BEGIN
   IF (SELECT count(*) FROM public.contrats_mission WHERE mission_id IN (pg_temp.rr_id(24), pg_temp.rr_id(25))) <> 4
-     OR (SELECT string_agg(statut, ',' ORDER BY mission_id) FROM rr_contrats_anciens) <> 'SIGNE_COMPLET,ANNULE'
+     OR (SELECT string_agg(statut, ',' ORDER BY mission_id) FROM rr_contrats_anciens) <> 'ANNULE,ANNULE'
   THEN RAISE EXCEPTION 'REGIME_ROUVERTE O3 : contrats des anciens titulaires inattendus : %',
     (SELECT jsonb_agg(jsonb_build_object('m', right(mission_id::text, 2), 's', statut)) FROM rr_contrats_anciens); END IF;
 END
@@ -616,8 +620,8 @@ BEGIN
      OR EXISTS (SELECT 1 FROM public.externalisation_actions
                  WHERE type_action = 'DPAE_ANNULATION' AND source_id = pg_temp.rr_id(124))
   THEN RAISE EXCEPTION 'REGIME_ROUVERTE O6 : mission 24, contrat du nouveau titulaire non rompu ou DPAE enfilée'; END IF;
-  -- 25 : contrat salarié signé du nouveau titulaire : DPAE_ANNULATION une fois, sur CE contrat (statut resté
-  -- SIGNE_COMPLET : constat C2bis, dec_proteger_signature_contrat).
+  -- 25 : contrat salarié signé du nouveau titulaire : DPAE_ANNULATION une fois, sur CE contrat (rompu :
+  -- RUPTURE_SOIGNANT depuis 20261212131000).
   IF (SELECT count(*) FROM public.externalisation_actions
        WHERE type_action = 'DPAE_ANNULATION' AND source_id = pg_temp.rr_id(125)) <> 1
      OR (SELECT (payload->>'contrat_id')::uuid FROM public.externalisation_actions

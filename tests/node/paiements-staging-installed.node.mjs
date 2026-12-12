@@ -191,7 +191,7 @@ test('ligne de commande : code fixe au journal et au résumé, sortie 1, aucun a
     + 'Registre des sept migrations paiements du staging : `PAIEMENTS_INSTALLED_COMMAND`\n');
 });
 
-test('workflow conserve les 73 suites et le bootstrap normal ; la garde du registre le précède', () => {
+test('workflow conserve les 74 suites et le bootstrap normal ; la garde du registre le précède', () => {
   const workflow = parse(workflowText);
   const steps = workflow.jobs['sql-transaction'].steps;
   const garde = steps.find(s => s.run === 'node scripts/ci/paiements-staging-installed.mjs');
@@ -211,7 +211,7 @@ test('workflow conserve les 73 suites et le bootstrap normal ; la garde du regis
   assert.match(rollback.run, /connect-staging-installed-proof\.mjs regressions/);
   assert.equal(rollback.env.CANDIDATE_SHA, '${{ github.event.pull_request.head.sha }}');
   assert.equal(rollback.env.PR_HEAD_REPOSITORY, undefined);
-  assert.equal([...rollback.run.matchAll(/^\s+tests\/[^\s]+\.sql$/gm)].length, 73);
+  assert.equal([...rollback.run.matchAll(/^\s+tests\/[^\s]+\.sql$/gm)].length, 74);
   assert.match(rollback.run, /^\s+tests\/security\/gardes-null-security-definer\.test\.sql$/m);
   assert.match(rollback.run, /^\s+tests\/non-regression\/sql\/contestation-paiement-soignant\.test\.sql$/m);
   assert.match(rollback.run, /^\s+tests\/security\/dpae-contrats-cddu-vacation\.test\.sql$/m);

@@ -208,6 +208,9 @@ jobs:
       - name: Réouverture d'une mission — régime remis à NULL, statuts de rupture des contrats, pool d'urgence attribué par la source unique, contrat du soignant qui annule, sans réseau
         run: node --test tests/node/regime-mission-rouverte.node.mjs
 
+      - name: Contrat signé — rupture enregistrée, pointage sur le contrat du titulaire, rappel DPAE_ANNULATION verrouillé, sans réseau
+        run: node --test tests/node/rupture-contrat-signe.node.mjs
+
       - name: Isolation du draft contrat SQL sans réseau
         run: node --test tests/node/contrat-v11-sql-proof.node.mjs
 
@@ -792,7 +795,7 @@ jobs:
             test "${MIGRATIONS[0]}" = 'supabase/migrations/20261001201055_reserver_remboursement_connect_avant_transfert.sql'
             MIGRATIONS=()
           fi
-          # Les 73 suites ci-dessous sont exécutées sur staging, sous SAVEPOINT/ROLLBACK.
+          # Les 74 suites ci-dessous sont exécutées sur staging, sous SAVEPOINT/ROLLBACK.
           SQL_TESTS=(
             tests/admin/security/admin-launch-access-guard.test.sql
             tests/admin/security/admin-document-moderation-hardening.test.sql
@@ -865,6 +868,7 @@ jobs:
             tests/security/notifications-classement-b9.test.sql
             tests/security/notifications-ecritures-serveur-b9.test.sql
             tests/security/regime-mission-rouverte.test.sql
+            tests/security/rupture-contrat-signe.test.sql
             tests/security/revue-store-missions-isolees.test.sql
             tests/non-regression/sql/contestation-paiement-soignant.test.sql
           )
@@ -1125,6 +1129,15 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE regime_mission_rouverte_banc'
           PGDATABASE=regime_mission_rouverte_banc node --test tests/postgres/regime-mission-rouverte.pg17.mjs
+      - name: Contrat signé — rupture refusée et pointage sur le contrat d'un ancien titulaire reproduits, puis corrigés (base dédiée)
+        # Même dump épinglé, puis les quatre migrations de la PR #1236. Avant : ANNULE, RUPTURE_ETAB et RUPTURE_SOIGNANT
+        # recalculés en SIGNE_COMPLET ; contrat rompu réutilisé à la réattribution ; pointage d'un titulaire sur le contrat
+        # de l'ancien refusé par le seul déclencheur. Puis 20261212130000, 130500, 131000 et 131500 et les suites SQL du
+        # lot et de #1236 ; statuts tenus, rappel DPAE_ANNULATION verrouillé (CANCELLED), refus exacts des deux RPC de
+        # pointage, contrats signés puis rompus toujours listés dans « Mes DPAE ».
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE rupture_contrat_signe_banc'
+          PGDATABASE=rupture_contrat_signe_banc node --test tests/postgres/rupture-contrat-signe.pg17.mjs
       - name: Alignement staging — résolution des alias du catalogue
         run: node --test tests/postgres/align-staging-catalogue.pg17.mjs
       - name: Factures — émission atomique et reprise email PostgreSQL 17 isolé
