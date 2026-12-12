@@ -50,14 +50,19 @@ export async function chargerMissionsExploration(
       && (!etablissementId || m.etablissement_id === etablissementId));
   }
 
+  // Colonnes financières : toutes celles que lit `montantFinanceAfficheMission`
+  // (missionFinanceDisplay). Sans `net_estime`, une mission salariée retombait sur
+  // « Calculé après assignation » alors que le serveur a déjà stocké son estimation.
+  // Le régime vient de la mission (`type_contrat_recherche` / `type_contrat_applique`).
   let query = supabase.from('missions').select(`
     id, intitule, description, service, profession_requise,
     specialite_medicale_requise, accepte_non_specialises,
     debut_le, fin_le, duree_heures, nb_creneaux, taux_horaire_base, taux_rist_plafonne, rist_plafond_applique,
-    total_brut, net_a_payer, est_urgente, niveau_urgence, statut,
+    total_brut, net_a_payer, net_estime, est_urgente, niveau_urgence, statut,
     heures_nuit, heures_dimanche, heures_ferie,
     montant_majoration_nuit, montant_majoration_dimanche, montant_majoration_ferie,
-    soignant_assigne_id, cree_le, etablissement_id, type_contrat_recherche, boostee_le, mode_remuneration, retrocession_pct
+    soignant_assigne_id, cree_le, etablissement_id, type_contrat_recherche, type_contrat_applique,
+    boostee_le, mode_remuneration, retrocession_pct
   `)
     .eq('statut', 'OUVERTE')
     .gte('debut_le', new Date().toISOString())

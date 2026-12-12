@@ -3,15 +3,15 @@ import JoleneCore
 import Supabase
 
 /// `MesMissionsPort` sur PostgREST (lot 1, T5), lecture seule, requêtes de `MissionsSoignant.tsx`
-/// (l.177-233) sous le JWT du soignant (RLS serveur) :
+/// (l.133-175) sous le JWT du soignant (RLS serveur) :
 /// - Candidatures : `candidatures` du soignant en attente (`EN_ATTENTE`, `EN_ATTENTE_VALIDATION_ETAB`),
 ///   `cree_le` décroissant, mission embarquée (`missions(...)`) ; une candidature dont la mission est
-///   masquée par la RLS (embed nul) est écartée, comme le web (l.188) ;
+///   masquée par la RLS (embed nul) est écartée, comme le web (l.141) ;
 /// - À venir : missions `ASSIGNEE` / `EN_COURS` assignées au soignant, non terminées (`fin_le` ≥
 ///   maintenant), `debut_le` croissant ; Passées : `TERMINEE`, `ANNULEE_PAR_SOIGNANT`,
 ///   `ANNULEE_PAR_ETABLISSEMENT`, `ABSENCE`, `debut_le` décroissant, avec les colonnes financières
 ///   (`net_estime`, `type_contrat_applique`) ;
-/// - pages : lecture **cumulative** du web (« M1 », l.244-246) — la page `n` relit les lignes
+/// - pages : lecture **cumulative** du web (« M1 », l.177-179) — la page `n` relit les lignes
 ///   `0…(n + 1) × MissionsPage.taille − 1` et l'appelant remplace sa liste ; jamais une page disjointe,
 ///   dont l'offset se décale quand une mission sort de la requête entre deux lectures (`fin_le`
 ///   dépassée) et fait sauter la suivante. Départage par `id` après `debut_le` (absent du web) : ordre
@@ -26,7 +26,7 @@ import Supabase
 /// leurs horaires. »). Aucun montant n'est recalculé.
 public struct SupabaseMesMissionsGateway: MesMissionsPort {
     public static let fallbackMessage = "Impossible de charger les missions et leurs horaires. Réessayez."
-    /// Colonnes de la ligne `candidatures` (requête du web, l.181).
+    /// Colonnes de la ligne `candidatures` (requête du web, l.136).
     public static let candidatureColumns = "id,statut,message,type_contrat_choisi,cree_le,mission_id"
     /// Colonnes financières lues en plus pour les missions passées (montant affiché selon le régime).
     public static let financeColumns = "net_estime,type_contrat_applique"

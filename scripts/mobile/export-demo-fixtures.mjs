@@ -1130,7 +1130,7 @@ export function buildDemoPaiementsDeclares(now = new Date(FIXED_NOW)) {
 /**
  * Mes missions démo (lot 1, T5) : candidatures EN_ATTENTE du profil fictif et missions passées.
  *   - `candidatures` : lignes `candidatures` (clés de la requête du web, `MissionsSoignant.tsx`
- *     l.181-184) sur deux missions ouvertes de `demo-missions.json` ; la seconde porte un message
+ *     l.135-139) sur deux missions ouvertes de `demo-missions.json` ; la seconde porte un message
  *     « super-like » (pastille « ★ Priorité historique ») et un choix de contrat libéral ;
  *   - `passees` : missions TERMINEE / ANNULEE_PAR_ETABLISSEMENT du soignant avec leurs créneaux et
  *     leurs colonnes financières (`net_estime`, `type_contrat_applique`). `demo-terminee-001` porte

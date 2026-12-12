@@ -86,6 +86,13 @@ test('soignant — badge de majorations aligné sur le calcul du serveur, Explor
   await expect(carte(page, nuit.intitule).getByTestId('detail-majorations')).toHaveText(
     'Majorations calculées sur les horaires prévus de cette mission : Nuit : +25\u00a0%, 67,50\u00a0€');
   await expect(carte(page, nuit.intitule).getByTestId('detail-majorations')).toHaveCSS('position', 'absolute');
+  // Une seule annonce : le badge visible (même nature et même pourcentage, sans le
+  // montant) est sorti de l'arbre d'accessibilité, il reste visible à l'écran.
+  await expect(carte(page, nuit.intitule).getByTestId('badge-majoration-nuit')).toHaveAttribute('aria-hidden', 'true');
+  await expect(carte(page, nuit.intitule).getByTestId('badge-majoration-nuit')).toBeVisible();
+  const arbreNuit = await carte(page, nuit.intitule).ariaSnapshot();
+  expect(arbreNuit.match(/Nuit/g)).toHaveLength(1);
+  expect(arbreNuit).toMatch(/Nuit : \+25\s%, 67,50\s€/);
   await sansDebordement(page);
 
   await recharger(page);
@@ -98,8 +105,8 @@ test('soignant — badge de majorations aligné sur le calcul du serveur, Explor
   const lecture = lectures.find(u => u.includes('statut=eq.OUVERTE'));
   expect(lecture).toMatch(/heures_nuit[\s\S]*montant_majoration_ferie/);
 
-  // « Mes missions » (/soignant/missions) monte aussi CarteMissionSoignant, mais seulement dans
-  // l'onglet « disponibles », qu'aucun bouton ni paramètre d'URL n'ouvre : la carte n'y est pas rendue.
+  // « Mes missions » (/soignant/missions) ne monte plus CarteMissionSoignant : son onglet
+  // « disponibles », qu'aucun bouton ni paramètre d'URL n'ouvrait, a été retiré.
   await aller(page, '/soignant/missions');
   await expect(page.getByRole('tablist', { name: 'Catégories de missions' }).getByRole('tab'))
     .toHaveText(['Candidatures', 'À venir', 'Passées']);
