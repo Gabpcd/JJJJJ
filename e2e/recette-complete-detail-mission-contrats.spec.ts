@@ -109,7 +109,7 @@ for (const scenario of scenarios) {
         await expect(page).toHaveURL(new RegExp(`/contrat/${ids.contrat}$`));
       }
       expect(state.calls.filter(call => /fn_(envoyer_otp|signer_contrat)/.test(call.name))).toEqual([]);
-      expect(state.external).toEqual([]); expect(state.errors).toEqual([]);
+      expect(state.unknown).toEqual([]); expect(state.external).toEqual([]); expect(state.errors).toEqual([]);
     } finally {
       await info.attach(`journal-detail-mission-${scenario.nom}`, { body: JSON.stringify({ scenario: scenario.nom, lectures,
         calls: state.calls.map(call => call.name), unknown: state.unknown, external: state.external, errors: state.errors }),
