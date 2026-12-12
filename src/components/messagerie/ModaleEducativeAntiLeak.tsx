@@ -64,7 +64,7 @@ export function ModaleEducativeAntiLeak({ ouvert, onFermer, detectedType }: Prop
         </DialogResponsiveHeader>
         <DialogResponsiveBody>
           <div className="flex flex-col items-center text-center gap-4">
-            <Mascotte etat="thinking" taille="lg" />
+            <Mascotte etat="thinking" taille="lg" decoratif />
             <p className="text-base font-semibold text-foreground">{description}</p>
             <p className="text-sm text-muted-foreground leading-relaxed">{EXPLICATION}</p>
           </div>

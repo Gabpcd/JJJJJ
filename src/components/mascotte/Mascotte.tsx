@@ -19,6 +19,13 @@ interface Props {
   className?: string;
   /** Texte alternatif pour les technologies d'assistance. */
   ariaLabel?: string;
+  /**
+   * Si true, la mascotte est purement décorative : ni `role`, ni `aria-label`,
+   * et `aria-hidden="true"`. À utiliser quand le texte voisin porte seul le
+   * sens (états vides, modales, héros) : sans cela, un lecteur d'écran annonce
+   * le libellé d'état, qui n'ajoute rien ou dit faux. `ariaLabel` est ignoré.
+   */
+  decoratif?: boolean;
 }
 
 const TAILLES: Record<TailleMascotte, { box: string; image: string }> = {
@@ -31,7 +38,9 @@ const TAILLES: Record<TailleMascotte, { box: string; image: string }> = {
 const LABELS_ETAT: Record<EtatMascotte, string> = {
   idle: 'Logo Jolene',
   happy: 'Logo Jolene, succès',
-  thinking: 'Logo Jolene, traitement en cours',
+  // Aucun traitement n'est associé à cet état (c'est une pose, pas un chargement) :
+  // le libellé n'annonce donc pas de « traitement en cours ».
+  thinking: 'Logo Jolene',
   celebrating: 'Logo Jolene, célébration',
   empty: 'Logo Jolene, aucun élément',
 };
@@ -42,13 +51,16 @@ export function Mascotte({
   animated = true,
   className,
   ariaLabel,
+  decoratif = false,
 }: Props) {
   const { box, image } = TAILLES[taille];
 
   return (
     <div
-      role="img"
-      aria-label={ariaLabel ?? LABELS_ETAT[etat]}
+      role={decoratif ? undefined : 'img'}
+      aria-label={decoratif ? undefined : ariaLabel ?? LABELS_ETAT[etat]}
+      aria-hidden={decoratif ? true : undefined}
+      data-mascotte-etat={etat}
       className={cn(
         'relative inline-flex items-center justify-center',
         box,

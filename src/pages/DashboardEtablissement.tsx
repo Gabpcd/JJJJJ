@@ -587,7 +587,7 @@ export default function DashboardEtablissement() {
         <div>
           <CardY2K variant="default" className="mb-6">
             <div className="flex flex-col items-center text-center gap-4 py-4">
-              <Mascotte etat="thinking" taille="lg" />
+              <Mascotte etat="thinking" taille="lg" decoratif />
               <div>
                 <h1 className="text-2xl font-bold text-foreground">
                   {compteEnPreparation ? 'Préparez votre' : 'Publiez votre'} <span className="text-gradient-hero">première mission</span>
