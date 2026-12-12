@@ -13,7 +13,9 @@
 //   * 20261212121000 : contrainte des statuts de contrat sur-ensemble strict (RUPTURE_SOIGNANT et RUPTURE_ETAB, écrits
 //     par le code), déclencheur de rupture terminale non SECURITY DEFINER, aucune donnée modifiée ;
 //   * 20261212122000 : fn_etab_valider_acceptation_urgence attribue par fn_finaliser_attribution_mission avec le choix
-//     de la candidature, refuse le choix absent avant toute écriture, garde signature, droits et branche REFUSER.
+//     de la candidature, refuse le choix absent avant toute écriture, garde signature, droits et branche REFUSER ;
+//   * 20261212123000 : fn_annuler_candidature_soignant ne diffère du corps LIVE que par la sélection du contrat
+//     (soignant de la candidature, le plus récent).
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -139,14 +141,17 @@ const POOL = '20261212122000_pool_urgence_validation_attribution.sql';
 const sansCommentaires = texte => texte.split('\n').filter(l => !/^\s*--/.test(l)).join('\n');
 const rupture = sansCommentaires(read(`supabase/migrations/${RUPTURE}`));
 const pool = sansCommentaires(read(`supabase/migrations/${POOL}`));
+const ANNULATION = '20261212123000_annulation_candidature_contrat_du_soignant.sql';
+const annulation = sansCommentaires(read(`supabase/migrations/${ANNULATION}`));
 const STATUTS_AVANT = ['BROUILLON', 'EN_ATTENTE_SIGNATURES', 'SIGNE_ETABLISSEMENT', 'SIGNE_SOIGNANT', 'SIGNE_COMPLET', 'ANNULE', 'EXPIRE'];
 
-test('migrations 121000 et 122000 : ordre, forme, préflight avant le DDL, post-condition en dernier', () => {
+test('migrations 121000, 122000 et 123000 : ordre, forme, préflight avant le DDL, post-condition en dernier', () => {
   const versions = readdirSync(join(RACINE, 'supabase/migrations')).filter(f => f.endsWith('.sql')).sort();
-  assert.deepEqual(versions.slice(versions.indexOf(MIGRATION), versions.indexOf(MIGRATION) + 3), [MIGRATION, RUPTURE, POOL]);
+  assert.deepEqual(versions.slice(versions.indexOf(MIGRATION), versions.indexOf(MIGRATION) + 4), [MIGRATION, RUPTURE, POOL, ANNULATION]);
   for (const [texte, prefixe, premierDdl] of [
     [rupture, 'statuts_contrat', 'ALTER TABLE public.contrats_mission'],
     [pool, 'pool_urgence', 'CREATE OR REPLACE FUNCTION public.fn_etab_valider_acceptation_urgence('],
+    [annulation, 'annulation_candidature', 'CREATE OR REPLACE FUNCTION public.fn_annuler_candidature_soignant('],
   ]) {
     assert.doesNotMatch(texte, /^\s*(BEGIN|COMMIT|ROLLBACK)\s*;/im);
     assert.doesNotMatch(texte, /\$\$/, 'délimiteurs nommés seulement');
@@ -205,4 +210,33 @@ test('validation du pool d’urgence : attribution par fn_finaliser_attribution_
   }
   assert.match(pool, /INSERT INTO private\.security_definer_inventory[\s\S]*'MIXTE_TENANT_ADMIN', pg_catalog\.md5\(p\.prosrc\)/);
   assert.match(pool, /'e6612d5b3bb4f8e838d2fe7b6d5926e9', '09110a0bc8eb8c8ed39b93d359049a83'/, 'préflight : corps LIVE relu ou rejeu');
+});
+
+test('annulation de candidature : seul changement, le contrat du soignant de la candidature, le plus récent', () => {
+  const ouverture = 'AS $fn_annuler_candidature$';
+  const brut = read(`supabase/migrations/${ANNULATION}`);
+  const nouveau = brut.slice(brut.indexOf(ouverture) + ouverture.length, brut.indexOf('$fn_annuler_candidature$;'));
+  assert.match(brut.slice(0, brut.indexOf(ouverture)),
+    /CREATE OR REPLACE FUNCTION public\.fn_annuler_candidature_soignant\(p_candidature_id uuid, p_motif_categorie text, p_texte_libre text, p_justificatif_storage_path text DEFAULT NULL::text\)\nRETURNS jsonb\nLANGUAGE plpgsql\nSECURITY DEFINER\nSET search_path TO 'public'\n$/);
+  const ancienneSelection = `  SELECT * INTO v_contrat FROM public.contrats_mission
+  WHERE mission_id = v_candidature.mission_id LIMIT 1;`;
+  const nouvelleSelection = `  -- Contrat du soignant qui annule (le plus récent), jamais celui d'un ancien titulaire de la mission.
+  SELECT * INTO v_contrat FROM public.contrats_mission
+  WHERE mission_id = v_candidature.mission_id
+    AND soignant_id = v_candidature.soignant_id
+  ORDER BY cree_le DESC, id DESC
+  LIMIT 1;`;
+  // Seule réécriture en plus, sans effet : garde d'identité NULL-sûre (soignant_id NOT NULL, v_uid NULL renvoyé avant),
+  // exigée par tests/node/gardes-null-security-definer.node.mjs pour toute nouvelle migration.
+  const ancienneGarde = '  IF v_candidature.soignant_id != v_uid THEN';
+  const nouvelleGarde = '  IF v_candidature.soignant_id IS DISTINCT FROM v_uid THEN';
+  // Tant que la re-baseline n'a pas eu lieu, le corps du dump est le corps LIVE : la redéfinition n'en diffère que par
+  // ces deux remplacements.
+  const live = corps('fn_annuler_candidature_soignant');
+  assert.ok(live, 'corps lu dans le dump');
+  if (live.includes(ancienneSelection)) {
+    assert.equal(nouveau, live.replace(ancienneSelection, nouvelleSelection).replace(ancienneGarde, nouvelleGarde));
+  } else assert.equal(live, nouveau, 'dump re-baseliné : corps de la migration');
+  assert.match(annulation, /'de94f91ff48fb57c98bd5e4963560452', 'dfbeda88b24c726d8cb66c980b1bbda5'/, 'préflight : corps LIVE relu ou rejeu');
+  assert.match(annulation, /INSERT INTO private\.security_definer_inventory[\s\S]*'RPC_UTILISATEUR_AUTH_INTERNE', pg_catalog\.md5\(p\.prosrc\)/);
 });
