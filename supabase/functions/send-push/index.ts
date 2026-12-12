@@ -341,6 +341,14 @@ Deno.serve(async (req) => {
     if (idempotencyKey && !IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
       return jsonResponse(req, { error: 'idempotency_key invalide' }, 400);
     }
+    // L'espace des clés d'idempotence appartient aux envois du serveur : aucun
+    // écran n'en fournit, une clé venue d'un jeton d'utilisateur est refusée.
+    if (idempotencyKey && !auth.isServiceRole) {
+      return jsonResponse(req, {
+        error: 'idempotency_key réservée aux appels de service (send-push)',
+        code: 'IDEMPOTENCY_KEY_RESERVEE_SERVICE',
+      }, 400);
+    }
 
     // Depuis le navigateur, seuls un admin actif ou un membre etablissement
     // autorise a gerer les missions peuvent cibler un tiers. La cible d'un
