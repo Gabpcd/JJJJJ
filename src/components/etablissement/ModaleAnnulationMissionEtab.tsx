@@ -171,6 +171,12 @@ export function ModaleAnnulationMissionEtab({
   // conséquence : elle ne dépend pas de l'aperçu et reste possible sans lui.
   const blocageApercu = apercuIndisponible && !revueForceMajeure;
   const erreurAffichee = erreur || (blocageApercu ? erreurApercu : null);
+  // La case cochée vaut pour ce qui est affiché au moment où elle est cochée
+  // (demande de revue, ou palier et montant de l'annulation) : elle retombe dès
+  // que l'un d'eux change, pour ne jamais valoir acceptation d'autres conséquences.
+  useEffect(() => {
+    setAccepte(false);
+  }, [revueForceMajeure, bucket.code, indemniteMontant]);
 
   async function confirmer() {
     if (loading) return;
