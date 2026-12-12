@@ -192,4 +192,20 @@ describe('ModaleAnnulationMissionEtab — contrat retenu pour l’aperçu', () =
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Confirmer l’annulation' })).toBeDisabled();
   });
+
+  it('la case cochée pour la revue ne vaut pas acceptation des conséquences d’une annulation', async () => {
+    rendre();
+    expect(await screen.findByText('Contrat signé avant pointage')).toBeInTheDocument();
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Inondation du service, fermeture décidée.' } });
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'CAS_FORCE_MAJEURE' } });
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByRole('button', { name: 'Demander la revue' })).toBeEnabled();
+
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'AUTRE' } });
+    expect(screen.getByText(/J'ai compris les conséquences financières/)).toBeInTheDocument();
+    expect(screen.getByRole('checkbox')).not.toBeChecked();
+    expect(screen.getByRole('button', { name: 'Confirmer l’annulation' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox'));
+    expect(screen.getByRole('button', { name: 'Confirmer l’annulation' })).toBeEnabled();
+  });
 });
