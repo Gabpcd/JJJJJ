@@ -384,9 +384,10 @@ for (const profession of ['IADE', 'IBODE']) {
         && url.searchParams.get('select') === 'id,mission_id,statut,cree_le'
         && url.searchParams.get('mission_id') === `eq.${idsEtablissement.mission}`;
       // SuiviMission.tsx : projection distincte de la carte et du planning.
-      const lectureSuivi = mission.statut === 'ASSIGNEE' && [...url.searchParams].length === 4
+      const lectureSuivi = mission.statut === 'ASSIGNEE' && [...url.searchParams].length === 5
         && url.searchParams.get('select') === 'id,statut,signature_soignant,signature_etablissement'
         && url.searchParams.get('mission_id') === `eq.${idsEtablissement.mission}`
+        && url.searchParams.get('soignant_id') === `eq.${idsEtablissement.soignant}`
         && url.searchParams.get('order') === 'cree_le.desc' && url.searchParams.get('limit') === '1';
       if (request.method() !== 'GET' || request.headers().authorization !== 'Bearer fixture-auth'
         || !['127.0.0.1', 'localhost'].includes(url.hostname)
