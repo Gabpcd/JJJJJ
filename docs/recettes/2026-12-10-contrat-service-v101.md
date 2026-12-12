@@ -77,6 +77,29 @@ légitime, ajouter son md5 aux versions acceptées dans une nouvelle revue. L'ar
 
 ## Témoin du seed Connect : recalage après application au staging
 
+**Fait le 10/12/2026, par la PR #1222 (merge `abfbac194`), autrement que par la procédure ci-dessous.**
+Référence : `docs/recettes/2026-10-16-catalogue-fixture-connect.md`, « Second recalage du 10 décembre 2026 ».
+Ce qui y est établi :
+
+- `20261210200000` et `20261210200100` ont été appliquées au staging à 16:24 UTC par le bootstrap du job SQL
+  de la PR #1227 (run `48592157165`), avec `20261210110000` (#1223, appliquée à 14:27 UTC) entre deux lectures
+  du témoin ;
+- le témoin a refusé sur #1222 à 17:15 UTC (run `48600831120`) : routines `df8960642e8e076993ef69cdf3bc127c`,
+  triggers `db77cfc764c59df58acedfca716b6dca` (le trigger vient de `20261210110000`) ;
+- `REVIEWED_CATALOGUE` porte depuis #1222 ces deux valeurs, colonnes inchangées
+  (`79d1a31741f690a651a66f1abce9f767`).
+
+Méthode retenue : la chaîne des journaux de CI entre deux lectures du témoin, pas la reconstruction décrite
+ci-dessous. Les md5 de `fn_signer_contrat_service` donnés au point 2 (`3098ef81…`, `a98f0248…`) n'ont donc
+pas été comparés à une lecture du staging : ce document ne les établit pas comme les valeurs installées. Les
+limites du recalage (modification manuelle non exclue, empreintes non reproductibles hors du staging) sont dans
+le document de référence. Le même document annonce que ce verrou se périme au premier bootstrap qui applique
+`20261210210000` (#1227). Témoin vert avec ce verrou : run `48604499320` sur la tête `b0bc0739c` de #1222,
+17:34 UTC, phase `complete` (commentaire de la PR #1222, relu le 12/12/2026 ; le dépôt ne le consigne pas).
+Que ce bootstrap ait eu lieu depuis n'est pas établi ici.
+
+Procédure d'origine, conservée pour une prochaine redéfinition de routine :
+
 La migration redéfinit une routine ; l'empreinte `routines` de `REVIEWED_CATALOGUE`
 (`scripts/ci/connect-test-fixture-rollback.mjs`) sera périmée dès que le bootstrap de la PR l'aura
 appliquée au staging. Elle ne peut pas être calculée sans lire le staging (la production a d'autres

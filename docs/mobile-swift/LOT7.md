@@ -3,7 +3,10 @@
 Plan : `docs/PLAN_APP_NATIVE_SWIFT.md` §5 (lot 7), §7 (Android) et §8 (pilote React Native, coquille
 Capacitor). Contexte : l'app Swift 2.0.0 (32) est en vente sur l'App Store depuis le 27/11/2026 vers
 20:19 UTC ; Android reste la coquille Capacitor 1.0.8 (25) sur Google Play. Décision Android :
-`DECISION_ANDROID.md`.
+`DECISION_ANDROID.md`. Mise à jour du 12/12/2026 (heures UTC) : iOS 2.0.1 (33) relue
+`READY_FOR_DISTRIBUTION` le 12/12/2026 à 13:11:53, Android 1.0.10 (27) publiée sur la piste production
+(run `mobile-store-status.yml` 48978269617) ; publication progressive de la 2.0.1 non relue
+(`APP_STORE.md`, « État au 12/12/2026 »).
 
 ## 1. Critères de sortie du lot 7
 
@@ -233,6 +236,13 @@ doit réussir (aucune différence).
   `Jolene-Staging`, pas sur le binaire de l'App Store ni en production. Reste à relire, après la
   mise en vente de la 2.0.1, la première ligne de production sous `jolene-ios/2.0.1` dans
   `journaux_audit`.
+- Première lecture de production, le 12/12/2026 vers 13:15 UTC (résultats agrégés, aucune donnée
+  nominative relevée) : sous `jolene-ios/2.0.1`, une `CONNEXION` le 11/12/2026 à 13:15:49 UTC,
+  aucune `DECONNEXION` à la date de la lecture. La 2.0.1 était alors soumise, pas encore relue
+  approuvée (`APP_STORE.md`, « État au 12/12/2026 ») : le binaire d'origine de cette ligne (build 33
+  de TestFlight interne, relecteur Apple, App Store ou autre build) n'est pas établi. Elle montre
+  qu'une ligne de session s'écrit en production sous cet agent ; une `DECONNEXION` de production
+  reste à relire.
 
 Condition d'origine abandonnée : elle demandait un run de `ios-swift-staging.yml` et la relecture
 manuelle de `journaux_audit`. Ce workflow n'est pas exécutable en l'état. Il n'a jamais été lancé,
@@ -269,7 +279,10 @@ procédure du §5.
   et la relecture des lignes décrits au §6, avant la soumission ; puis, après la mise en vente de la
   version qui l'embarque, relire en production les lignes `CONNEXION` portant l'agent `jolene-ios/…`
   et mesurer le taux de reconnexion et le crash-free, qui manquent pour démontrer le « cycle de
-  production stable » (§1).
+  production stable » (§1). Avancement au 12/12/2026 : run STAGING vert le 11/12 (§6) ; 2.0.1 (33)
+  relue `READY_FOR_DISTRIBUTION` le 12/12 ; une `CONNEXION` de production sous `jolene-ios/2.0.1`
+  relue, aucune `DECONNEXION` (§6). Restent la `DECONNEXION` de production, le taux de reconnexion
+  et le crash-free.
 - **Suites de la revue B8 de #1221, hors de cette PR** :
   - *Agent et numéro de version.* L'agent écrit vient de `JoleneCore.version`
     (`ios-native/Packages/JoleneCore/Sources/JoleneCore/JoleneCore.swift`), que rien ne relie à
