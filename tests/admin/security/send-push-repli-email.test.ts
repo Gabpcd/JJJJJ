@@ -44,6 +44,7 @@ function banc({ jetons = ['expire'] }: Options = {}) {
     relais: [] as Array<{ entetes: Record<string, string>; corps: Record<string, unknown> }>,
     pushs: [] as Array<{ title: string; body: string }>,
     finalisations: [] as string[],
+    reservations: [] as string[],
   };
   const env: Record<string, string> = {
     SUPABASE_URL: 'https://push-banc.invalid',
@@ -74,6 +75,7 @@ function banc({ jetons = ['expire'] }: Options = {}) {
       if (nom === 'fn_mes_permissions_etab') return { data: { etablissement_id: ETABLISSEMENT, permissions: { missions: true } }, error: null };
       if (nom === 'fn_pool_urgence_etablissement') return { data: [{ soignant_id: SOIGNANT }], error: null };
       if (nom === 'fn_verifier_rate_limit' || nom === 'fn_doit_notifier') return { data: true, error: null };
+      if (nom === 'fn_reserver_envoi_push_idempotent') etat.reservations.push(String(args.p_idempotency_key));
       if (nom === 'fn_reserver_envoi_push_idempotent') return { data: { statut: 'RESERVE' }, error: null };
       if (nom === 'fn_finaliser_envoi_push_idempotent') { etat.finalisations.push(String(args.p_statut)); return { data: null, error: null }; }
       throw new Error(`RPC inattendue ${nom}`);
@@ -141,11 +143,11 @@ function banc({ jetons = ['expire'] }: Options = {}) {
     },
   });
 
-  const appeler = async (bearer: string, titre: string, corps: string) => {
+  const appeler = async (bearer: string, titre: string, corps: string, extra: Record<string, unknown> = {}) => {
     const res = await handler(new Request('https://push-banc.invalid/functions/v1/send-push', {
       method: 'POST',
       headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ destinataire_id: SOIGNANT, titre, corps, lien: '/soignant/missions' }),
+      body: JSON.stringify({ destinataire_id: SOIGNANT, titre, corps, lien: '/soignant/missions', ...extra }),
     }));
     return { status: res.status, corps: await res.json() as Record<string, unknown> };
   };
@@ -207,6 +209,29 @@ describe('send-push : repli e-mail des envois demandés par un utilisateur', () 
     expect(r.corps).toMatchObject({ skipped: true, reason: 'no_active_token', email_fallback: false });
     expect(etat.pushs).toHaveLength(0);
     expect(etat.relais).toHaveLength(0);
+  });
+});
+
+describe('send-push : clé d\'idempotence réservée aux appels de service', () => {
+  const CLE = 'externalisation.' + '7e520000-0000-4000-8000-0000000000aa' + '.push';
+
+  for (const [nom, jeton] of [['établissement', JETON_ETAB], ['administrateur', JETON_ADMIN]] as const) {
+    it(`jeton d'utilisateur (${nom}) avec idempotency_key : refus nommé, aucune réservation ni envoi`, async () => {
+      const { appeler, etat } = banc({ jetons: ['valide'] });
+      const r = await appeler(jeton, ...textesServeur()[0], { idempotency_key: CLE });
+      expect(r.status).toBe(400);
+      expect(r.corps.code).toBe('IDEMPOTENCY_KEY_RESERVEE_SERVICE');
+      expect(etat.pushs).toHaveLength(0);
+      expect(etat.reservations).toHaveLength(0);
+    });
+  }
+
+  it('appel de service avec idempotency_key : réservée puis envoyée, comme avant', async () => {
+    const { appeler, etat } = banc({ jetons: ['valide'] });
+    const r = await appeler(SECRET_ENV, ...TEXTE_LIBRE, { idempotency_key: CLE });
+    expect(r.status).toBe(200);
+    expect(etat.reservations).toEqual([CLE]);
+    expect(etat.pushs).toHaveLength(1);
   });
 });
 
