@@ -26,6 +26,19 @@ final class RulesContratMissionUiTests: XCTestCase {
                     reconstitue: entree["contenuReconstitue"]?.string,
                     conserverOriginal: entree["conserverOriginal"]?.bool ?? false
                 ))
+            // Statut du contrat (`ContratRules`) : `statut ?? ''` du web, un statut nul vaut la chaîne vide.
+            case "estStatutContratTerminal":
+                return .bool(ContratRules.statutsTerminaux.contains(entree["statut"]?.string ?? ""))
+            case "estStatutContratRompu":
+                return .bool(ContratRules.estRompu(statut: entree["statut"]?.string ?? ""))
+            case "contratAttendSignatures":
+                return .bool(ContratRules.attendSignatures(statut: entree["statut"]?.string ?? ""))
+            case "statutContratAffiche":
+                switch ContratRules.statutAffiche(statut: entree["statut"]?.string ?? "") {
+                case .signe: return .string("SIGNE_COMPLET")
+                case .annule: return .string("ANNULE")
+                case .enAttente: return .string("EN_ATTENTE")
+                }
             default:
                 return nil
             }

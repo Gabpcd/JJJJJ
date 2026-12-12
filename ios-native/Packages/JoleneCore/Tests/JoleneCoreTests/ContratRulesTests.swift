@@ -22,12 +22,84 @@ final class ContratRulesTests: XCTestCase {
     func testFiltresDeLaListeCommeLeWeb() {
         XCTAssertEqual(FiltreContrat.allCases.map(\.rawValue), ["Tous", "EN_ATTENTE_SIGNATURES", "SIGNE_COMPLET", "ANNULE"])
         let statuts = ["BROUILLON", "EN_ATTENTE_SIGNATURES", "SIGNE_SOIGNANT", "SIGNE_ETABLISSEMENT", "SIGNE_COMPLET",
-                       "ANNULE", "EXPIRE", "REFUSE", ""]
+                       "ANNULE", "EXPIRE", "REFUSE", "RUPTURE_SOIGNANT", "RUPTURE_ETAB", ""]
         XCTAssertEqual(statuts.filter { ContratRules.correspondAuFiltre(statut: $0, filtre: .tous) }, statuts)
         XCTAssertEqual(statuts.filter { ContratRules.correspondAuFiltre(statut: $0, filtre: .enAttenteSignatures) },
                        ["BROUILLON", "EN_ATTENTE_SIGNATURES", "SIGNE_SOIGNANT", "SIGNE_ETABLISSEMENT", ""])
         XCTAssertEqual(statuts.filter { ContratRules.correspondAuFiltre(statut: $0, filtre: .signeComplet) }, ["SIGNE_COMPLET"])
-        XCTAssertEqual(statuts.filter { ContratRules.correspondAuFiltre(statut: $0, filtre: .annule) }, ["ANNULE"])
+        // « Annulés » : contrats affichés « ❌ Annulé » (`ListeContrats.tsx` l.26), rompus compris ; EXPIRE et REFUSE
+        // n'apparaissent que sous « Tous », comme le web.
+        XCTAssertEqual(statuts.filter { ContratRules.correspondAuFiltre(statut: $0, filtre: .annule) },
+                       ["ANNULE", "RUPTURE_SOIGNANT", "RUPTURE_ETAB"])
+    }
+
+    // MARK: - Statuts : table complète (web `contratMissionUi.ts` après la PR #1237)
+
+    /// Un statut, son comportement attendu sur chaque règle, depuis le web : `estStatutContratTerminal`,
+    /// `contratAttendSignatures`, `statutContratAffiche` et les surfaces qu'ils gouvernent.
+    private struct Attendu {
+        let statut: String
+        let terminal: Bool
+        let attend: Bool
+        let affiche: StatutContratAffiche
+        let bandeau: BandeauContrat?
+        let filtres: Set<FiltreContrat>
+    }
+
+    private let table: [Attendu] = [
+        Attendu(statut: "RUPTURE_SOIGNANT", terminal: true, attend: false, affiche: .annule, bandeau: nil, filtres: [.tous, .annule]),
+        Attendu(statut: "RUPTURE_ETAB", terminal: true, attend: false, affiche: .annule, bandeau: nil, filtres: [.tous, .annule]),
+        Attendu(statut: "ANNULE", terminal: true, attend: false, affiche: .annule, bandeau: .annule, filtres: [.tous, .annule]),
+        Attendu(statut: "EXPIRE", terminal: true, attend: false, affiche: .enAttente, bandeau: .expire, filtres: [.tous]),
+        Attendu(statut: "REFUSE", terminal: true, attend: false, affiche: .enAttente, bandeau: .refuse, filtres: [.tous]),
+        Attendu(statut: "SIGNE_COMPLET", terminal: false, attend: false, affiche: .signe, bandeau: nil, filtres: [.tous, .signeComplet]),
+        Attendu(statut: "EN_ATTENTE_SIGNATURES", terminal: false, attend: true, affiche: .enAttente, bandeau: nil,
+                filtres: [.tous, .enAttenteSignatures]),
+        Attendu(statut: "SIGNE_ETABLISSEMENT", terminal: false, attend: true, affiche: .enAttente, bandeau: nil,
+                filtres: [.tous, .enAttenteSignatures]),
+        Attendu(statut: "STATUT_INCONNU", terminal: false, attend: true, affiche: .enAttente, bandeau: nil,
+                filtres: [.tous, .enAttenteSignatures]),
+    ]
+
+    func testTableDesStatutsCommeLeWeb() {
+        for cas in table {
+            let s = cas.statut
+            // Contrat lisible, original figé, personne n'a signé : seule la règle de statut décide.
+            let ouvert = contrat(statut: s, type: "CDDU", chemin: "k-1/a.html")
+            XCTAssertEqual(ContratRules.statutsTerminaux.contains(s), cas.terminal, s)
+            XCTAssertEqual(ContratRules.attendSignatures(statut: s), cas.attend, s)
+            XCTAssertEqual(ContratRules.statutAffiche(statut: s), cas.affiche, s)
+            XCTAssertEqual(ContratRules.statutAffiche(ouvert), cas.affiche, s)
+            XCTAssertEqual(Set(FiltreContrat.allCases.filter { ContratRules.correspondAuFiltre(statut: s, filtre: $0) }), cas.filtres, s)
+            for partie in [PartieContrat.soignant, .etablissement] {
+                XCTAssertEqual(ContratRules.zoneSignatureVisible(ouvert, partie: partie), cas.attend, "\(s) zone \(partie)")
+                XCTAssertEqual(ContratRules.aSignerParMoi(ContratResume(id: "k-1", missionId: "m-1", statut: s), partie: partie),
+                               cas.attend, "\(s) « Signer » \(partie)")
+            }
+            XCTAssertEqual(ContratRules.afficheCompteARebours(ouvert), cas.attend, "\(s) compte à rebours")
+            // Rendu serveur (l.359-364) : jamais pour un statut terminal ; un statut « SIGNE… » vaut preuve de signature.
+            XCTAssertEqual(ContratRules.renduServeurADemander(contrat(statut: s, type: "CDDU")), !cas.terminal && !s.hasPrefix("SIGNE"),
+                           "\(s) rendu serveur")
+            XCTAssertEqual(ContratRules.cddSansOriginal(contrat(statut: s)), !cas.terminal && !s.hasPrefix("SIGNE"), "\(s) CDD à préparer")
+            // Bandeaux : celui du statut seulement ; une signature de l'autre partie n'appelle « L'autre partie a déjà
+            // signé » que sur un contrat qui attend des signatures.
+            XCTAssertEqual(ContratRules.bandeaux(ouvert), cas.bandeau.map { [$0] } ?? [], s)
+            let signeEtab = contrat(statut: s, type: "CDDU", chemin: "k-1/a.html", etablissement: true)
+            XCTAssertEqual(ContratRules.bandeaux(signeEtab, partie: .soignant),
+                           (cas.bandeau.map { [$0] } ?? []) + (cas.attend ? [.autrePartieASigne] : []), "\(s) autre partie")
+        }
+    }
+
+    /// Source unique des statuts terminaux, partagée avec le pointage (`DisponibilitePointage.statutsContratTerminaux`)
+    /// comme le web (`estStatutContratTerminal`, `src/lib/disponibilite-pointage.ts`) ; les rompus en sont un sous-ensemble.
+    func testStatutsTerminauxSourceUniqueAvecLePointage() {
+        XCTAssertEqual(ContratRules.statutsTerminaux, DisponibilitePointage.statutsContratTerminaux)
+        XCTAssertEqual(ContratRules.statutsTerminaux, ["ANNULE", "EXPIRE", "REFUSE", "RUPTURE_ETAB", "RUPTURE_SOIGNANT"])
+        XCTAssertEqual(ContratRules.statutsRompus, ["RUPTURE_ETAB", "RUPTURE_SOIGNANT"])
+        XCTAssertTrue(ContratRules.statutsRompus.isSubset(of: ContratRules.statutsTerminaux))
+        for statut in ["ANNULE", "EXPIRE", "REFUSE", "SIGNE_COMPLET", "EN_ATTENTE_SIGNATURES", "rupture_soignant", " RUPTURE_ETAB", ""] {
+            XCTAssertFalse(ContratRules.estRompu(statut: statut), statut)
+        }
     }
 
     func testFiltreInitialDepuisLeParametreStatut() {
@@ -56,7 +128,7 @@ final class ContratRulesTests: XCTestCase {
         XCTAssertFalse(ContratRules.cddSansOriginal(contrat(renduLe: "2026-11-01T14:05:00Z")))
         XCTAssertFalse(ContratRules.cddSansOriginal(contrat(soignant: true)), "une preuve de signature exclut la préparation")
         XCTAssertFalse(ContratRules.cddSansOriginal(contrat(statut: "SIGNE_ETABLISSEMENT")))
-        for terminal in ["ANNULE", "EXPIRE", "REFUSE"] {
+        for terminal in ["ANNULE", "EXPIRE", "REFUSE", "RUPTURE_SOIGNANT", "RUPTURE_ETAB"] {
             XCTAssertFalse(ContratRules.cddSansOriginal(contrat(statut: terminal)), terminal)
         }
     }
@@ -77,7 +149,7 @@ final class ContratRulesTests: XCTestCase {
     func testCompteAReboursAfficheHorsStatutsTerminauxAvecCreeLe() {
         XCTAssertTrue(ContratRules.afficheCompteARebours(contrat()))
         XCTAssertTrue(ContratRules.afficheCompteARebours(contrat(statut: "")), "statut nul : non terminal")
-        for statut in ["SIGNE_COMPLET", "ANNULE", "EXPIRE", "REFUSE"] {
+        for statut in ["SIGNE_COMPLET", "ANNULE", "EXPIRE", "REFUSE", "RUPTURE_SOIGNANT", "RUPTURE_ETAB"] {
             XCTAssertFalse(ContratRules.afficheCompteARebours(contrat(statut: statut)), statut)
         }
         XCTAssertFalse(ContratRules.afficheCompteARebours(contrat(creeLe: nil)))
@@ -96,10 +168,13 @@ final class ContratRulesTests: XCTestCase {
     func testStatutAfficheDepuisLeCodeServeur() {
         XCTAssertEqual(ContratRules.statutAffiche(statut: "SIGNE_COMPLET"), .signe)
         XCTAssertEqual(ContratRules.statutAffiche(statut: "ANNULE"), .annule)
-        for statut in ["EN_ATTENTE_SIGNATURES", "SIGNE_SOIGNANT", "EXPIRE", "REFUSE", "", "signe_complet"] {
+        // Contrat rompu : libellé existant d'un contrat annulé (`statutContratAffiche`), aucun texte nouveau.
+        XCTAssertEqual(ContratRules.statutAffiche(statut: "RUPTURE_SOIGNANT"), .annule)
+        XCTAssertEqual(ContratRules.statutAffiche(statut: "RUPTURE_ETAB"), .annule)
+        for statut in ["EN_ATTENTE_SIGNATURES", "SIGNE_SOIGNANT", "EXPIRE", "REFUSE", "", "signe_complet", "rupture_etab"] {
             XCTAssertEqual(ContratRules.statutAffiche(statut: statut), .enAttente, statut)
         }
-        for statut in ["SIGNE_COMPLET", "ANNULE", "EXPIRE"] {
+        for statut in ["SIGNE_COMPLET", "ANNULE", "EXPIRE", "RUPTURE_SOIGNANT", "RUPTURE_ETAB"] {
             XCTAssertEqual(ContratRules.statutAffiche(contrat(statut: statut)), ContratRules.statutAffiche(statut: statut))
         }
     }
@@ -112,7 +187,12 @@ final class ContratRulesTests: XCTestCase {
         }
         XCTAssertTrue(ContratRules.aSignerParMoi(carte("EN_ATTENTE_SIGNATURES", false)))
         XCTAssertTrue(ContratRules.aSignerParMoi(carte("SIGNE_ETABLISSEMENT", nil)), "drapeau absent : non signé (`!c.signature_soignant`)")
-        XCTAssertTrue(ContratRules.aSignerParMoi(carte("EXPIRE", false)), "seul ANNULE est exclu par le web")
+        // `aSigner` lit `contratAttendSignatures` depuis la PR web #1237 : aucun contrat terminal n'appelle « Signer ».
+        for statut in ["EXPIRE", "REFUSE", "RUPTURE_SOIGNANT", "RUPTURE_ETAB"] {
+            XCTAssertFalse(ContratRules.aSignerParMoi(carte(statut, false)), statut)
+            XCTAssertFalse(ContratRules.aSignerParMoi(ContratResume(id: "k-1", missionId: "m-1", statut: statut, signatureEtablissement: false),
+                                                      partie: .etablissement), statut)
+        }
         XCTAssertFalse(ContratRules.aSignerParMoi(carte("ANNULE", false)))
         XCTAssertFalse(ContratRules.aSignerParMoi(carte("SIGNE_SOIGNANT", true)))
         XCTAssertFalse(ContratRules.aSignerParMoi(carte("SIGNE_COMPLET", true)))
@@ -173,11 +253,11 @@ final class ContratRulesTests: XCTestCase {
         XCTAssertTrue(ContratRules.zoneSignatureVisible(pret))
         XCTAssertFalse(ContratRules.zoneSignatureVisible(contrat()), "CDD à préparer par l'employeur")
         XCTAssertFalse(ContratRules.zoneSignatureVisible(contrat(type: "CDDU", soignant: true)), "déjà signé par moi")
-        for statut in ["SIGNE_COMPLET", "ANNULE", "EXPIRE"] {
+        // `contratAttendSignatures` (l.711, PR web #1237) : REFUSE et les ruptures sont exclus comme ANNULE et EXPIRE.
+        for statut in ["SIGNE_COMPLET", "ANNULE", "EXPIRE", "REFUSE", "RUPTURE_SOIGNANT", "RUPTURE_ETAB"] {
             XCTAssertFalse(ContratRules.zoneSignatureVisible(contrat(statut: statut, type: "CDDU")), statut)
+            XCTAssertFalse(ContratRules.zoneSignatureVisible(contrat(statut: statut, type: "CDDU"), partie: .etablissement), statut)
         }
-        // Le web n'exclut pas REFUSE de la zone (l.709) ; la signature serveur le refuse (CONTRAT_INACTIF).
-        XCTAssertTrue(ContratRules.zoneSignatureVisible(contrat(statut: "REFUSE", type: "CDDU")))
         XCTAssertTrue(ContratRules.dejaSigneParMoi(contrat(soignant: true)))
         XCTAssertFalse(ContratRules.dejaSigneParMoi(contrat(soignantLe: "2026-11-01T15:00:00Z")), "drapeau du web (l.533)")
     }

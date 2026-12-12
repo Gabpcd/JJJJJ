@@ -112,8 +112,8 @@ public final class ContratModel: ObservableObject {
         return !contrat.estCompteTest || (admissionOuverte(maintenant: maintenant) && admission?.peutEnvoyer == true)
     }
 
-    /// Zone « Votre signature » à afficher (`ContratMission.tsx` l.709) : `nil` quand le web la masque (CDD à préparer,
-    /// déjà signé, contrat complet, annulé ou expiré), sauf juste après une signature de cette session, dont la
+    /// Zone « Votre signature » à afficher (`ContratMission.tsx` l.711) : `nil` quand le web la masque (CDD à préparer,
+    /// déjà signé, contrat complet, annulé, expiré, refusé ou rompu), sauf juste après une signature de cette session, dont la
     /// confirmation relue reste affichée ; renvoi web pour un compte TEST sans admission ; sinon la signature OTP
     /// (formulaire désactivé tant que l'original n'est pas contrôlé, comme `documentPret` du web).
     public func zoneSignature(maintenant: Date) -> ZoneSignature? {

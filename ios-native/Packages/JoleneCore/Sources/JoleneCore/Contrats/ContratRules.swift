@@ -29,22 +29,40 @@ public enum StatutContratAffiche: Equatable, Sendable {
 /// serveur fait foi pour toute signature, ces règles ne font qu'annoncer). L'utilisateur de l'app est toujours
 /// le soignant du contrat (`soignant_id` vérifié par la gateway) : « déjà signé par moi » = `signature_soignant`.
 public enum ContratRules {
-    /// Statuts terminaux exclus du rendu, du compte à rebours et de la préparation (`ContratMission.tsx` l.65,
-    /// l.362). `REFUSE` est absent du CHECK serveur (`contrats_mission_statut_check`) mais testé par le web.
-    public static let statutsTerminaux: Set<String> = ["ANNULE", "EXPIRE", "REFUSE"]
+    /// Statuts terminaux : ni signables ni rendus, sans compte à rebours ni préparation (`estStatutContratTerminal` de
+    /// `src/lib/disponibilite-pointage.ts`, lu par `ContratMission.tsx` l.66, l.363 et par `contratAttendSignatures`).
+    /// Source unique partagée avec le pointage (`DisponibilitePointage.statutsContratTerminaux`), comme le web : annulé,
+    /// expiré, refusé ou rompu. `REFUSE` n'est jamais écrit par le serveur mais lu par ses fonctions de signature.
+    public static let statutsTerminaux: Set<String> = DisponibilitePointage.statutsContratTerminaux
+
+    /// Statuts de rupture (`STATUTS_CONTRAT_ROMPUS`, `src/lib/disponibilite-pointage.ts`) : `RUPTURE_SOIGNANT` posé
+    /// par `fn_annuler_candidature_soignant`, `RUPTURE_ETAB` par `fn_annuler_mission_etab`. Terminaux ; affichés avec
+    /// le libellé existant d'un contrat annulé, sans bandeau (aucun texte propre à la rupture n'est validé).
+    public static let statutsRompus: Set<String> = ["RUPTURE_ETAB", "RUPTURE_SOIGNANT"]
+
+    /// `estStatutContratRompu` du web.
+    public static func estRompu(statut: String) -> Bool { statutsRompus.contains(statut) }
+
+    /// `contratAttendSignatures` (`src/lib/contratMissionUi.ts`) : contrat ni signé des deux côtés, ni terminal.
+    /// Gouverne la zone « Votre signature », le compte à rebours, le bandeau « L'autre partie a déjà signé », l'appel
+    /// « Signer » d'une carte et le filtre « En attente » de la liste.
+    public static func attendSignatures(statut: String) -> Bool {
+        statut != "SIGNE_COMPLET" && !statutsTerminaux.contains(statut)
+    }
 
     /// Identifiant de contrat au format UUID (casse indifférente) : sinon aucune requête n'est faite.
     public static func identifiantValide(_ id: String) -> Bool { AdmissionRecette.estUUID(id) }
 
     // MARK: - Liste
 
-    /// `contratCorrespondAuFiltre` (`ListeContrats.tsx` l.22-27).
+    /// `contratCorrespondAuFiltre` (`ListeContrats.tsx` l.22-28) : « En attente » = contrat qui attend des signatures,
+    /// « Annulés » = contrats affichés « ❌ Annulé » (rompus compris), « Signés » = `SIGNE_COMPLET`.
     public static func correspondAuFiltre(statut: String, filtre: FiltreContrat) -> Bool {
         switch filtre {
         case .tous: return true
-        case .enAttenteSignatures:
-            return statut != "SIGNE_COMPLET" && statut != "ANNULE" && statut != "EXPIRE" && statut != "REFUSE"
-        case .signeComplet, .annule: return statut == filtre.rawValue
+        case .enAttenteSignatures: return attendSignatures(statut: statut)
+        case .annule: return statutAffiche(statut: statut) == .annule
+        case .signeComplet: return statut == filtre.rawValue
         }
     }
 
@@ -109,7 +127,8 @@ public enum ContratRules {
     }
 
     /// Bandeaux (l.552-576) : statut annulé, expiré, refusé ; « L'autre partie a déjà signé » quand une seule
-    /// partie, pas moi, a signé un contrat encore ouvert.
+    /// partie, pas moi, a signé un contrat encore ouvert. Un contrat rompu n'a aucun bandeau : celui de `ANNULE` parle
+    /// de l'annulation de la mission, faux pour une rupture (le web ne l'affiche que pour `ANNULE`, l.553).
     public static func bandeaux(_ contrat: ContratDetail) -> [BandeauContrat] {
         bandeaux(contrat, partie: .soignant)
     }
@@ -124,15 +143,15 @@ public enum ContratRules {
         default: break
         }
         if !dejaSigneParMoi(contrat, partie: partie), contrat.signatureSoignant == true || contrat.signatureEtablissement == true,
-           contrat.statut != "SIGNE_COMPLET", !statutsTerminaux.contains(contrat.statut) {
+           attendSignatures(statut: contrat.statut) {
             bandeaux.append(.autrePartieASigne)
         }
         return bandeaux
     }
 
-    /// Compte à rebours 72 h affiché (l.578-582) : contrat ni signé ni terminal, `cree_le` renseigné.
+    /// Compte à rebours 72 h affiché (l.578-587) : contrat qui attend des signatures, `cree_le` renseigné.
     public static func afficheCompteARebours(_ contrat: ContratDetail) -> Bool {
-        contrat.statut != "SIGNE_COMPLET" && !statutsTerminaux.contains(contrat.statut) && !vide(contrat.creeLe)
+        attendSignatures(statut: contrat.statut) && !vide(contrat.creeLe)
     }
 
     /// Statut de l'en-tête (l.593-596).
@@ -140,26 +159,27 @@ public enum ContratRules {
         statutAffiche(statut: contrat.statut)
     }
 
-    /// Statut affiché depuis le code serveur : même correspondance pour l'en-tête du contrat (l.593-596) et la
-    /// pastille de la liste (`ListeContrats.tsx` l.162-163, T9a).
+    /// Statut affiché depuis le code serveur (`statutContratAffiche`, `src/lib/contratMissionUi.ts`) : même
+    /// correspondance pour l'en-tête du contrat (l.594-597), la pastille et le filtre « Annulés » de la liste
+    /// (`ListeContrats.tsx` l.26, l.161-164, T9a). Un contrat rompu reprend le libellé existant d'un contrat annulé ;
+    /// `EXPIRE` et `REFUSE` gardent « En attente », comme le web.
     public static func statutAffiche(statut: String) -> StatutContratAffiche {
-        switch statut {
-        case "SIGNE_COMPLET": return .signe
-        case "ANNULE": return .annule
-        default: return .enAttente
-        }
+        if statut == "SIGNE_COMPLET" { return .signe }
+        if statut == "ANNULE" || estRompu(statut: statut) { return .annule }
+        return .enAttente
     }
 
     /// Appel à signer d'une carte de la liste (`aSigner`, `ListeContrats.tsx` l.156-159, branche soignant) : contrat
-    /// non annulé que le soignant n'a pas signé. N'annonce qu'une action ; le serveur décide de toute signature.
+    /// qui attend des signatures, que le soignant n'a pas signé. N'annonce qu'une action ; le serveur décide de toute
+    /// signature.
     public static func aSignerParMoi(_ contrat: ContratResume) -> Bool {
         aSignerParMoi(contrat, partie: .soignant)
     }
 
-    /// `aSigner` (l.156-159) pour la partie qui regarde : contrat non annulé que cette partie n'a pas signé (lot 5,
-    /// T10 ; branche `ADMIN_ETABLISSEMENT` : `!c.signature_etablissement`).
+    /// `aSigner` (l.156-159) pour la partie qui regarde : contrat qui attend des signatures, que cette partie n'a pas
+    /// signé (lot 5, T10 ; branche `ADMIN_ETABLISSEMENT` : `!c.signature_etablissement`).
     public static func aSignerParMoi(_ contrat: ContratResume, partie: PartieContrat) -> Bool {
-        guard contrat.statut != "ANNULE" else { return false }
+        guard attendSignatures(statut: contrat.statut) else { return false }
         switch partie {
         case .soignant: return contrat.signatureSoignant != true
         case .etablissement: return contrat.signatureEtablissement != true
@@ -196,15 +216,15 @@ public enum ContratRules {
         contrat.statut == "SIGNE_COMPLET" || contrat.signatureSoignant == true
     }
 
-    /// Zone « Votre signature » (l.709) : ni CDD à préparer, ni déjà signé par moi, ni signé, annulé ou expiré.
+    /// Zone « Votre signature » (l.711) : ni CDD à préparer, ni déjà signé par moi, contrat qui attend des signatures
+    /// (ni signé, ni annulé, expiré, refusé ou rompu).
     public static func zoneSignatureVisible(_ contrat: ContratDetail) -> Bool {
         zoneSignatureVisible(contrat, partie: .soignant)
     }
 
-    /// Zone « Votre signature » (l.709) pour la partie qui regarde (lot 5, T10).
+    /// Zone « Votre signature » (l.711) pour la partie qui regarde (lot 5, T10).
     public static func zoneSignatureVisible(_ contrat: ContratDetail, partie: PartieContrat) -> Bool {
-        !cddSansOriginal(contrat) && !dejaSigneParMoi(contrat, partie: partie)
-            && !["SIGNE_COMPLET", "ANNULE", "EXPIRE"].contains(contrat.statut)
+        !cddSansOriginal(contrat) && !dejaSigneParMoi(contrat, partie: partie) && attendSignatures(statut: contrat.statut)
     }
 
     /// Rendu serveur à demander (l.359-364) : ni CDD à préparer ni statut terminal, et `contratNecessiteRenduServeur`
