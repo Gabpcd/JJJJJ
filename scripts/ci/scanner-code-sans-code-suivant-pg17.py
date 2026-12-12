@@ -51,6 +51,17 @@ ROOT = Path(__file__).resolve().parents[2]
 MIGRATIONS = ROOT / 'supabase/migrations'
 SCANNER_LIVE_MD5 = 'a2af098e60488cbef102c80594b74d10'
 SCANNER_B1_MD5 = '4568c8a01be5be24587cffa9bdd9c1c3'
+# Redéfinition suivante (20261212130000_pointage_contrat_du_titulaire.sql) : contrat SIGNE_COMPLET exigé du titulaire
+# actuel au scan d'ouverture, garde d'identité sans NULL ; deux différences depuis le corps B1, vérifiées ci-dessous.
+VERSION_TITULAIRE = '20261212130000'
+SCANNER_TITULAIRE_MD5 = 'e7d16e35daa54ba46de82598558067f8'
+SCANNER_TITULAIRE_REMPLACEMENTS = [
+    ("  IF auth.uid() != v_mission.soignant_assigne_id THEN\n",
+     "  IF auth.uid() IS NOT NULL AND auth.uid() IS DISTINCT FROM v_mission.soignant_assigne_id THEN\n"),
+    ("      WHERE mission_id = v_mission.id\n        AND statut = 'SIGNE_COMPLET'\n",
+     "      WHERE mission_id = v_mission.id\n        AND soignant_id = v_mission.soignant_assigne_id\n"
+     "        AND statut = 'SIGNE_COMPLET'\n"),
+]
 FIN_LIVE_MD5 = '845c6a3fd6dd3aa4ef7b2fcd19108d88'
 FIN_B1_MD5 = '2e238a0d6cea02bce6802c77835defe2'
 # Plancher statique : dernière version du registre distant relue le 02/11/2026
@@ -140,7 +151,7 @@ for fichier in sorted(MIGRATIONS.glob('*.sql')):
         if re.search(rf'(?i)create\s+(or\s+replace\s+)?function\s+("?public"?\.)?"?{nom}"?\s*\(', texte):
             definitions.setdefault(nom, []).append(fichier.name[:14])
 assert definitions == {
-    'fn_scanner_code_pointage': ['00000000000000', '20260903194000', '20261017165819', VERSION_B1],
+    'fn_scanner_code_pointage': ['00000000000000', '20260903194000', '20261017165819', VERSION_B1, VERSION_TITULAIRE],
     'fn_declarer_fin_retroactive': ['00000000000000', '20260903194000', VERSION_B1],
 }, f'CHAINE_DE_DEFINITIONS_INATTENDUE : {definitions}'
 
@@ -163,7 +174,20 @@ for nom, source, en_tete_fn, live, attendu, remplacements in [
     assert md5(corps_b1) == attendu, f'MD5_B1_INATTENDU : {nom}'
     assert 'nouveau_code' not in corps_b1 and 'nouveau_hmac' not in corps_b1, nom
     assert MIGRATION.count(f"'{live}'") >= 2 and MIGRATION.count(f"'{attendu}'") >= 1, f'GARDES_MD5_ABSENTES : {nom}'
-    assert md5(corps(DUMP, f'CREATE OR REPLACE FUNCTION "public"."{nom}"(', '$$')) == attendu, f'DUMP_NON_ALIGNE : {nom}'
+    # Dump re-baseliné : corps B1, ou corps de la redéfinition suivante pour le scanner.
+    dump_attendus = {attendu, SCANNER_TITULAIRE_MD5} if nom == 'fn_scanner_code_pointage' else {attendu}
+    assert md5(corps(DUMP, f'CREATE OR REPLACE FUNCTION "public"."{nom}"(', '$$')) in dump_attendus, f'DUMP_NON_ALIGNE : {nom}'
+    if nom == 'fn_scanner_code_pointage':
+        titulaire = next(p for p in MIGRATIONS.glob(f'{VERSION_TITULAIRE}_*.sql')).read_text(encoding='utf-8')
+        corps_titulaire = corps(titulaire, 'CREATE OR REPLACE FUNCTION public.fn_scanner_code_pointage(',
+                                '$fn_scanner_code_titulaire$')
+        derive = corps_b1
+        for avant_texte, apres_texte in SCANNER_TITULAIRE_REMPLACEMENTS:
+            assert derive.count(avant_texte) == 1, 'TITULAIRE_SOURCE_SANS_LE_FRAGMENT_ATTENDU'
+            derive = derive.replace(avant_texte, apres_texte)
+        assert corps_titulaire == derive, 'TITULAIRE_DIFF_AUTRE_QUE_CELLES_DECLAREES'
+        assert md5(corps_titulaire) == SCANNER_TITULAIRE_MD5, 'MD5_TITULAIRE_INATTENDU'
+        assert 'nouveau_code' not in corps_titulaire and 'nouveau_hmac' not in corps_titulaire
 
 # Aucun lecteur du code suivant, client, mock, edge, script, test ou source Swift
 # (les tests Swift peuvent nommer les clés pour prouver leur absence).
