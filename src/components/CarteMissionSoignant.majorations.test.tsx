@@ -48,3 +48,33 @@ describe('CarteMissionSoignant — majorations', () => {
     expect(screen.queryByTestId('detail-majorations')).toBeNull();
   });
 });
+
+describe('CarteMissionSoignant — montant de la mission ouverte', () => {
+  const sansMajoration = { heures_nuit: 0, heures_dimanche: 0, heures_ferie: 0,
+    montant_majoration_nuit: 0, montant_majoration_dimanche: 0, montant_majoration_ferie: 0 };
+
+  it('mission salariée ouverte : affiche le net estimé stocké par le serveur', () => {
+    render(<CarteMissionSoignant soignant={null} onClick={() => {}} mission={{ ...base, ...sansMajoration,
+      soignant_assigne_id: null, total_brut: 270, net_a_payer: 297, net_estime: 210.6 }} />);
+    expect(screen.getByText(/^Net salarié estimé\*/).textContent).toBe('Net salarié estimé* : ~210,60\u00a0€');
+    expect(screen.queryByText('Calculé après assignation')).toBeNull();
+  });
+
+  it('mission libérale ouverte : honoraires stockés, régime lu sur la mission et non sur le profil', () => {
+    render(<CarteMissionSoignant soignant={{ type_exercice: 'SALARIE' }} onClick={() => {}} mission={{ ...base, ...sansMajoration,
+      type_contrat_recherche: 'LIBERAL', soignant_assigne_id: null, total_brut: 240, net_a_payer: 240, net_estime: null }} />);
+    expect(screen.getByText(/^Honoraires bruts/).textContent).toBe('Honoraires bruts : 240,00\u00a0€');
+  });
+
+  it('contrat au choix : brut indicatif stocké', () => {
+    render(<CarteMissionSoignant soignant={null} onClick={() => {}} mission={{ ...base, ...sansMajoration,
+      type_contrat_recherche: 'TOUS', soignant_assigne_id: null, total_brut: 270, net_a_payer: 297, net_estime: 210.6 }} />);
+    expect(screen.getByText(/^Rémunération brute indicative/).textContent).toBe('Rémunération brute indicative : ~270,00\u00a0€');
+  });
+
+  it('sans aucun montant stocké : « Calculé après assignation »', () => {
+    render(<CarteMissionSoignant soignant={null} onClick={() => {}} mission={{ ...base, ...sansMajoration,
+      soignant_assigne_id: null, total_brut: null, net_a_payer: null, net_estime: null }} />);
+    expect(screen.getByText('Calculé après assignation')).toBeTruthy();
+  });
+});
