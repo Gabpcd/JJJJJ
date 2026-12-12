@@ -20,7 +20,7 @@ const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL |
 const ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZscmlweHRzeWVnanNobmh6amt6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzMyMTk2OTYsImV4cCI6MjA4ODc5NTY5Nn0.ywor0oGht7aYi8J1YwNRo_rfmJtQ6GBodmCp1kAB3UY';
 const OPS_EMAIL = 'ops-test@jolene.app';
 const OPS_PASSWORD = process.env.OPS_TEST_ADMIN_PASSWORD || '';
-const SALT = process.env.ADMIN_INVOKE_SALT || 'jolene-ops-default-salt-change-me';
+const SALT = process.env.ADMIN_INVOKE_SALT || '';
 
 const OUTPUT_DIR = '/tmp/jolene-invoice-test';
 const FIXTURES_DIR = join(process.cwd(), 'tests', 'fixtures', 'sample-invoice');
@@ -45,6 +45,10 @@ async function main() {
 
   if (!OPS_PASSWORD) {
     log('PREREQ', 'FAIL', 'OPS_TEST_ADMIN_PASSWORD env var required');
+    process.exit(1);
+  }
+  if (!SALT) {
+    log('PREREQ', 'FAIL', 'ADMIN_INVOKE_SALT env var required (same value as the Supabase secret)');
     process.exit(1);
   }
 

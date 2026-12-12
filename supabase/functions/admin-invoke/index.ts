@@ -7,6 +7,7 @@
  *    le contrôle partagé verifyAdminOrServiceRole (e-mail confirmé, equipe_admin
  *    actif à accès complet), le même que celui des cibles appelées
  * 3. X-Admin-Confirm = SHA256(user_id:minute:ADMIN_INVOKE_SALT) — timing-safe comparison
+ *    Le sel est obligatoire : sans ADMIN_INVOKE_SALT, la fonction refuse l'appel (500).
  *
  * ALLOWLIST stricte, hardcodée. Étendue en mode dev via SUPABASE_ENV=dev.
  * RATE LIMIT : 20/admin/h, 100 global/h — advisory lock anti-race-condition.
@@ -86,7 +87,7 @@ Deno.serve(async (req) => {
 
   const supabaseUrl = Deno.env.get('SUPABASE_URL')!;
   const serviceRoleKey = cleSecrete();
-  const adminInvokeSalt = Deno.env.get('ADMIN_INVOKE_SALT') || 'jolene-ops-default-salt-change-me';
+  const adminInvokeSalt = Deno.env.get('ADMIN_INVOKE_SALT') || '';
 
   const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
 
@@ -128,6 +129,15 @@ Deno.serve(async (req) => {
     const isTestAdmin = userMeta.is_test_admin === true;
 
     // ── Auth layer 3: X-Admin-Confirm (V5: timing-safe) ──
+    // Sans sel configuré, cette couche ne protégerait rien : refus net, jamais
+    // de valeur de repli (docs/admin-invoke.md).
+    if (!adminInvokeSalt) {
+      console.error(`[admin-invoke][${requestId}] ADMIN_INVOKE_SALT absent : appel refusé`);
+      return json(req, {
+        error: 'Configuration serveur incomplète : ADMIN_INVOKE_SALT absent (docs/admin-invoke.md)',
+        request_id: requestId,
+      }, 500);
+    }
     const confirmHeader = req.headers.get('X-Admin-Confirm') || '';
     const currentMinute = Math.floor(Date.now() / 60000);
     const expectedCurrent = await sha256(`${userId}:${currentMinute}:${adminInvokeSalt}`);

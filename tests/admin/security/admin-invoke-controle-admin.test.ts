@@ -60,13 +60,13 @@ const COMPTES: Record<string, Compte> = {
   },
 };
 
-function banc() {
+function banc(options: { sansSel?: boolean } = {}) {
   const etat = { cibles: [] as Array<{ url: string; corps: unknown }>, audits: 0 };
   const env: Record<string, string> = {
     SUPABASE_URL: 'https://invoke-banc.invalid',
     SUPABASE_SERVICE_ROLE_KEY: SECRET_ENV,
     SUPABASE_ANON_KEY: 'sb_publishable_simulation',
-    ADMIN_INVOKE_SALT: SEL,
+    ...(options.sansSel ? {} : { ADMIN_INVOKE_SALT: SEL }),
   };
   const utilisateur = (jeton: string) => {
     const c = COMPTES[jeton];
@@ -192,6 +192,19 @@ describe('admin-invoke : contrôle d\'administrateur partagé', () => {
       expect(etat.audits).toBe(0);
     });
   }
+
+  it('sel de confirmation absent : appel refusé (500), aucune valeur de repli', async () => {
+    const { appeler, etat } = banc({ sansSel: true });
+    const r = await appeler('jeton-admin-complet');
+    expect(r.status).toBe(500);
+    expect(r.corps.error).toBe('Configuration serveur incomplète : ADMIN_INVOKE_SALT absent (docs/admin-invoke.md)');
+    expect(etat.cibles).toHaveLength(0);
+    expect(etat.audits).toBe(0);
+    // La source ne porte plus de sel de repli, et le script d'exploitation non plus.
+    for (const chemin of ['supabase/functions/admin-invoke/index.ts', 'scripts/test-generate-invoice.ts']) {
+      expect(readFileSync(chemin, 'utf8')).not.toMatch(/ADMIN_INVOKE_SALT['"]?\)?\s*\|\|\s*['"][^'"]+['"]/);
+    }
+  });
 
   it('non-administrateur et jeton inconnu : refus inchangés', async () => {
     const { appeler, etat } = banc();
