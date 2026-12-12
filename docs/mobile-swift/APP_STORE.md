@@ -24,7 +24,7 @@ automatique non encore servi reste en 2.0.0 (32). Heures UTC.
 | Revue | `WAITING_FOR_REVIEW` relu le 11/12/2026 à 13:13, puis de nouveau à 21:52:30 | runs `mobile-store-status.yml` 48789856726 et 48883485598 |
 | Approbation et distribution | 2.0.1 (33) `READY_FOR_DISTRIBUTION` relu le 12/12/2026 à 13:11:53 (2.0.0 (32) aussi `READY_FOR_DISTRIBUTION`, comme toute version déjà publiée : section « Choix de la source ») ; heure de l'approbation non relue ; publication progressive non relue | run `mobile-store-status.yml` 48978269617 (lancé sur `main`) |
 | Journal de production | relu le 12/12/2026 vers 13:15, résultats agrégés : sous `jolene-ios/2.0.1`, une `CONNEXION` le 11/12/2026 à 13:15:49, aucune `DECONNEXION` à la date de la lecture. Ni le binaire d'origine de cette ligne (build 33 de TestFlight interne, relecteur Apple, App Store ou autre build), ni son compte ne sont relevés ici | `journaux_audit` de production, lecture agrégée |
-| CI de `main` après #1231 | `3346c1e04` : tous les workflows « push » verts ; Playwright (run 48806903200) vert à la tentative 2, trois tests du swipe n'ayant pas pu se connecter pendant une indisponibilité d'environ quatre minutes du service d'authentification de la production (11/12/2026, 15:03 à 15:07, cause non établie) ; série iOS (run 48806903214, 8 jobs) verte au premier passage, 11/12/2026 à 21:47 | runs cités |
+| CI de `main` après #1231 | `3346c1e04` : tous les workflows « push » verts ; Playwright (run 48806903200) vert à la tentative 2 : à la tentative 1, trois tests de `swipe-matching-ui.spec.ts` sont restés bloqués à la connexion (deux en échec, le troisième passé à son troisième essai) pendant une indisponibilité d'environ quatre minutes du service d'authentification de la production (11/12/2026, 15:03 à 15:07 ; fenêtre lue dans les journaux du service d'authentification de la production, hors des journaux publics du run : réponses 504 et 500 ; cause non établie) ; série iOS (run 48806903214, 8 jobs) verte au premier passage, 11/12/2026 à 21:47 | runs cités |
 
 Restent ouverts :
 
@@ -33,8 +33,10 @@ Restent ouverts :
   (`LOT7.md` §6 et §8) : la première `CONNEXION` de production sous cet agent est relue (ligne ci-dessus) ;
 - alerte Sentry « App Hang Fully Blocked » (blocage de 3,1 à 3,9 s, environnement de production, 11/12/2026 à
   13:15:10) : cause non établie, pile d'appels non lue. Le suivi des blocages (`enableAppHangTracking`) est actif
-  en 2.0.0 comme en 2.0.1, et aucun fichier sous `ios-native/Jolene` ne change entre les tags
-  `mobile-native-ios-32` et `mobile-native-ios-33`. Rien n'est conclu ici.
+  en 2.0.0 comme en 2.0.1. Entre les tags `mobile-native-ios-32` et `mobile-native-ios-33`, aucun fichier sous
+  `ios-native/Jolene` ne change ; 47 fichiers changent sous `ios-native/Packages` (`JoleneCore`, `JoleneSupabase`,
+  dont le correctif #1221), ainsi que `ios-native/Config/Base.xcconfig` et les tests d'interface : les deux
+  versions n'ont donc pas le même code. Rien n'est conclu ici.
 
 ## État au 28/11/2026 : 2.0.0 (32) en vente, publication progressive en cours
 

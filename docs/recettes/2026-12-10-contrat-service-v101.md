@@ -95,7 +95,8 @@ pas été comparés à une lecture du staging : ce document ne les établit pas 
 limites du recalage (modification manuelle non exclue, empreintes non reproductibles hors du staging) sont dans
 le document de référence. Le même document annonce que ce verrou se périme au premier bootstrap qui applique
 `20261210210000` (#1227). Témoin vert avec ce verrou : run `48604499320` sur la tête `b0bc0739c` de #1222,
-17:34 UTC, phase `complete` (commentaire de la PR #1222, relu le 12/12/2026 ; le dépôt ne le consigne pas).
+lecture du témoin à 17:28:53 UTC, phase `complete`, run terminé à 17:33:49 UTC (journal du run et commentaire de
+la PR #1222, relus le 12/12/2026 ; le dépôt ne le consigne pas).
 Que ce bootstrap ait eu lieu depuis n'est pas établi ici.
 
 Procédure d'origine, conservée pour une prochaine redéfinition de routine :
