@@ -10,6 +10,8 @@
 //     contrat plus récent de la même mission listé, alors DPAE déclarée) ; préflight : empreinte LIVE ou finale seulement ;
 //   * règles de migration (horodatage, pas de BEGIN/COMMIT ni de $$ nu, préflight sur les empreintes LIVE) ;
 //   * câblage : validate-pr (étape node, suite staging, banc PostgreSQL 17), documentation du verrou.
+// Après la re-baseline qui intègre ces migrations, le dump porte les corps APRÈS : le corps LIVE est alors reconstitué
+// depuis la migration (écarts défaits) et vérifié par son empreinte relue en production (corpsLive).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -51,6 +53,35 @@ const EMPREINTES = {
 // Fonction neuve (pas de corps LIVE) : empreinte du corps, la même que l'assertion A7 de la suite staging.
 const EMPREINTE_VERROU = '84eaf07cad2888fe174907c7b123d73e';
 
+/**
+ * Corps LIVE d'avant la migration. Tant que le dump n'est pas re-baseliné, c'est son corps (empreinte LIVE relue en
+ * production). Après la re-baseline (corps du dump = corps de la migration), il est reconstitué en défaisant les écarts
+ * déclarés, chacun présent une fois, et doit retrouver l'empreinte LIVE : même preuve, sans dump d'avant.
+ */
+function corpsLive(nom, corpsMigration, remplacements) {
+  const [live, finale] = EMPREINTES[nom];
+  const duDump = corpsDump(nom);
+  if (md5(duDump) === live) return duDump;
+  assert.equal(md5(duDump), finale, `${nom} : dump ni LIVE ni re-baseliné`);
+  assert.equal(duDump, corpsMigration, `${nom} : dump re-baseliné = corps de la migration`);
+  const reconstitue = derive(corpsMigration, remplacements.map(([avant, apres]) => [apres, avant]), nom);
+  assert.equal(md5(reconstitue), live, `${nom} : écarts défaits = corps LIVE relu`);
+  return reconstitue;
+}
+
+test('dump courant : tout LIVE d’avant (pas encore re-baseliné) ou tout APRÈS les quatre migrations', () => {
+  // fn_annuler_candidature_soignant : dans un dump d'avant #1236, corps LIVE d'avant 20261212123000 (préflight de #1236).
+  const avantAussi = { fn_annuler_candidature_soignant: 'de94f91ff48fb57c98bd5e4963560452' };
+  const etats = Object.entries(EMPREINTES).map(([nom, [live, finale]]) => {
+    const e = md5(corpsDump(nom));
+    return e === live || e === avantAussi[nom] ? 'AVANT' : e === finale ? 'APRES' : `AUTRE:${nom}`;
+  });
+  const verrou = DUMP.includes('CREATE OR REPLACE FUNCTION "public"."dec_verrou_rappel_dpae_annulation"(')
+    ? (md5(corpsDump('dec_verrou_rappel_dpae_annulation')) === EMPREINTE_VERROU ? 'APRES' : 'AUTRE:verrou') : 'AVANT';
+  assert.equal(new Set([...etats, verrou]).size, 1, `dump courant incohérent : ${[...etats, verrou].join(', ')}`);
+  assert.ok(['AVANT', 'APRES'].includes(verrou));
+});
+
 test('migrations : horodatages après #1236, sans transaction interne ni $$ nu, préflights sur les empreintes', () => {
   const versions = readdirSync(new URL('../../supabase/migrations/', import.meta.url)).filter(n => /^\d{14}_/.test(n)).sort();
   const i = versions.indexOf(ANNULATION_1236);
@@ -76,7 +107,7 @@ test('migrations : horodatages après #1236, sans transaction interne ni $$ nu, 
 test('pointage : contrat du titulaire exigé, messages inchangés, deux écarts seulement', () => {
   const sql = read(`supabase/migrations/${POINTAGE}`);
   const pointer = corps(sql, 'CREATE OR REPLACE FUNCTION public.fn_pointer_arrivee(', '$fn_pointer_arrivee_titulaire$');
-  const attenduPointer = derive(corpsDump('fn_pointer_arrivee'), [
+  const ecartsPointer = [
     [`  IF v_mission.soignant_assigne_id != auth.uid() THEN RETURN '{"error":"Accès refusé"}'::JSONB; END IF;\n`,
      `  IF auth.uid() IS NOT NULL AND v_mission.soignant_assigne_id IS DISTINCT FROM auth.uid() THEN RETURN '{"error":"Accès refusé"}'::JSONB; END IF;\n`],
     [`  SELECT * INTO v_contrat FROM contrats_mission WHERE mission_id = p_mission_id AND statut = 'SIGNE_COMPLET';\n`,
@@ -84,7 +115,8 @@ test('pointage : contrat du titulaire exigé, messages inchangés, deux écarts 
      + `  SELECT * INTO v_contrat FROM contrats_mission\n   WHERE mission_id = p_mission_id\n`
      + `     AND soignant_id = v_mission.soignant_assigne_id\n     AND statut = 'SIGNE_COMPLET'\n`
      + `   ORDER BY cree_le DESC, id DESC\n   LIMIT 1;\n`],
-  ], 'fn_pointer_arrivee');
+  ];
+  const attenduPointer = derive(corpsLive('fn_pointer_arrivee', pointer, ecartsPointer), ecartsPointer, 'fn_pointer_arrivee');
   assert.equal(pointer, attenduPointer);
   assert.equal(md5(pointer), EMPREINTES.fn_pointer_arrivee[1]);
   assert.match(pointer, /RETURN '\{"error":"Le contrat doit être signé avant le pointage\."\}'::JSONB;/);
@@ -92,18 +124,20 @@ test('pointage : contrat du titulaire exigé, messages inchangés, deux écarts 
   const scanner = corps(sql, 'CREATE OR REPLACE FUNCTION public.fn_scanner_code_pointage(', '$fn_scanner_code_titulaire$');
   assert.equal(md5(scanner), EMPREINTES.fn_scanner_code_pointage[1]);
   assert.match(scanner, /RAISE EXCEPTION 'Le contrat doit être signé avant le pointage\.' USING ERRCODE = 'check_violation';/);
-  assert.equal(md5(corpsDump('fn_pointer_arrivee')), EMPREINTES.fn_pointer_arrivee[0], 'dump : corps LIVE relu');
+  // Dump : corps LIVE relu, ou (re-baseline) corps de la migration.
+  assert.ok([EMPREINTES.fn_scanner_code_pointage[0], md5(scanner)].includes(md5(corpsDump('fn_scanner_code_pointage'))),
+    'dump : fn_scanner_code_pointage LIVE ou re-baseliné');
 });
 
 test('rupture : branche terminale seule dans dec_proteger_signature_contrat, contrat lu avant la libération', () => {
   const sql = read(`supabase/migrations/${RUPTURE}`);
   const proteger = corps(sql, 'CREATE OR REPLACE FUNCTION public.dec_proteger_signature_contrat(', '$dec_proteger_signature_terminal$');
-  assert.equal(md5(corpsDump('dec_proteger_signature_contrat')), EMPREINTES.dec_proteger_signature_contrat[0]);
-  assert.equal(proteger, derive(corpsDump('dec_proteger_signature_contrat'), [[
+  const ecartsProteger = [[
     `    -- Auto-update du statut\n    IF NEW.signature_soignant = TRUE AND NEW.signature_etablissement = TRUE THEN\n`,
     `    -- Auto-update du statut, sauf statut terminal (annulation, rupture) : il est conservé tel qu'écrit.\n`
     + `    IF NEW.statut IN ('ANNULE', 'RUPTURE_SOIGNANT', 'RUPTURE_ETAB') THEN\n        NULL;\n`
-    + `    ELSIF NEW.signature_soignant = TRUE AND NEW.signature_etablissement = TRUE THEN\n`]], 'dec_proteger'));
+    + `    ELSIF NEW.signature_soignant = TRUE AND NEW.signature_etablissement = TRUE THEN\n`]];
+  assert.equal(proteger, derive(corpsLive('dec_proteger_signature_contrat', proteger, ecartsProteger), ecartsProteger, 'dec_proteger'));
   assert.equal(md5(proteger), EMPREINTES.dec_proteger_signature_contrat[1]);
   assert.doesNotMatch(sql, /CREATE OR REPLACE FUNCTION public\.dec_proteger_signature_contrat\(\)\s+RETURNS trigger\s+LANGUAGE plpgsql\s+SECURITY DEFINER/);
 
@@ -151,8 +185,7 @@ test('verrou du rappel : inconditionnel, sans paramètre, sans exception, sur le
 test('« Mes DPAE » : contrat signé puis annulé ou rompu listé sans doublon par mission, un seul écart', () => {
   const sql = read(`supabase/migrations/${MES_DPAE}`);
   const fonction = corps(sql, 'CREATE OR REPLACE FUNCTION public.fn_mes_dpae(', '$fn_mes_dpae_rompu$');
-  assert.equal(md5(corpsDump('fn_mes_dpae')), EMPREINTES.fn_mes_dpae[0], 'dump : corps LIVE relu');
-  assert.equal(fonction, derive(corpsDump('fn_mes_dpae'), [[
+  const ecartsMesDpae = [[
     "    AND cm.statut IN ('SIGNE_COMPLET', 'SIGNE_PARTIEL');\n",
     "    AND (cm.statut IN ('SIGNE_COMPLET', 'SIGNE_PARTIEL')\n"
     + "         -- Contrat signé des deux côtés puis annulé ou rompu : reste listé, comme avant que le statut terminal ne\n"
@@ -169,7 +202,8 @@ test('« Mes DPAE » : contrat signé puis annulé ou rompu listé sans doublon 
     + "                       AND public.fn_type_contrat_salarie(cr.type_contrat)\n"
     + "                       AND (cr.statut IN ('SIGNE_COMPLET', 'SIGNE_PARTIEL')\n"
     + "                            OR (cr.statut IN ('RUPTURE_SOIGNANT', 'RUPTURE_ETAB', 'ANNULE')\n"
-    + "                                AND cr.signature_soignant IS TRUE AND cr.signature_etablissement IS TRUE))))));\n"]], 'fn_mes_dpae'));
+    + "                                AND cr.signature_soignant IS TRUE AND cr.signature_etablissement IS TRUE))))));\n"]];
+  assert.equal(fonction, derive(corpsLive('fn_mes_dpae', fonction, ecartsMesDpae), ecartsMesDpae, 'fn_mes_dpae'));
   // Préflight : une seule empreinte de départ (production), plus l'empreinte finale pour le rejeu, par leur valeur.
   assert.ok(sql.includes(`IF pg_catalog.md5(p.prosrc) NOT IN ('${EMPREINTES.fn_mes_dpae[0]}', '${EMPREINTES.fn_mes_dpae[1]}') THEN`),
     'préflight : empreinte LIVE ou finale seulement');

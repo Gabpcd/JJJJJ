@@ -1128,8 +1128,10 @@ test('Web : le système ① reste mort (sinon la décision 1 du lot 2 est à rev
   for (const name of ['fn_valider_scan_qr', 'fn_valider_code_secours']) {
     assert.ok(!/SIGNE_COMPLET|fn_exiger_conformite/.test(corpsSql(schema, enteteFn(name))), `${name} contrôle désormais le contrat : revoir la fiche ①`);
   }
-  // fn_pointer_arrivee, elle, le vérifie dans la RPC (la fiche le dit).
-  assert.ok(corpsSql(schema, enteteFn('fn_pointer_arrivee')).includes("SELECT * INTO v_contrat FROM contrats_mission WHERE mission_id = p_mission_id AND statut = 'SIGNE_COMPLET';"));
+  // fn_pointer_arrivee, elle, le vérifie dans la RPC (la fiche le dit) : contrat signé du titulaire actuel depuis
+  // 20261212130000 (#1239), re-baseliné après déploiement.
+  assert.match(corpsSql(schema, enteteFn('fn_pointer_arrivee')),
+    /SELECT \* INTO v_contrat FROM contrats_mission\s+WHERE mission_id = p_mission_id\s+AND soignant_id = v_mission\.soignant_assigne_id\s+AND statut = 'SIGNE_COMPLET'/);
   assert.match(corpsSql(schema, enteteFn('fn_scanner_code_pointage')),
     /IF v_mission\.prochain_type_scan = 'OUVERTURE' THEN\s+IF NOT EXISTS \(\s+SELECT 1\s+FROM contrats_mission[\s\S]*?statut = 'SIGNE_COMPLET'/);
   const decision1 = aplati(section(read('docs/mobile-swift/DECISIONS_LOT2.md'), 'Décisions (§7 du blueprint)')).split(' 2. **')[0];

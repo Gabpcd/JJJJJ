@@ -4,7 +4,8 @@
 //   * la migration redéfinit chaque fonction depuis son corps LIVE (fixture du
 //     banc PG17, générée depuis supabase/schema/public.sql dont les md5 ont
 //     été relus en production le 08/11/2026) et n'y change QUE la liste ;
-//   * l'instantané public.sql suit exactement les nouveaux corps et le helper ;
+//   * l'instantané public.sql suit exactement les nouveaux corps (ou ceux d'une
+//     redéfinition ultérieure, qui garde l'appel au helper) et le helper ;
 //   * les autres listes de types (CDD seul, SALARIE, REMPLACEMENT_LIBERAL,
 //     fonctions hors périmètre) ne régressent pas ;
 //   * les bancs sont câblés dans validate-pr.
@@ -151,9 +152,30 @@ for (const f of FONCTIONS) {
     assert.notEqual(md5(apres.corps), md5(avant.corps));
     assert.equal(md5(apres.corps.split(f.nouvelle).join(f.ancienne)), md5(avant.corps));
     assert.equal(md5(avant.corps.split(f.ancienne).join(f.nouvelle)), md5(apres.corps));
-    // L'instantané porte exactement le nouveau corps.
-    assert.equal(md5(corpsInstantane(schema, f.nom)), md5(apres.corps));
+    // L'instantané porte exactement le nouveau corps, ou celui d'une redéfinition ultérieure (dernière re-baseline) ;
+    // chaque redéfinition garde l'appel au helper et aucune liste héritée.
+    const instantane = md5(corpsInstantane(schema, f.nom));
+    const posterieures = redefinitionsPosterieures(f.nom);
+    for (const { fichier, corps } of posterieures) {
+      assert.equal(occurrences(corps, f.nouvelle), 1, `${fichier} : appel au helper`);
+      assert.equal(occurrences(corps, "IN ('CDD', 'CDD'"), 0, `${fichier} : liste héritée`);
+    }
+    assert.ok([apres.corps, ...posterieures.map(r => r.corps)].some(c => md5(c) === instantane),
+      `${f.nom} : instantané différent de la migration et de ses redéfinitions`);
   });
+}
+
+// Redéfinitions de public.<nom> par les migrations postérieures à MIGRATION (corps entre délimiteurs nommés).
+function redefinitionsPosterieures(nom) {
+  const fichiers = readdirSync(new URL('../../supabase/migrations/', import.meta.url))
+    .filter(f => /^\d{14}_.*\.sql$/.test(f) && f > MIGRATION.split('/').pop()).sort();
+  const resultat = [];
+  for (const fichier of fichiers) {
+    const sql = read(`supabase/migrations/${fichier}`);
+    if (!sql.includes(`CREATE OR REPLACE FUNCTION public.${nom}(`)) continue;
+    resultat.push({ fichier, corps: corpsDefinition(sql, nom).corps });
+  }
+  return resultat;
 }
 
 test('helper : source unique des types salariés, attributs et droits', () => {
