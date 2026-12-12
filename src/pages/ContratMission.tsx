@@ -35,8 +35,8 @@ import {
   contratNecessiteRenduServeur,
   contratPossedeSignature,
   contientVariablesContratNonRendues,
+  contratAttendSignatures, estStatutContratTerminal, messageRefusContratClos, statutContratAffiche,
 } from '@/lib/contratMissionUi';
-
 function escapeContractValue(value: unknown): string {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -63,7 +63,7 @@ function replaceTemplateVariables(template: string, values: Record<string, strin
 function cddSansOriginal(contrat: any): boolean {
   return contrat?.type_contrat === 'CDD' && !contratPossedeSignature(contrat)
     && !contrat.storage_path && !contrat.hash_document && !contrat.contenu_html_rendu_le
-    && !['ANNULE', 'EXPIRE', 'REFUSE'].includes(contrat.statut);
+    && !estStatutContratTerminal(contrat.statut);
 }
 
 function buildFallbackContractHtml({
@@ -360,7 +360,7 @@ export default function ContratMission() {
   useEffect(() => {
     if (!contrat?.id) return;
     if (cddSansOriginal(contrat)) return;
-    if (contrat.statut === 'ANNULE' || contrat.statut === 'EXPIRE' || contrat.statut === 'REFUSE') return;
+    if (estStatutContratTerminal(contrat.statut)) return;
     const renduNecessaire = contratNecessiteRenduServeur(contrat.contenu_html, contrat.storage_path, contrat);
     if (!renduNecessaire) return;
     let cancelled = false;
@@ -458,7 +458,7 @@ export default function ContratMission() {
         (isSoignant ? 'fn_signer_contrat_soignant' : 'fn_signer_contrat_etablissement') as any,
         { p_contrat_id: contrat.id, p_signature_image: signatureData },
       );
-      if (rpcError) throw rpcError;
+      if (rpcError) { messageErreur = messageRefusContratClos(rpcError) ?? messageErreur; throw rpcError; }
       if (rpcResult?.error) {
         const refusConnus: Record<string, string> = {
           CONTRAT_INACTIF: 'Ce contrat ne peut plus être signé. Rechargez la page pour afficher son état.',
@@ -566,8 +566,8 @@ export default function ContratMission() {
           </div>
         )}
         {!dejaSigneParMoi && (contrat.signature_soignant || contrat.signature_etablissement)
-         && contrat.statut !== 'SIGNE_COMPLET' && contrat.statut !== 'ANNULE'
-         && contrat.statut !== 'EXPIRE' && contrat.statut !== 'REFUSE' && (
+         // Contrat clos : le bandeau n'invite plus à signer.
+         && contratAttendSignatures(contrat.statut) && (
           <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 rounded-xl p-4 mb-4">
             <p className="text-sm font-semibold text-amber-900 dark:text-amber-200">⏳ L'autre partie a déjà signé</p>
             <p className="text-xs text-amber-800 dark:text-amber-300 mt-1">
@@ -576,11 +576,11 @@ export default function ContratMission() {
           </div>
         )}
         {/* Sprint 6 PR 6 — Fix P1-6 : Countdown 72h signature */}
-        {contrat.statut !== 'SIGNE_COMPLET' &&
-         contrat.statut !== 'ANNULE' &&
-         contrat.statut !== 'EXPIRE' &&
-         contrat.statut !== 'REFUSE' &&
-         (contrat as any).cree_le && (
+        {/* Contrat clos (annulé, expiré, refusé ou rompu) : aucun compte à rebours,
+            source unique contratAttendSignatures (src/lib/contratMissionUi.ts). */}
+        {contratAttendSignatures(contrat.statut) &&
+         (contrat as any).cree_le &&
+         (
           <div className="mb-4">
             <Countdown72hSignature contratCreeLe={(contrat as any).cree_le} />
           </div>
@@ -591,9 +591,9 @@ export default function ContratMission() {
           <div>
             <h1 className="text-xl font-bold text-foreground">Contrat {contrat.numero_contrat}</h1>
             <p className="text-sm text-muted-foreground flex items-center gap-2">
-              Statut : {contrat.statut === 'SIGNE_COMPLET'
+              Statut : {statutContratAffiche(contrat.statut) === 'SIGNE_COMPLET'
                 ? '✅ Signé'
-                : contrat.statut === 'ANNULE' ? '❌ Annulé'
+                : statutContratAffiche(contrat.statut) === 'ANNULE' ? '❌ Annulé'
                 : '⏳ En attente de signatures'}
             </p>
           </div>
@@ -708,7 +708,7 @@ export default function ContratMission() {
         </div>
 
         {/* Signing section */}
-        {!cddAPreparer && !dejaSigneParMoi && contrat.statut !== 'SIGNE_COMPLET' && contrat.statut !== 'ANNULE' && contrat.statut !== 'EXPIRE' && (
+        {!cddAPreparer && !dejaSigneParMoi && contratAttendSignatures(contrat.statut) && (
           <div className="card-base space-y-4">
             <h3 className="font-bold text-foreground">Votre signature</h3>
 

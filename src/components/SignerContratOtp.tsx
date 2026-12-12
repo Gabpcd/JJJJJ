@@ -2,7 +2,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Loader2, ShieldCheck, MessageSquare, Clock, AlertCircle, Info } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 import { extraireMessageErreur } from '@/lib/erreurs';
-
+import { messageRefusContratClos } from '@/lib/contratMissionUi';
 interface Props {
   contratId: string;
   /** Le document original affiché doit être disponible et figé avant tout OTP. */
@@ -199,7 +199,7 @@ function SessionSignatureOtp({ contratId, hashDocument, documentPret, actionsSus
       onSigne?.({ role: result.role, contratComplet: result.contrat_complet });
     } catch (err: any) {
       if (!actif.current) return;
-      setRetour({ type: 'erreur', message: extraireMessageErreur(err) || 'Erreur réseau. Réessayez.' });
+      setRetour({ type: 'erreur', message: messageRefusContratClos(err) ?? (extraireMessageErreur(err) || 'Erreur réseau. Réessayez.') });
     } finally {
       operationEnCours.current = false;
       if (actif.current) setLoading(false);

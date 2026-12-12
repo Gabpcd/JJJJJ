@@ -16,14 +16,14 @@ import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { UserRole } from '@/lib/types';
 import { useEtablissementScope } from '@/hooks/useEtablissementScope';
-
+import { contratAttendSignatures, statutContratAffiche } from '@/lib/contratMissionUi';
 const FILTRES_STATUT = ['Tous', 'EN_ATTENTE_SIGNATURES', 'SIGNE_COMPLET', 'ANNULE'] as const;
 
 export function contratCorrespondAuFiltre(statut: string, filtre: string): boolean {
   if (filtre === 'Tous') return true;
-  if (filtre === 'EN_ATTENTE_SIGNATURES') {
-    return statut !== 'SIGNE_COMPLET' && statut !== 'ANNULE' && statut !== 'EXPIRE' && statut !== 'REFUSE';
-  }
+  // « En attente » : contrat encore signable ; « Annulés » : contrats affichés « ❌ Annulé » (rompus compris).
+  if (filtre === 'EN_ATTENTE_SIGNATURES') return contratAttendSignatures(statut);
+  if (filtre === 'ANNULE') return statutContratAffiche(statut) === 'ANNULE';
   return statut === filtre;
 }
 
@@ -154,11 +154,11 @@ function ContratsContent({ role }: { role: UserRole }) {
         ];
 
         const aSigner = (c: any) =>
-          c.statut !== 'ANNULE' &&
+          contratAttendSignatures(c.statut) &&
           ((role === 'SOIGNANT' && !c.signature_soignant) ||
             (role === 'ADMIN_ETABLISSEMENT' && !c.signature_etablissement));
 
-        const badgeStatut = (statut: string) => (
+        const badgeStatut = (statutServeur: string, statut = statutContratAffiche(statutServeur)) => (
           <span className={`badge-base text-[10px] ${statut === 'SIGNE_COMPLET' ? 'bg-success/10 text-success' : statut === 'ANNULE' ? 'bg-destructive/10 text-destructive' : 'bg-warning/10 text-warning'}`}>
             {statut === 'SIGNE_COMPLET' ? '✅ Signé' : statut === 'ANNULE' ? '❌ Annulé' : '⏳ En attente'}
           </span>
