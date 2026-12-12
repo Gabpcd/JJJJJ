@@ -105,8 +105,8 @@ test('soignant — badge de majorations aligné sur le calcul du serveur, Explor
   const lecture = lectures.find(u => u.includes('statut=eq.OUVERTE'));
   expect(lecture).toMatch(/heures_nuit[\s\S]*montant_majoration_ferie/);
 
-  // « Mes missions » (/soignant/missions) monte aussi CarteMissionSoignant, mais seulement dans
-  // l'onglet « disponibles », qu'aucun bouton ni paramètre d'URL n'ouvre : la carte n'y est pas rendue.
+  // « Mes missions » (/soignant/missions) ne monte plus CarteMissionSoignant : son onglet
+  // « disponibles », qu'aucun bouton ni paramètre d'URL n'ouvrait, a été retiré.
   await aller(page, '/soignant/missions');
   await expect(page.getByRole('tablist', { name: 'Catégories de missions' }).getByRole('tab'))
     .toHaveText(['Candidatures', 'À venir', 'Passées']);

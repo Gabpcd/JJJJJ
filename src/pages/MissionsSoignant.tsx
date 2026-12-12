@@ -1,29 +1,21 @@
 import { useRole } from '@/hooks/useRole';
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect } from 'react';
 import { usePageTitle } from '@/hooks/usePageTitle';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { SkeletonList } from '@/components/SkeletonCard';
-import { FadeInView } from '@/components/FadeInView';
 import { AlertTriangle, Briefcase, History, RefreshCw } from 'lucide-react';
 import { LayoutApp } from '@/components/LayoutApp';
-import { EmptyState, IllustrationBoussole } from '@/components/ui/EmptyState';
-import { CarteMissionSoignant } from '@/components/CarteMissionSoignant';
+import { EmptyState } from '@/components/ui/EmptyState';
 import { NoteNetEstime } from '@/components/NoteNetEstime';
 import { usePullToRefresh } from '@/hooks/usePullToRefresh';
 import { IndicateurPullToRefresh } from '@/components/IndicateurPullToRefresh';
 import { estMultiJours } from '@/lib/format-mission';
-import { CarteSerie, extraireSerieId } from '@/components/CarteSerie';
-import { FiltresMissions, type FiltresMissionsState } from '@/components/FiltresMissions';
-import { BandeauAlerte48h } from '@/components/BandeauAlerte48h';
 import { BandeauProfilIncomplet } from '@/components/BandeauProfilIncomplet';
 import { BadgeStatut } from '@/components/BadgeStatut';
 import { useAuth } from '@/contexts/AuthContext';
 import { supabase } from '@/integrations/supabase/client';
 import { enrichirEtablissements } from '@/lib/etablissements';
-import { calculerDistanceKm } from '@/lib/geo';
-import { getLabelProfession, extraireContratPreference, missionCompatibleContrat, getTypesContratSoignant } from '@/lib/constantes';
-import { getMissionsCompatiblesFilter } from '@/lib/profession-hierarchy';
-import { ajouterJoursCivilsParis, debutSemaineParis, formatParis } from '@/lib/date-heure-paris';
+import { formatParis } from '@/lib/date-heure-paris';
 import { handleErrorSilent } from '@/lib/handleError';
 import { montantFinanceAfficheMission } from '@/lib/missionFinanceDisplay';
 import {
@@ -33,25 +25,13 @@ import {
 } from '@/lib/disponibilite-pointage';
 import { analyserCompletudePlanningMission } from '@/lib/completude-planning-mission';
 import { chargerCreneauxMissionsPagines } from '@/lib/mission-creneaux-pagines';
-import {
-  construireOccurrencesPlanning,
-  decouperOccurrencesParJour,
-  type CreneauMissionPlanifiable,
-} from '@/lib/occurrences-planning';
 
-type Onglet = 'candidatures' | 'disponibles' | 'mes_missions' | 'historique';
+type Onglet = 'candidatures' | 'mes_missions' | 'historique';
 
+// Seul usage du profil sur cette page : le bandeau « profil incomplet ».
 interface SoignantData {
-  profession: string;
-  adresse_lat: number | null;
-  adresse_lng: number | null;
-  rayon_deplacement_km: number;
-  tous_documents_valides: boolean;
-  type_contrat: string | null;
-  types_contrat_acceptes: string | null;
+  profession: string | null;
 }
-
-type GroupeItem = { type: 'single'; mission: any } | { type: 'serie'; serieId: string; missions: any[] };
 
 async function enrichirAvecPlanning<T extends {
   id: string;
@@ -124,54 +104,20 @@ export default function MissionsSoignant() {
   const [erreurChargement, setErreurChargement] = useState<string | null>(null);
   const [page, setPage] = useState(0);
   const PAGE_SIZE = 50;
-  const [filtres, setFiltres] = useState<FiltresMissionsState | null>(null);
   // Pull-to-refresh (Lot 6b.3) : tirer en haut de page relance le fetch.
   const [refreshTick, setRefreshTick] = useState(0);
   const { pullDistance, refreshing } = usePullToRefresh(async () => {
     setRefreshTick(t => t + 1);
     await new Promise(r => setTimeout(r, 700));
   });
-  const [heuresSemaine, setHeuresSemaine] = useState(0);
   const [nbAffiche, setNbAffiche] = useState(20);
-  const professionPourRecherche = onglet === 'disponibles' ? soignant?.profession ?? null : null;
 
   useEffect(() => {
     if (!user) return;
     supabase.from('soignants')
-      .select('profession, adresse_lat, adresse_lng, rayon_deplacement_km, tous_documents_valides, type_contrat, types_contrat_acceptes, type_exercice')
+      .select('profession')
       .eq('id', user.id).maybeSingle()
       .then(({ data }) => { if (data) setSoignant(data as any); }).then(undefined, (err) => handleErrorSilent(err, 'MissionsSoignant.soignant'));
-
-    const lundi = debutSemaineParis(new Date());
-    const finSemaine = ajouterJoursCivilsParis(lundi, 7);
-    const chargerHeuresSemaine = async () => {
-      const { data: missionsSemaine, error: missionsError } = await supabase
-        .from('missions')
-        .select('id, debut_le, fin_le, duree_heures')
-        .eq('soignant_assigne_id', user.id)
-        .in('statut', ['ASSIGNEE', 'EN_COURS', 'TERMINEE'])
-        .gt('fin_le', lundi.toISOString())
-        .lt('debut_le', finSemaine.toISOString());
-      if (missionsError) throw missionsError;
-      if (!missionsSemaine?.length) {
-        setHeuresSemaine(0);
-        return;
-      }
-      const { data: creneauxSemaine, error: creneauxError } = await supabase
-        .from('mission_creneaux')
-        .select('id, mission_id, debut, fin, est_pause, type_creneau')
-        .in('mission_id', missionsSemaine.map((mission) => mission.id));
-      if (creneauxError) throw creneauxError;
-      const occurrences = decouperOccurrencesParJour(construireOccurrencesPlanning(
-        missionsSemaine,
-        (creneauxSemaine || []) as CreneauMissionPlanifiable[],
-      )).filter((occurrence) => (
-        new Date(occurrence.debut_le) >= lundi
-        && new Date(occurrence.debut_le) < finSemaine
-      ));
-      setHeuresSemaine(occurrences.reduce((total, occurrence) => total + occurrence.duree_heures, 0));
-    };
-    void chargerHeuresSemaine().catch((err) => handleErrorSilent(err, 'MissionsSoignant.heuresSemaine'));
   }, [user]);
 
   useEffect(() => {
@@ -219,22 +165,7 @@ export default function MissionsSoignant() {
           type_contrat_applique, choix_contrat_soignant
         `);
 
-        if (onglet === 'disponibles') {
-          query = query.eq('statut', 'OUVERTE').gte('debut_le', maintenantIso);
-          if (professionPourRecherche) {
-            const orFiltre = getMissionsCompatiblesFilter(professionPourRecherche);
-            if (orFiltre) {
-              query = query.or(orFiltre);
-            } else {
-              query = query.eq('profession_requise', professionPourRecherche as any);
-            }
-          }
-          // Contract type compatibility is handled client-side via missionCompatibleContrat
-          query = query.order('est_urgente', { ascending: false }).order('niveau_urgence', { ascending: false }).order('debut_le', { ascending: true });
-          if (filtres?.dateDebut) query = query.gte('debut_le', filtres.dateDebut);
-          if (filtres?.dateFin) query = query.lte('debut_le', filtres.dateFin);
-          if (filtres?.tauxMin && filtres.tauxMin > 0) query = query.gte('taux_horaire_base', filtres.tauxMin);
-        } else if (onglet === 'mes_missions') {
+        if (onglet === 'mes_missions') {
           query = query.eq('soignant_assigne_id', user.id)
             .in('statut', ['ASSIGNEE', 'EN_COURS']).gte('fin_le', maintenantIso).order('debut_le', { ascending: true });
         } else {
@@ -265,69 +196,10 @@ export default function MissionsSoignant() {
     };
     void fetchMissions();
     return () => { annule = true; };
-  }, [user, professionPourRecherche, onglet, filtres, page, refreshTick]);
+  }, [user, onglet, page, refreshTick]);
 
-  // Reset pagination when tab/filters change
-  useEffect(() => { setNbAffiche(20); setPage(0); }, [onglet, filtres]);
-
-  const missionsAvecDistance = useMemo(() => {
-    const typesContrat = soignant ? getTypesContratSoignant(soignant) : ['CDD', 'VACATION', 'LIBERAL', 'SALARIE'];
-    let result = missions.map(m => ({
-      ...m,
-      distance_km: calculerDistanceKm(soignant?.adresse_lat ?? null, soignant?.adresse_lng ?? null, m.etablissements?.adresse_lat ?? null, m.etablissements?.adresse_lng ?? null),
-    }));
-
-    // Filter by contract type compatibility (only for available missions)
-    if (onglet === 'disponibles') {
-      result = result.filter(m => {
-        const type = m.type_contrat_recherche || extraireContratPreference(m.description);
-        if (type === 'TOUS') return true;
-        // Use soignant's contract types to check compatibility
-        return missionCompatibleContrat(type, typesContrat);
-      });
-    }
-
-    if (onglet === 'disponibles' && filtres) {
-      result = result.filter(m => m.distance_km === null || m.distance_km <= filtres.rayonKm);
-    }
-
-    if (filtres?.tri === 'proximite') result.sort((a, b) => (a.distance_km ?? 999) - (b.distance_km ?? 999));
-    else if (filtres?.tri === 'taux') result.sort((a, b) => b.taux_horaire_base - a.taux_horaire_base);
-    else if (filtres?.tri === 'duree') result.sort((a, b) => (a.duree_heures ?? 0) - (b.duree_heures ?? 0));
-
-    return result;
-  }, [missions, soignant, filtres, onglet]);
-
-  // Group by serie for 'disponibles' tab
-  const groupes = useMemo((): GroupeItem[] => {
-    if (onglet !== 'disponibles') return missionsAvecDistance.map(m => ({ type: 'single' as const, mission: m }));
-
-    const seriesMap = new Map<string, any[]>();
-    const singles: any[] = [];
-
-    for (const m of missionsAvecDistance) {
-      const sid = extraireSerieId(m.description);
-      if (sid) {
-        if (!seriesMap.has(sid)) seriesMap.set(sid, []);
-        seriesMap.get(sid)!.push(m);
-      } else {
-        singles.push(m);
-      }
-    }
-
-    const result: GroupeItem[] = [];
-    for (const [serieId, ms] of seriesMap) {
-      if (ms.length >= 2) {
-        result.push({ type: 'serie', serieId, missions: ms });
-      } else {
-        singles.push(...ms);
-      }
-    }
-    for (const m of singles) {
-      result.push({ type: 'single', mission: m });
-    }
-    return result;
-  }, [missionsAvecDistance, onglet]);
+  // Reset pagination when tab changes
+  useEffect(() => { setNbAffiche(20); setPage(0); }, [onglet]);
 
   const onglets: { id: Onglet; label: string; count?: number }[] = [
     { id: 'candidatures', label: 'Candidatures' },
@@ -386,13 +258,6 @@ export default function MissionsSoignant() {
         tabIndex={0}
         className="focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50"
       >
-        {onglet === 'disponibles' && (
-          <>
-            <BandeauAlerte48h heuresSemaine={heuresSemaine} />
-            <FiltresMissions rayonDefaut={soignant?.rayon_deplacement_km} onFiltreChange={setFiltres} />
-          </>
-        )}
-
         {loading ? (
           <div role="status" aria-live="polite" className="space-y-3">
             <p className="text-sm text-muted-foreground">
@@ -421,9 +286,6 @@ export default function MissionsSoignant() {
           </div>
         ) : (
           <>
-          {onglet === 'disponibles' && (
-            <p className="text-sm text-muted-foreground mb-3">{missionsAvecDistance.length} mission{missionsAvecDistance.length !== 1 ? 's' : ''} trouvée{missionsAvecDistance.length !== 1 ? 's' : ''}</p>
-          )}
           {onglet === 'candidatures' && (
             candidatures.length > 0 ? (
               <div className="space-y-2">
@@ -482,44 +344,10 @@ export default function MissionsSoignant() {
                 cta={{ label: 'Trouver une mission 🔥', onClick: () => navigate('/soignant/recherche-missions') }} />
             )
           )}
-          {onglet === 'disponibles' && (
-            groupes.length > 0 ? (
-              <>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {groupes.slice(0, nbAffiche).map((g, i) => {
-                    if (g.type === 'serie') {
-                      return <FadeInView key={g.serieId} delay={i * 100}><CarteSerie missions={g.missions} role="soignant" soignant={soignant} /></FadeInView>;
-                    }
-                    return (
-                      <FadeInView key={g.mission.id} delay={i * 100}>
-                        <CarteMissionSoignant mission={g.mission} soignant={soignant}
-                          onClick={() => navigate(`/soignant/missions/${g.mission.id}`)} />
-                      </FadeInView>
-                    );
-                  })}
-                </div>
-                {nbAffiche < groupes.length && (
-                  <div className="flex justify-center mt-6">
-                    <button onClick={() => setNbAffiche(n => n + 20)} className="btn-secondary text-sm px-6">
-                      Voir plus ({groupes.length - nbAffiche} restante{groupes.length - nbAffiche > 1 ? 's' : ''})
-                    </button>
-                  </div>
-                )}
-              </>
-            ) : (
-              <EmptyState
-                illustration={<IllustrationBoussole />}
-                titre="Aucune mission pour le moment"
-                description="Les missions apparaîtront ici dès qu'un établissement en publiera une correspondant à ton profil."
-                cta={{ label: 'Rechercher des missions →', onClick: () => navigate('/soignant/recherche-missions') }}
-              />
-            )
-          )}
-
           {onglet === 'mes_missions' && (
-            missionsAvecDistance.length > 0 ? (
+            missions.length > 0 ? (
               <div className="space-y-2">
-                {missionsAvecDistance.map(m => {
+                {missions.map(m => {
                   const creneauAffiche = m.prochainCreneau;
                   const dateAffichee = creneauAffiche?.debut ?? m.debut_le;
                   const dureeCreneau = creneauAffiche?.fin
@@ -574,10 +402,10 @@ export default function MissionsSoignant() {
           )}
 
           {onglet === 'historique' && (
-            missionsAvecDistance.length > 0 ? (
+            missions.length > 0 ? (
               <>
                 <div className="space-y-3">
-                  {missionsAvecDistance.slice(0, nbAffiche).map(m => (
+                  {missions.slice(0, nbAffiche).map(m => (
                     <div
                       key={m.id}
                       role="button"
@@ -612,10 +440,10 @@ export default function MissionsSoignant() {
                     </div>
                   ))}
                 </div>
-                {nbAffiche < missionsAvecDistance.length && (
+                {nbAffiche < missions.length && (
                   <div className="flex justify-center mt-6">
                     <button onClick={() => setNbAffiche(n => n + 20)} className="btn-secondary text-sm px-6">
-                      Voir plus ({missionsAvecDistance.length - nbAffiche} restante{missionsAvecDistance.length - nbAffiche > 1 ? 's' : ''})
+                      Voir plus ({missions.length - nbAffiche} restante{missions.length - nbAffiche > 1 ? 's' : ''})
                     </button>
                   </div>
                 )}

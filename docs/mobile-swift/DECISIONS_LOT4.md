@@ -286,9 +286,10 @@ les règles générales.
      l'intégration de la vague C). Ouvre l'écran empilé sur le Profil, comme un lien.
    - **Inchangés** : messagerie (bouton Messages de la barre de navigation, T7b), bulletins (Revenus › Paie, T10), vue
      Swipe (commande d'Explorer, T3b).
-   - **Non relié** : le détail de série. Le web l'ouvre depuis la carte de série (`CarteSerie.tsx` l.66-73) des listes de
-     missions (`MissionsSoignant.tsx` l.299-320, `ListeMissions.tsx`), qui regroupe les missions d'une série et affiche
-     leurs montants ; Explorer et Mes missions natifs n'ont pas de regroupement par série (surfaces du lot 1). Porter la
+   - **Non relié** : le détail de série. Le web l'ouvre depuis la carte de série (`CarteSerie.tsx` l.66-73) de la liste
+     de missions de l'établissement (`ListeMissions.tsx`), qui regroupe les missions d'une série et affiche leurs montants
+     (le regroupement de `MissionsSoignant.tsx`, propre à un onglet « disponibles » que rien n'ouvrait, a été retiré le
+     12/12/2026) ; Explorer et Mes missions natifs n'ont pas de regroupement par série (surfaces du lot 1). Porter la
      carte de série est une tranche à part ; d'ici là, la série reste atteinte par lien universel, tap push et centre de
      notifications (listée `nil` dans `pointsDEntreeHorsHub`).
    - **Non prouvé par XCUITest** : les XCUITest existants passent encore par les entrées qu'ils connaissaient

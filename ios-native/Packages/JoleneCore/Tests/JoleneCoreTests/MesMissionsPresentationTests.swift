@@ -103,7 +103,7 @@ final class MesMissionsPresentationTests: XCTestCase {
         ])
         let ligne = MesMissionsPresentation.ligneAVenir(deux, maintenant: maintenant)
         XCTAssertEqual(ligne.id, "m-1")
-        XCTAssertEqual(ligne.badges.map(\.texte), ["Assignée", "🔥 Urgent"], "pastille du web (l.548)")
+        XCTAssertEqual(ligne.badges.map(\.texte), ["Assignée", "🔥 Urgent"], "pastille du web (l.378)")
         XCTAssertEqual(ligne.badges.map(\.texteAccessible), ["Assignée", "Urgent"], "`aria-label=\"Urgent\"` du web")
         XCTAssertEqual(ligne.horaire, "Prochain créneau : 6 nov. · 08h00 → 15h30 (7,5h)", "créneau terminé ignoré, heure de Paris")
         XCTAssertFalse(ligne.horaireAConfirmer)
@@ -134,8 +134,8 @@ final class MesMissionsPresentationTests: XCTestCase {
         XCTAssertEqual(aConfirmer.jour?.jour, "5")
     }
 
-    /// Le web n'affiche le taux que s'il est renseigné et non nul (`{m.taux_horaire_base && …}`, l.470 et
-    /// l.562) : un taux à 0 n'est jamais rendu « 0,00 €/h ». Le format natif « 26,00 €/h » (Explorer,
+    /// Le web n'affiche le taux que s'il est renseigné et non nul (`{m.taux_horaire_base && …}`, l.334 et
+    /// l.392) : un taux à 0 n'est jamais rendu « 0,00 €/h ». Le format natif « 26,00 €/h » (Explorer,
     /// Accueil, détail) est conservé ; l'écart de format avec le web est consigné dans `PARITE_SOIGNANT.md`.
     func testTauxNulOuAbsentMasqueCommeLeWeb() throws {
         let creneaux = [creneau("s-1", "2026-11-05T07:00:00.000Z", "2026-11-05T15:00:00.000Z")]
@@ -163,7 +163,7 @@ final class MesMissionsPresentationTests: XCTestCase {
         XCTAssertEqual(ligne.horaire, "6 nov. · 21h00 → 05h00")
         XCTAssertEqual(ligne.jour, AccueilPresentation.Jour(semaine: "ven.", jour: "6", mois: "nov."))
 
-        // Créneaux tous passés : le premier créneau planifié reste affiché (web l.430-432).
+        // Créneaux tous passés : le premier créneau planifié reste affiché (web l.294-296).
         candidature.mission = mission(record(debut: "2026-10-30T07:00:00.000Z", fin: "2026-10-30T15:00:00.000Z"),
                                       [creneau("s-1", "2026-10-30T07:00:00.000Z", "2026-10-30T15:00:00.000Z")])
         XCTAssertEqual(MesMissionsPresentation.ligne(candidature: candidature, maintenant: maintenant)?.horaire, "30 oct. · 08h00 → 16h00")
