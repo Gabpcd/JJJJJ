@@ -28,6 +28,10 @@ describe('CarteMissionSoignant — majorations', () => {
     const detail = screen.getByTestId('detail-majorations');
     expect(detail.className).toBe('sr-only');
     expect(detail.textContent).toBe('Majorations calculées sur les horaires prévus de cette mission :\nNuit : +25\u00a0%, 67,50\u00a0€');
+    // Une seule annonce : le badge visible est sorti de l'arbre d'accessibilité,
+    // le texte masqué (avec le montant) reste lu.
+    expect(screen.getByTestId('badge-majoration-nuit').getAttribute('aria-hidden')).toBe('true');
+    expect(detail.closest('[aria-hidden="true"]')).toBeNull();
   });
 
   it('sans taux vérifiable, dit seulement la nature', () => {
@@ -37,6 +41,7 @@ describe('CarteMissionSoignant — majorations', () => {
     expect(screen.getByTestId('badge-majoration-ferie').textContent).toBe('Jour férié');
     expect(screen.getByTestId('detail-majorations').textContent).toContain('Jour férié : 240,00\u00a0€');
     expect(prixCarte().getAttribute('title')).toBe('Majorations calculées sur les horaires prévus de cette mission :\nJour férié : 240,00\u00a0€');
+    expect(screen.getByTestId('badge-majoration-ferie').getAttribute('aria-hidden')).toBe('true');
     expect(document.body.textContent).not.toMatch(/%\s*CCN|\+\d+\s*%/);
   });
 
