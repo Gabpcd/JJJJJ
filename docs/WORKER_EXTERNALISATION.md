@@ -169,16 +169,25 @@ Option B future : API tiers déclarant URSSAF directe (Sprint 5+).
 
 #### Verrou du rappel (12/12/2026) — ne part pas tant qu'il n'est pas validé
 
-**Ce qui est verrouillé.** Toute action `DPAE_ANNULATION`, quel que soit l'écrivain
-(`fn_annuler_mission_etab`, `fn_annuler_candidature_soignant`,
-`fn_declarer_empechement_imperieux`, `fn_annuler_mission_complete`), est créée au statut
-`CANCELLED` tant que `parametres_systeme.dpae_annulation_rappel_actif` ne vaut pas 1
-(défaut 0 ; paramètre absent ou illisible : verrouillé). Déclencheur BEFORE INSERT
-`dec_verrou_rappel_dpae_annulation` (migration
-`20261212130500_verrou_rappel_dpae_annulation.sql`) : `traite_le` posé, motif
-`DPAE_ANNULATION_RAPPEL_VERROUILLE` dans `derniere_erreur` et `resultat`. Le worker ne prend
-jamais une action `CANCELLED`, l'administration ne peut pas la relancer, la transaction
-d'annulation n'est jamais interrompue. Aucun e-mail ni notification push de rappel ne part.
+**Ce qui est verrouillé.** Le déclencheur BEFORE INSERT `dec_verrou_rappel_dpae_annulation`
+(migration `20261212130500_verrou_rappel_dpae_annulation.sql`) agit sur les actions des deux
+types que l'Edge envoie au même rappel, `DPAE_ANNULATION` et `DPAE_ANNULATION_NOTIF`
+(`process-externalisation-actions/index.ts`, l. 192-194). Tant que
+`parametres_systeme.dpae_annulation_rappel_actif` ne vaut pas 1 (défaut 0 ; paramètre absent
+ou illisible : verrouillé), toute action de ces types insérée avec un autre statut que
+`CANCELLED` ou `DONE` (`PENDING` par défaut, mais aussi `ERROR`, `PENDING_AIFE` ou
+`PROCESSING`) est insérée `CANCELLED`. Cela vaut quel que soit l'écrivain :
+`fn_annuler_mission_etab`, `fn_annuler_candidature_soignant`,
+`fn_declarer_empechement_imperieux`, `fn_annuler_mission_complete`, ou un écrivain futur.
+`traite_le` est posé, `next_retry_at`, `cron_lock_at` et `cron_lock_par` vidés, et le motif
+`DPAE_ANNULATION_RAPPEL_VERROUILLE` est écrit dans `derniere_erreur` et `resultat`. Le worker ne
+prend jamais une action `CANCELLED`, l'administration ne peut pas la relancer, et la
+transaction d'annulation n'est jamais interrompue. Aucun e-mail ni notification push de
+rappel ne part.
+
+**Limite.** Le verrou agit à l'insertion seulement. Une action créée `PENDING` pendant que le
+paramètre vaut 1 n'est pas arrêtée si on le repasse à 0 : il faut alors l'annuler depuis
+l'administration (`fn_admin_externalisation_cancel`, page des actions externalisées).
 
 **Pourquoi.** Jusqu'au 12/12/2026, aucun rappel n'était jamais parti : l'Edge exige un
 contrat au statut `RUPTURE_ETAB`, que `dec_proteger_signature_contrat` remettait à
@@ -188,12 +197,13 @@ l'annulation par l'établissement d'un contrat salarié signé (CDD, CDDU, VACAT
 pour la première fois le rappel ci-dessous à l'établissement, sans condition sur la DPAE
 déclarée. Ce texte expose une démarche et un délai à un utilisateur : HARD STOP n°4. Le dépôt
 ne contient aucune source primaire du délai « 48 heures » (seules mentions : ce document, le
-payload `echeance_legale_h: 48` des fonctions SQL et l'Edge).
+payload `echeance_legale_h: 48` des fonctions SQL, l'Edge et le gabarit de l'e-mail).
 
-**Texte exact qui partirait** (canal, destinataire : le compte établissement du contrat) :
+**Texte exact qui partirait** (destinataire : le compte établissement du contrat) :
 
-- e-mail `DPAE_ANNULATION_RAPPEL` (`supabase/functions/send-email/index.ts`, l. 1550-1564 ;
-  type transactionnel toujours envoyé, l. 185 et 206) :
+- e-mail `DPAE_ANNULATION_RAPPEL` (gabarit : `supabase/functions/send-email/index.ts`,
+  l. 1550-1564 ; type transactionnel toujours envoyé, l. 185 et 206 ; appel par l'Edge :
+  `process-externalisation-actions/index.ts`, l. 822-848) :
   - objet : « Action requise — annuler la DPAE du contrat {numero_contrat} » ;
   - titre : « Annulation DPAE à effectuer » ;
   - « Le contrat {numero_contrat} a été annulé. » ;
@@ -201,21 +211,45 @@ payload `echeance_legale_h: 48` des fonctions SQL et l'Edge).
   - encadré : « Effectuez l’annulation sur Net-Entreprises et conservez la preuve dans votre dossier. » ;
   - bouton « Ouvrir Net-Entreprises → » vers https://www.net-entreprises.fr/declaration-prealable-embauche/ ;
 - notification push (`supabase/functions/process-externalisation-actions/index.ts`,
-  l. 849-862) : titre « ⚠️ Annulation DPAE à effectuer », corps « Contrat {numero_contrat}
-  annulé. Annulez la DPAE sur Net-Entreprises sous 48h. », lien `/contrat/{contrat_id}`.
+  envoi l. 850-869, titre et corps l. 857-858) : titre « ⚠️ Annulation DPAE à effectuer »,
+  corps « Contrat {numero_contrat} annulé. Annulez la DPAE sur Net-Entreprises sous 48h. »,
+  lien `/contrat/{contrat_id}`.
 
-**À valider par la fondatrice avant de passer le paramètre à 1.**
+**Qui peut activer, et quelle trace reste.** Le paramètre se modifie :
+
+- par la page d'administration « Configuration » (`/admin/config`, `src/pages/admin/AdminConfig.tsx`,
+  route réservée côté interface à l'accès administrateur « Conformité & Technique »), qui
+  appelle `fn_admin_maj_parametre(p_cle, p_valeur)`. Côté serveur, cette fonction n'exige que
+  `est_admin()` (tout administrateur plateforme), refuse une valeur hors de `val_min` /
+  `val_max` (ici 0 et 1) et pose `maj_le` ;
+- directement par l'API (PostgREST) : la policy `pol_parametres_systeme_admin` (FOR ALL,
+  `est_admin()`) permet à tout administrateur plateforme de modifier la ligne, sans passer par
+  la fonction ni poser `maj_le`.
+
+Aucune trace d'audit : ni `fn_admin_maj_parametre` ni aucun déclencheur de
+`parametres_systeme` n'écrit dans `journaux_audit` ; seul `maj_le` change, et seulement par la
+fonction. On ne sait donc ni qui a activé le rappel ni la valeur précédente. Le seul
+garde-fou est le texte d'avertissement affiché sur la page.
+
+**À régler par la fondatrice avant de passer le paramètre à 1.**
 
 1. Le texte de l'e-mail et de la notification, et le fondement du délai annoncé (source
    primaire à citer, ou retrait du délai).
 2. La condition d'envoi : aujourd'hui `fn_annuler_mission_etab` enfile l'action pour tout
    contrat salarié signé, que la DPAE ait été déclarée ou non (`fn_declarer_empechement_imperieux`
    exige `dpae_effectuee` ou `dpae_numero`).
-3. Le statut d'un contrat signé après un empêchement impérieux (resté `SIGNE_COMPLET` : l'Edge
-   refuse son action).
+3. Les actions que l'Edge refusera. Paramètre à 1, l'Edge n'accepte que les actions dont le
+   contrat est `RUPTURE_ETAB` (`process-externalisation-actions/index.ts`, l. 787-794). Les
+   autres finiront en `ERROR` (`DPAE_CONTRAT_SALARIE_IDENTITY_MISMATCH`) sans rien envoyer :
+   - celles de l'annulation d'une candidature acceptée (contrat `RUPTURE_SOIGNANT`) ;
+   - celles d'un empêchement impérieux (contrat resté `SIGNE_COMPLET`) ;
+   - celles de `fn_annuler_mission_complete` (litige, payload sans `contrat_id`).
+   Activer le paramètre ne couvre donc aujourd'hui que la rupture par l'établissement.
+4. Le statut d'un contrat signé après un empêchement impérieux.
+5. Qui doit pouvoir activer le rappel, et avec quelle trace (voir plus haut).
 
-Activation : passer le paramètre à 1 ; seules les actions créées ensuite partent, les actions
-verrouillées restent `CANCELLED`.
+Activation : passer le paramètre à 1 ; seules les actions créées ensuite sont traitées, les
+actions verrouillées restent `CANCELLED`.
 
 ### `AVOIR_PDF_GENERATION`
 
