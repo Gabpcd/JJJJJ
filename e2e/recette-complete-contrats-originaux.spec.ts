@@ -1,4 +1,4 @@
-import { test, expect, type BrowserContext, type Page } from '@playwright/test';
+import { test, expect, type BrowserContext, type Page, type Request } from '@playwright/test';
 import { createHash } from 'node:crypto';
 import { creerMissionSimulee, ids, now, preuveMission, type RoleRecette } from './helpers/recette-complete-mission';
 import { rendreCddEmployeur, validerDonneesCdd, type DonneesCdd } from '../supabase/functions/_shared/cdd-employeur';
@@ -131,6 +131,22 @@ async function bancPreparationCdd(context: BrowserContext, page: Page, role: Rol
   context.on('requestfailed', req => requetesEchouees.push({ method: req.method(), path: new URL(req.url()).pathname,
     reason: req.failure()?.errorText || null }));
   page.on('console', message => { if (message.type() === 'error') erreursConsole.push({ text: message.text(), url: message.location().url }); });
+  // Un rechargement pendant la lecture du compteur de notifications (HEAD, lancée
+  // au montage de la cloche) l'annulait et faisait échouer le journal au hasard.
+  // recharger() attend que ce chargement ait lu son compteur et qu'aucune
+  // requête ne soit en vol ; un échec réel reste relevé par requetesEchouees.
+  const enVol = new Set<Request>();
+  let compteursLus = 0, repereCompteur = 0;
+  const estCompteurNotifications = (req: Request) => req.method() === 'HEAD' && new URL(req.url()).pathname === '/rest/v1/notifications';
+  context.on('request', req => { enVol.add(req); });
+  context.on('requestfinished', req => { if (enVol.delete(req) && estCompteurNotifications(req)) compteursLus++; });
+  context.on('requestfailed', req => { enVol.delete(req); });
+  const recharger = async () => {
+    await expect.poll(() => compteursLus > repereCompteur && enVol.size === 0,
+      { message: 'Compteur de notifications lu et aucune requête en vol avant le rechargement' }).toBe(true);
+    repereCompteur = compteursLus;
+    await page.reload();
+  };
   await installer(context, role);
   await page.clock.setFixedTime(new Date(now));
   // Feuille externe exacte déjà utilisée par le shell : CSS vide explicitement simulé.
@@ -182,7 +198,7 @@ async function bancPreparationCdd(context: BrowserContext, page: Page, role: Rol
     return route.fulfill({ json: { success: true, contrat_id: ids.contrat,
       storage_path: state.contrat.storage_path, hash_document: state.contrat.hash_document }, headers });
   });
-  return { state, initial, generations, permissions, statuts, async verifierJournal() {
+  return { state, initial, generations, permissions, statuts, recharger, async verifierJournal() {
     expect(state.unknown).toEqual([]); expect(state.errors).toEqual([]); expect(state.external).toEqual([]);
     expect(requetesEchouees).toEqual([]); expect(state.sms).toEqual([]); expect(state.signatures).toEqual([]); expect(state.emails).toEqual([]);
     // Seul le diagnostic HTTP du503 explicitement provoqué est admissible ; un CORS/pageerror reste rouge.
@@ -257,7 +273,7 @@ test('CDD PRÉPARATION — employeur : conditions privées obligatoires, essai e
     await expect(document).not.toContainText('remplacement / surcroît'); await expect(document).not.toContainText('1 jour');
     expect(b.generations).toEqual([{ contrat_id: ids.contrat, donnees_cdd: donneesPriveesCdd }]);
     const original = structuredClone(b.state.contrat);
-    await page.reload(); await expect(document).toContainText(donneesPriveesCdd.remplace_nom);
+    await b.recharger(); await expect(document).toContainText(donneesPriveesCdd.remplace_nom);
     await expect(form).toHaveCount(0); expect(b.state.contrat).toEqual(original); expect(b.generations).toHaveLength(1);
     await expect(page.getByText('DPAE obligatoire — Mission salariée', { exact: true })).toBeVisible();
     await b.verifierJournal(); await preuveMission(page, info, 'CDD-prive-confirme-original-recharge');
@@ -302,7 +318,7 @@ test('CDD PRÉPARATION — employeur : texte intégral, erreur503 sans effet pui
       { contrat_id: ids.contrat, donnees_cdd: donneesTexteCdd }, { contrat_id: ids.contrat, donnees_cdd: donneesTexteCdd },
     ]);
     const original = structuredClone(b.state.contrat);
-    await page.reload(); await expect(document).toContainText(donneesTexteCdd.texte_employeur, { useInnerText: true });
+    await b.recharger(); await expect(document).toContainText(donneesTexteCdd.texte_employeur, { useInnerText: true });
     await expect(document.locator('texte')).toHaveCount(0);
     await expect(form).toHaveCount(0); expect(b.state.contrat).toEqual(original); expect(b.generations).toHaveLength(2);
     await verifierCadreDeclare();
@@ -311,7 +327,7 @@ test('CDD PRÉPARATION — employeur : texte intégral, erreur503 sans effet pui
     Object.assign(b.state.contrat, { signature_etablissement: true, signature_etablissement_le: now, statut: 'SIGNE_ETABLISSEMENT' });
     signatureEtablissementSimulee = true;
     const signeSimule = structuredClone(b.state.contrat);
-    await page.reload();
+    await b.recharger();
     await expect(page.getByText('✅ Vous avez déjà signé ce contrat', { exact: true })).toBeVisible();
     await expect(page.getByText('Formalités employeur : vérifiez les démarches applicables au cadre déclaré pour cet engagement.', { exact: true })).toBeVisible();
     await expect(page.getByText(/^⚠️ Rappel légal : effectuez la Déclaration Préalable/)).toHaveCount(0);
@@ -340,7 +356,7 @@ test('CDD PRÉPARATION — soignant et membre sans permission : aucune autogén�
         await expect(page.getByRole('button', { name: 'Recevoir le code SMS pour signer', exact: true })).toHaveCount(0);
         await expect(page.getByRole('button', { name: /Signer définitivement/ })).toHaveCount(0);
         expect(b.generations).toEqual([]); expect(b.state.contrat).toEqual(b.initial);
-        if (lecture === 0) await page.reload();
+        if (lecture === 0) await b.recharger();
       }
       expect(b.permissions).toHaveLength(role === 'SOIGNANT' ? 0 : 2);
       await b.verifierJournal(); await preuveMission(page, info, 'CDD-non-preparateur-'+role);
@@ -348,5 +364,30 @@ test('CDD PRÉPARATION — soignant et membre sans permission : aucune autogén�
       await info.attach('CDD-non-preparateur-'+role+'-journal-simule', { body: JSON.stringify(b.journal()), contentType: 'application/json' });
       await context.close();
     }
+  }
+});
+
+// Garde du rechargement : compteur de notifications retardé de 400 ms, plus que
+// l'affichage du contrat. Un rechargement immédiat l'annulait à chaque passage.
+test('CDD PRÉPARATION — rechargement pendant un compteur de notifications lent : aucune requête annulée', async ({ context, page }, info) => {
+  const b = await bancPreparationCdd(context, page, 'SOIGNANT', { permission: false });
+  let compteursRetardes = 0;
+  await context.route('**/rest/v1/notifications*', async route => {
+    if (route.request().method() === 'HEAD') { compteursRetardes++; await new Promise(r => setTimeout(r, 400)); }
+    await route.fallback();
+  });
+  try {
+    await page.goto(`/contrat/${ids.contrat}`);
+    const avertissement = page.getByRole('status').filter({ hasText: 'Le contrat doit être préparé et confirmé par un représentant autorisé de l’employeur avant les signatures.' });
+    await expect(avertissement).toBeVisible();
+    await b.recharger();
+    await expect(avertissement).toBeVisible();
+    await b.recharger();
+    await expect(avertissement).toBeVisible();
+    expect(compteursRetardes, 'Le compteur retardé doit être lu à chaque chargement : vérifier que la page monte toujours la cloche (HEAD /rest/v1/notifications).').toBeGreaterThanOrEqual(2);
+    expect(b.generations).toEqual([]); expect(b.state.contrat).toEqual(b.initial);
+    await b.verifierJournal();
+  } finally {
+    await info.attach('CDD-rechargement-compteur-lent-journal-simule', { body: JSON.stringify(b.journal()), contentType: 'application/json' });
   }
 });
