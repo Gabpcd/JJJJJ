@@ -126,6 +126,47 @@ préparée le 10/12/2026, envoyée à Google Play le 10/12/2026 à 22:26 UTC (ru
 publié relu le 11/12/2026 à 06:29 UTC (run `mobile-store-status` 48728694119 ; date de publication par Google non connue), qui embarque le front de `main` (texte et version v1.0.1, estimation des frais,
 badge de majorations, politique de confidentialité). Détail : `docs/recettes/2026-12-10-contrat-service-v101.md`.
 
+### Inventaire : front de la 1.0.10 face au serveur du 13/12/2026
+
+La 1.0.10 (27) exécute le front de `c4a848244` (tags `mobile-native-source-android-27` et
+`mobile-native-android-27`). Méthode, la même : appels du front au tag (`src/` hors tests) comparés au diff
+`supabase/` depuis ce tag. Huit migrations du 12/12/2026 (`20261212120000` à `20261212123000`, #1236 ;
+`20261212130000` à `20261212131500`, #1239) et trois fonctions Edge (`send-email`, `send-push`, `admin-invoke`,
+#1240 et #1242). Le diff de `supabase/schema/public.sql` (re-baseline #1243) n'ajoute que trois fonctions de
+déclencheur, quatre déclencheurs et leurs droits, et élargit `contrats_mission_statut_check` à
+`RUPTURE_SOIGNANT` et `RUPTURE_ETAB` : aucune colonne, fonction ni aucun droit retiré, aucune signature de RPC
+changée. Les commentaires « Mergée » de #1236, #1239, #1240 et #1242 consignent, en lecture seule,
+l'enregistrement des huit migrations, les empreintes des fonctions redéfinies, les déclencheurs de #1236 et
+les versions actives des trois Edge. Relevé de production en lecture seule, agrégats seulement (13/12/2026,
+vers 03:10 puis 03:22 UTC) : aucun contrat `RUPTURE_SOIGNANT` ni `RUPTURE_ETAB`, aucun contrat `ANNULE` ni `EXPIRE`,
+aucun code de signature envoyé pour un contrat rompu, aucune mission à plusieurs contrats,
+`dec_verrou_rappel_dpae_annulation` présent et actif, `fn_envoyer_otp_signature` avec sa clause
+`IN ('ANNULE', 'EXPIRE')` et sans mention de `RUPTURE`. À cette date, le défaut « cassé » (contrat rompu), la ligne
+`DetailMission` (contrat annulé du titulaire) et les défauts liés à plusieurs contrats par mission (aperçu
+d'annulation, suivi) ne touchent donc aucun contrat ni aucune mission : la 1.0.11 est une livraison préventive.
+Le relevé ne dit rien des contrats créés ensuite. Non relus : la part des appareils en 1.0.10.
+
+| Parcours | Appel de la 1.0.10 | Changement serveur | Effet sur la 1.0.10 | Classement |
+|---|---|---|---|---|
+| Soignant et établissement : contrat de mission rompu (liste `ListeContrats`, page `/contrat/:id`, signature SMS `SignerContratOtp`) | lecture de `contrats_mission` ; seuls `ANNULE`, `EXPIRE` et `REFUSE` sont tenus pour clos ; signature par `fn_signer_contrat_soignant` / `_etablissement`, ou `fn_envoyer_otp_signature` puis `fn_signer_contrat_otp` | `RUPTURE_SOIGNANT` écrit par `fn_annuler_candidature_soignant`, `RUPTURE_ETAB` par `fn_annuler_mission_etab`, désormais enregistrés (`20261212121000`), y compris sur un contrat signé des deux côtés (`20261212131000`) ; déclencheur `dec_contrat_rupture_terminale` : toute signature refusée (23514, « Ce contrat ne peut plus être signé. ») ; `fn_envoyer_otp_signature` inchangée, ne refuse que `ANNULE` et `EXPIRE` | pastille « ⏳ En attente », appel « ✍️ Signer », filtre « En attente » ; page : « Statut : ⏳ En attente de signatures », compte à rebours de 72 h, et zone « Votre signature » si la partie n'a pas signé. Signature SMS : le code part (limite existante de 3 par 24 h), puis la validation est refusée avec « Une erreur est survenue. Veuillez réessayer. » ; manuscrite : « Erreur lors de la signature ». Aucun état modifié. Contrat signé des deux côtés puis rompu : en-tête « en attente » et compte à rebours, sans zone de signature | **cassé** (affichage trompeur, signature impossible, SMS envoyé pour rien) ; corrigé par #1237, sur le site seulement |
+| Établissement : carte « contrat électronique » du détail de mission (`DetailMission`) | contrat le plus récent de la mission parmi une liste de statuts ouverts et `SIGNE_COMPLET`, sans filtre de soignant | ruptures et annulations conservées sur un contrat signé (`20261212131000`) ; nouveau contrat à chaque réattribution (`20261212121000`) | contrat clos du titulaire (mission annulée) : « Contrat électronique en préparation… Actualisez… » au lieu d'une carte absente ; un contrat signé des deux côtés puis annulé, affiché « signé » avant le 12/12, passe dans ce cas | dégradé (affichage) |
+| Établissement : aperçu des conséquences d'une annulation (`ModaleAnnulationMissionEtab`) | `.eq('mission_id').maybeSingle()` sur `contrats_mission`, erreur ignorée | missions à deux contrats plus fréquentes : nouveau contrat à la réattribution au même soignant, validation du pool d'urgence par `fn_finaliser_attribution_mission` (#1236) | avec deux contrats, la lecture échoue (PGRST116) en silence et l'aperçu annonce « Pas d'indemnité due » même si le contrat en cours est signé ; le montant appliqué à la confirmation reste celui du serveur (`fn_annuler_mission_etab`) | dégradé (aperçu faux, montant final juste) |
+| Soignant et établissement : suivi de mission (`SuiviMission`) | contrat le plus récent de la mission, tout soignant | idem | après une réattribution sans nouveau contrat signé, état du contrat de l'ancien titulaire (rompu : « Signature à vérifier ») | dégradé (affichage) |
+| Soignant : annulation d'une candidature acceptée (`ModaleAnnulationCandidature`) | `fn_annuler_candidature_soignant` | échouait en 23514 dès qu'un contrat non signé des deux côtés existait (`RUPTURE_SOIGNANT` refusé par la contrainte) ; contrat du soignant qui annule, garde titulaire (`20261212123000`, `20261212131000`) | l'annulation aboutit ; un ancien titulaire reçoit le refus `STATUT_INVALIDE` du serveur, affiché tel quel | corrigé par le serveur |
+| Établissement : validation d'une acceptation du pool d'urgence (`BannerCandidaturesPoolUrgence`) | `fn_etab_valider_acceptation_urgence`, mêmes paramètres | attribution par `fn_finaliser_attribution_mission` (`20261212122000`) : régime et contrat posés | la validation aboutit aussi sur une mission jamais attribuée ; régime du nouveau titulaire sur une mission rouverte | corrigé par le serveur |
+| Soignant : pointage (`PresencesSoignant`, `SyncHorsLigne`, `PointageRotatifSoignant`) | `fn_pointer_arrivee`, `fn_scanner_code_pointage` | contrat `SIGNE_COMPLET` du titulaire actuel exigé (`20261212130000`) ; refus par la fonction, message existant | refus au même moment qu'avant (le déclencheur refusait déjà) : `fn_pointer_arrivee` rend `{error}`, affiché tel quel ; `fn_scanner_code_pointage` lève 23514 comme le déclencheur avant lui | sans effet visible attendu |
+| Soignant : « Mes DPAE » (`MesDPAE`) | `fn_mes_dpae` | statu quo sans doublon (`20261212131500`) | un contrat signé puis rompu reste listé, comme avant | sans effet |
+| E-mails déclenchés par les écrans (attribution, contrat signé, dépôt du contrat de travail, déclaration de paiement, proposition, urgence, fin de mission) | `send-email`, jeton utilisateur | types fermés par défaut (#1240) ; valeurs prises en base et état exigé (#1242) | mêmes types et mêmes charges utiles qu'aux tags `mobile-native-source-android-25` à `-27` (études de #1240 et #1242, charges publiées rejouées au banc) ; écarts de format assumés (heure de Paris pour `MISSION_PROPOSEE`) | sans effet attendu, non recetté en exécution |
+| Établissement : alerte du pool d'urgence (`PoolUrgenceEtablissement`) | `send-push`, deux textes littéraux | repli e-mail réservé aux textes tenus par le serveur (#1240) ; clé d'idempotence réservée au service (#1242) | mêmes textes, aucune clé envoyée : repli inchangé | sans effet |
+| Administration (pages embarquées) | `admin-invoke` | contrôle partagé `verifyAdminOrServiceRole` (#1240) | administrateur à accès complet : inchangé ; accès partiel refusé, comme sur le site | sans effet propre à l'app |
+| Missions rouvertes, rappel `DPAE_ANNULATION` | aucun appel direct (déclencheurs) | régime remis à NULL (`20261212120000`) ; rappel verrouillé (`20261212130500`) | mêmes valeurs pour tous les clients | sans effet propre à l'app |
+
+Défauts du front de la 1.0.10 sans lien avec le serveur, corrigés sur `main` : liste de l'Explorer qui affiche
+« Calculé après assignation » pour une mission salariée (#1234), badge de majoration annoncé deux fois et
+mascotte annoncée comme un traitement en cours par les lecteurs d'écran (#1234, #1235). Aucune OTA ne peut
+porter ces correctifs : depuis `mobile-native-android-27`, la condition 1 est vraie dès #1230 (`ios-native/`), la
+condition 2 dès #1230 (`scripts/`) et #1236 (`supabase/`), la condition 3 dès #1234 (`src/` sans l'étiquette). Suite : Android 1.0.11 (28), préparée le 13/12/2026, qui embarque le front de `main`.
+
 ## 3. Les trois options
 
 Les coûts sont des estimations de Claude, en effort de réalisation et en charge récurrente, pas en
@@ -194,11 +235,14 @@ premier est la 1.0.9 (26), préparée le 08/12/2026 : elle embarque le front de 
 la notification dans l'application de l'alerte du pool d'urgence pour les soignants que le déclencheur
 de mise en urgence n'avait pas atteints, dégradée sur la 1.0.8 (inventaire du §2). Le
 second est la 1.0.10 (27), préparée le 10/12/2026, envoyée le 10/12, état publié relu le 11/12/2026 à 06:29 UTC (date de publication par Google non connue) : la signature du contrat de service, refusée à la
-1.0.9 depuis le passage du serveur à la v1.0.1, y redevient possible (inventaire du §2).
+1.0.9 depuis le passage du serveur à la v1.0.1, y redevient possible (inventaire du §2). Le troisième est la
+1.0.11 (28), préparée le 13/12/2026 : un contrat rompu, statut que le serveur produit depuis le 12/12/2026,
+s'y affiche clos au lieu de proposer une signature refusée (inventaire du §2).
 
-Seuil 4 du §5 à relire par la fondatrice : deux versions Google Play en décembre 2026 (1.0.9 envoyée le
-08/12, 1.0.10 envoyée le 10/12, état publié relu le 11/12). La seconde est imposée par un refus serveur volontaire plus que par les
-seules évolutions du front ; c'est la lecture de Claude, qui ne rouvre pas la décision seule.
+Seuil 4 du §5 à relire par la fondatrice : trois versions Google Play en décembre 2026 (1.0.9 envoyée le
+08/12, 1.0.10 envoyée le 10/12, état publié relu le 11/12 ; 1.0.11 préparée le 13/12). La deuxième est imposée par un refus serveur volontaire plus que par les
+seules évolutions du front ; la troisième suit un changement serveur (statuts de rupture) que le front embarqué
+affiche mal. C'est la lecture de Claude, qui ne rouvre pas la décision seule.
 
 Conséquences : interdiction maintenue d'ajouter un plugin natif Android sans décision écrite ; gardes
 `isNative()` du web conservées ; flows Maestro consultables au tag `archive/mobile-native-pilote` comme

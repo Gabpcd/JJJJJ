@@ -6,7 +6,9 @@ Capacitor). Contexte : l'app Swift 2.0.0 (32) est en vente sur l'App Store depui
 `DECISION_ANDROID.md`. Mise à jour du 12/12/2026 (heures UTC) : iOS 2.0.1 (33) relue
 `READY_FOR_DISTRIBUTION` le 12/12/2026 à 13:11:53, Android 1.0.10 (27) publiée sur la piste production
 (run `mobile-store-status.yml` 48978269617) ; publication progressive de la 2.0.1 non relue
-(`APP_STORE.md`, « État au 12/12/2026 »).
+(`APP_STORE.md`, « État au 12/12/2026 »). Préparées le 13/12/2026, non envoyées : Android 1.0.11 (28) et
+iOS 2.0.2 (build 34 au moins), pour l'affichage d'un contrat rompu (`DECISION_ANDROID.md` §2 et §4,
+`APP_STORE.md`, « Version suivante : 2.0.2 »).
 
 ## 1. Critères de sortie du lot 7
 
@@ -70,12 +72,15 @@ figurent à ses filtres `pull_request` et `push`.
   `src/` sans l'étiquette. Ce lot n'ajoute que
   des chemins à la condition 1 (`ios/`, `package.json`, `package-lock.json`, `capacitor.config.ts`).
   Une évolution du front qui compte pour Android passe donc par une version Google Play (la 1.0.9, 26,
-  préparée le 08/12/2026 et publiée le 10/12/2026 ; puis la 1.0.10, 27, préparée le 10/12/2026), ou
+  préparée le 08/12/2026 et publiée le 10/12/2026 ; puis la 1.0.10, 27, préparée le 10/12/2026 ; puis la
+  1.0.11, 28, préparée le 13/12/2026), ou
   par un chemin OTA à rétablir après une nouvelle version : c'est la charge de l'option retenue dans
-  `DECISION_ANDROID.md` (conditions exactes et inventaires de compatibilité de la 1.0.8 et de la 1.0.9
-  au §2). Depuis la base `mobile-native-android-26`, la condition 2 est vraie dès #1213 (08/12/2026,
+  `DECISION_ANDROID.md` (conditions exactes et inventaires de compatibilité de la 1.0.8, de la 1.0.9 et
+  de la 1.0.10 au §2). Depuis la base `mobile-native-android-26`, la condition 2 est vraie dès #1213 (08/12/2026,
   `.github/` et `scripts/ci/`), la condition 3 dès #1223 (10/12/2026, `src/` sans l'étiquette) et la
-  condition 1 dès #1221 (10/12/2026, `ios-native/`).
+  condition 1 dès #1221 (10/12/2026, `ios-native/`). Depuis la base `mobile-native-android-27`, les
+  conditions 1 et 2 sont vraies dès #1230 (11/12/2026, `ios-native/` et `scripts/mobile/`), la condition 3 dès
+  #1234 (12/12/2026, `src/` sans l'étiquette).
 - **`.gitignore`** (`ios/App/App/GoogleService-Info.plist`) et **`eslint.config.js`** (`ios/**`) :
   sans effet aujourd'hui, utiles si `ios/` est restauré.
 - Les tags `mobile-native-ios-N`, `mobile-native-android-N` et `mobile-native-source-android-N` sont des

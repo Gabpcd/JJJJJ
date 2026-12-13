@@ -478,6 +478,34 @@ module IosReviewNotesTest
         assert(lane.verifier! == :pret && lane.appliquer! == :inchange)
         assert(gateway.copies.empty? && gateway.patches.empty? && !events.include?(:read_versions))
       },
+      'following Swift version (2.0.2): 2.0.1, 2.0.0 and 1.0.7 all distributed, the 2.0.1 fiche is the source' => lambda {
+        swift201 = version('2.0.1', 'READY_FOR_DISTRIBUTION', 'v201d')
+        autres = [version('2.0.0', 'READY_FOR_DISTRIBUTION', 'v200d'), version('1.0.7', 'READY_FOR_DISTRIBUTION', 'v107')]
+        composees = "#{BLOC}\n\n#{SEP}\n#{ANCIENNES}"
+        events = []
+        gateway = FakeNotesGateway.new(edit: nil, detail: nil, events: events, source: swift201,
+          source_detail: source_detail(notes: composees), autres: autres, historiques: historiques)
+        compte = StubCompte.new(events)
+        journal = []
+        lane = notes(gateway, journal: journal, marketing: '2.0.2', compte: compte)
+        assert(lane.verifier! == :a_creer)
+        assert(compte.appels == [[SRC_NOM, SRC_MDP]], 'the 2.0.1 credentials are the ones signed in')
+        assert((events & ECRITURES).empty?, 'pre-flight writes nothing')
+        assert(journal.any? { |ligne| ligne.include?('version distribuée 2.0.1 vérifiés') }, journal.inspect)
+        assert(lane.appliquer! == :inchange, 'the copied notes already start with the block')
+        assert(gateway.created == ['2.0.2'])
+        # 'v200' : identifiant fixe que le faux gateway donne à toute version créée (ici la 2.0.2), pas la 2.0.0.
+        assert(gateway.copies.length == 1 && gateway.copies.first[0..1] == [:create, 'v200'])
+        copie = gateway.copies.first[2]
+        assert(copie['demoAccountName'] == SRC_NOM && copie['notes'] == composees && copie['demoAccountRequired'] == true)
+        assert(gateway.patches.empty?, 'no notes write: block already in front')
+        # Fiche de 2.0.1 sans la ligne de séparation unique : arrêt au pré-vol, sans connexion ni écriture.
+        events = []
+        gateway = FakeNotesGateway.new(edit: nil, detail: nil, events: events, source: swift201,
+          source_detail: source_detail(notes: "#{composees}\n#{SEP}\nautre"), autres: autres, historiques: historiques)
+        rejects(/Notes de la version distribuée 2\.0\.1 sans la ligne de séparation unique .*\(2 trouvée\(s\)\)/) { notes(gateway, marketing: '2.0.2').verifier! }
+        assert(!events.include?(:sign_in) && (events & ECRITURES).empty?)
+      },
       'real run shape (2.0.0 build 32, seven distributed versions, real review guard): fiche copied from 1.0.7 only, then submitted' => lambda {
         guarde = lambda do
           review = IosReviewSubmissionTest::FakeGateway.new

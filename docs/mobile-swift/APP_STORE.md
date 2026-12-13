@@ -78,6 +78,21 @@ défaut de l'app. Lancement :
 de `ios-swift-staging.yml` puis une relecture manuelle) n'est pas tenable : ce workflow n'a jamais été lancé, ses
 variables de dépôt et le secret de sa cohorte n'existent pas, et il ne relit pas `journaux_audit`.
 
+**Version suivante : 2.0.2, préparée le 13/12/2026 (non envoyée, non soumise).** La 2.0.1 (33) étant en
+distribution, `config/mobile-release.json` passe à `ios.marketingVersion` 2.0.2 et `ios.minimumBuildNumber` 34 ;
+`MARKETING_VERSION`, `JoleneCore.version` (donc l'agent `jolene-ios/2.0.2`) et les tests qui l'épinglent suivent.
+Seul changement de comportement de l'app depuis `mobile-native-ios-33` : un contrat `RUPTURE_SOIGNANT` ou
+`RUPTURE_ETAB` s'affiche clos (#1245, comme le web de #1237) ; le serveur produit ces statuts depuis #1236 et #1239,
+et la 2.0.1 les affiche comme des contrats en attente : appel « Signer », zone de signature (le code SMS part,
+`fn_envoyer_otp_signature` ne refusant que `ANNULE` et `EXPIRE`), puis refus « Ce contrat ne peut plus être signé. »
+à la validation (inventaire complet dans la description de la PR de versions Android 1.0.11 et iOS 2.0.2). Les autres changements de
+`ios-native/` depuis ce tag ne changent que des commentaires, des numéros de ligne cités dans trois tests unitaires
+(`IbanTests`, `InscriptionVerbatimTests`, `ProfilVerbatimTests`) et deux messages d'assertion, et des tests d'interface. Reprise de la fiche de
+vérification : la source attendue est la 2.0.1, de plus haut numéro parmi les versions distribuées ; ses notes
+doivent porter la ligne de séparation unique (test hors réseau « following Swift version (2.0.2) »). Le run de
+preuve STAGING du lot 5 n'est pas une garde du workflow ; le relancer sur le commit source du build reste utile,
+il exige alors l'agent `jolene-ios/2.0.2`.
+
 ## Ce que fait le workflow, et ce qu'il ne fait jamais
 
 Il soumet à la revue Apple un build de l'app `app.jolene` (App Store Connect `6774672845`) **déjà envoyé
@@ -111,7 +126,7 @@ Lancer d'abord en `verifier` : c'est la répétition à blanc de la soumission, 
    l'arbre de `main`. Un port remis en attente ferait refuser toute soumission ; c'est voulu. Des listes vides ne
    suffisent pas : l'espace établissement doit aussi être ouvert en production (garde `etablissement`, lot 5, T14,
    #1190) ; une liste `portsEnAttenteLot5` vide ne le prouve pas.
-2. Un build a été envoyé **depuis ce `main`** par `ios-native-testflight.yml` (au moins `ios.minimumBuildNumber` : 33 pour la 2.0.1), **il y a
+2. Un build a été envoyé **depuis ce `main`** par `ios-native-testflight.yml` (au moins `ios.minimumBuildNumber` : 34 pour la 2.0.2), **il y a
    moins de 14 jours** (rétention de l'artefact de provenance, garde `provenance`). Notez son numéro.
 3. Le dernier run de « iOS Swift — socle natif » (`ios-swift-ci.yml`) sur le commit dont ce build est issu
    est **vert** (garde `ci-ios`). Ce workflow ne tourne sur un push de `main` que si ses chemins changent,
@@ -131,9 +146,10 @@ GitHub → Actions → « iOS Swift — soumission App Store » → *Run workflo
 
 - **Mode** : `verifier` d'abord (défaut, rien n'est soumis), puis `soumettre`.
 - **Numéro du build** : celui du build TestFlight, par exemple `32`.
-- **Confirmation** (mode `soumettre` seulement) : écrire exactement `SOUMETTRE 2.0.1 (N)` en remplaçant
-  `N` par le numéro du build (pour le build 33 : `SOUMETTRE 2.0.1 (33)`). La version est
-  `ios.marketingVersion` de `config/mobile-release.json` (la 2.0.0 s'est soumise par `SOUMETTRE 2.0.0 (32)`). Toute autre saisie arrête le
+- **Confirmation** (mode `soumettre` seulement) : écrire exactement `SOUMETTRE 2.0.2 (N)` en remplaçant
+  `N` par le numéro du build (pour le build 34 : `SOUMETTRE 2.0.2 (34)`). La version est
+  `ios.marketingVersion` de `config/mobile-release.json` (la 2.0.0 s'est soumise par `SOUMETTRE 2.0.0 (32)`, la 2.0.1
+  par `SOUMETTRE 2.0.1 (33)`). Toute autre saisie arrête le
   workflow. La lane la recompare elle-même avant d'écrire chez Apple.
 - **Publication** : `automatique` (mise en vente dès l'approbation) ou `manuelle` (la version attend en
   « Pending Developer Release » jusqu'au clic « Release this version »). Progressive dans les deux cas.
@@ -178,8 +194,8 @@ de démonstration et des notes. « Lots 1 à 5 clos » et « espace établisseme
 | `apple-4.2` | Dans la même source : ports `dashboard`, `mesMissions`, `presence`, `pointage` câblés ; fichiers des écrans natifs du tableau de bord, de Mes missions et du pointage présents ; onglets `tab-accueil` et `tab-missions` de `MainTabView.swift` qui montent `AccueilScreen` et `MesMissionsScreen` (pour le pointage, seuls la présence de son fichier et l'appel de `fn_scanner_code_pointage` sont contrôlés, pas son montage) ; RPC `fn_dashboard_soignant_complet` et `fn_scanner_code_pointage` appelées par le client Swift ; aucune vue web à la racine de l'app. | Ne pas soumettre : Apple refuse un site réemballé (règle 4.2). |
 | `ota` | Aucun client de mise à jour à chaud (règle 2.5.2), cherché par nom dans les sources Swift de `Jolene/` et de `Packages/*/Sources`, **et** dans les `Package.swift`, `Package.resolved` et `project.yml` de `ios-native/` ; au moins un `Package.swift` et un `Package.resolved` doivent être lus. C'est une liste de noms interdits, pas une liste de dépendances admises. | Retirer la dépendance. |
 | backend | Le dernier déploiement Supabase de production est vert et couvre le backend de `main` (`delivery-plan-backend.mjs`). | Attendre ou réparer `deploy-supabase`. |
-| `build` | Dans App Store Connect : un seul build `N`, `VALID`, non expiré, `usesNonExemptEncryption = false`, version `ios.marketingVersion` (2.0.1 depuis le 10/12/2026), plateforme iOS ; version supérieure à 1.0.7, build supérieur à 24. | Attendre la fin du traitement, ou envoyer un nouveau build. |
-| compte de démonstration et notes | Lane `preflight_review_native` dans les gardes (les deux modes), puis de nouveau dans la lane de soumission, avant la garde « revue en cours » (`fastlane/ios_review_notes.rb`) : version modifiable égale à `ios.marketingVersion` (2.0.0 lors de sa soumission, 2.0.1 aujourd'hui), ou aucune ; fiche lue (celle de la version distribuée si la version configurée n'a pas d'identifiants) ; identifiants présents ; connexion à Supabase de production réussie, sur le rôle soignant ou établissement ; notes composées en 3 900 unités UTF-16 au plus. Détail : section « Notes pour la revue et compte de démonstration ». | Voir « Si le verrou refuse », dans cette section. |
+| `build` | Dans App Store Connect : un seul build `N`, `VALID`, non expiré, `usesNonExemptEncryption = false`, version `ios.marketingVersion` (2.0.2 depuis la préparation du 13/12/2026), plateforme iOS ; version supérieure à 1.0.7, build supérieur à 24. | Attendre la fin du traitement, ou envoyer un nouveau build. |
+| compte de démonstration et notes | Lane `preflight_review_native` dans les gardes (les deux modes), puis de nouveau dans la lane de soumission, avant la garde « revue en cours » (`fastlane/ios_review_notes.rb`) : version modifiable égale à `ios.marketingVersion` (2.0.0 lors de sa soumission, 2.0.1 lors de la sienne ; 2.0.2 dans `config/mobile-release.json` depuis la PR de versions Android 1.0.11 et iOS 2.0.2, préparée et non envoyée), ou aucune ; fiche lue (celle de la version distribuée si la version configurée n'a pas d'identifiants) ; identifiants présents ; connexion à Supabase de production réussie, sur le rôle soignant ou établissement ; notes composées en 3 900 unités UTF-16 au plus. Détail : section « Notes pour la revue et compte de démonstration ». | Voir « Si le verrou refuse », dans cette section. |
 | revue en cours | Dans la lane (`fastlane/ios_review_submission.rb`) : version supérieure à la version en vente ; une soumission encore « en attente de revue » pour un build plus ancien est annulée puis remplacée ; une revue commencée (`IN_REVIEW`) n'est jamais interrompue. | Lire le message : la revue en cours est préservée. |
 
 ## Secrets et droits
@@ -352,7 +368,8 @@ le risque se limite à ces runs.
 
 **Reprise de la fiche de vérification.** Si la version à soumettre (retrouvée ou tout juste créée) n'a pas de fiche,
 ou n'a pas d'identifiants de démonstration (nom ou mot de passe vide), la lane la complète depuis la dernière version
-distribuée avant elle : la coquille Capacitor figée 1.0.7 pour la 2.0.0, la 2.0.0 pour la 2.0.1.
+distribuée avant elle : la coquille Capacitor figée 1.0.7 pour la 2.0.0, la 2.0.0 pour la 2.0.1, la 2.0.1 pour la
+2.0.2.
 
 **Choix de la source** (`ReviewNotes.choisir_source`). Apple laisse `appVersionState = READY_FOR_DISTRIBUTION` sur
 **toutes** les versions déjà publiées, pas seulement sur celle en vente : le premier run `verifier` réel (27/11/2026)
@@ -361,7 +378,7 @@ suppose donc aucune unicité et :
 
 - refuse si une version distribuée a un numéro non numérique (un à trois entiers attendus) ;
 - refuse si une version distribuée n'est pas antérieure à la version configurée (`ios.marketingVersion` : la 2.0.0 lors
-  de sa soumission, la 2.0.1 lors de la sienne) ;
+  de sa soumission, la 2.0.1 puis la 2.0.2 lors des leurs) ;
 - prend la version distribuée de plus haut numéro (comparaison `Gem::Version`, donc 1.0.10 > 1.0.7) ;
 - refuse si deux versions portent ce même numéro maximal ;
 - **verrou** : refuse si cette version n'est ni exactement la coquille figée, `COQUILLE_IOS_FIGEE.marketingVersion`
