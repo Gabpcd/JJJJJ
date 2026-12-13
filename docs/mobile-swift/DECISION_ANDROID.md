@@ -135,9 +135,13 @@ La 1.0.10 (27) exécute le front de `c4a848244` (tags `mobile-native-source-andr
 #1240 et #1242). Le diff de `supabase/schema/public.sql` (re-baseline #1243) n'ajoute que trois fonctions de
 déclencheur, quatre déclencheurs et leurs droits, et élargit `contrats_mission_statut_check` à
 `RUPTURE_SOIGNANT` et `RUPTURE_ETAB` : aucune colonne, fonction ni aucun droit retiré, aucune signature de RPC
-changée. Production : non relue pour cet inventaire ; les commentaires « Mergée » de #1236, #1239, #1240 et
-#1242 consignent, en lecture seule, l'enregistrement des huit migrations, les empreintes des fonctions
-redéfinies, les déclencheurs de #1236 et les versions actives des trois Edge.
+changée. Les commentaires « Mergée » de #1236, #1239, #1240 et #1242 consignent, en lecture seule,
+l'enregistrement des huit migrations, les empreintes des fonctions redéfinies, les déclencheurs de #1236 et
+les versions actives des trois Edge. Relevé de production en lecture seule, agrégats seulement (13/12/2026 vers
+03:10 UTC) : aucun contrat `RUPTURE_SOIGNANT` ni `RUPTURE_ETAB`, aucun code de signature envoyé pour un contrat
+rompu, aucune mission à plusieurs contrats, `dec_verrou_rappel_dpae_annulation` présent et actif,
+`fn_envoyer_otp_signature` limitée à `ANNULE` et `EXPIRE`. Les défauts « cassé » et « dégradé » du tableau ne touchent donc aucun contrat
+ni aucune mission à cette date : la 1.0.11 est une livraison préventive. Non relus : la part des appareils en 1.0.10.
 
 | Parcours | Appel de la 1.0.10 | Changement serveur | Effet sur la 1.0.10 | Classement |
 |---|---|---|---|---|

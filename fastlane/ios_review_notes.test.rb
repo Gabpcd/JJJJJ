@@ -494,6 +494,7 @@ module IosReviewNotesTest
         assert(journal.any? { |ligne| ligne.include?('version distribuée 2.0.1 vérifiés') }, journal.inspect)
         assert(lane.appliquer! == :inchange, 'the copied notes already start with the block')
         assert(gateway.created == ['2.0.2'])
+        # 'v200' : identifiant fixe que le faux gateway donne à toute version créée (ici la 2.0.2), pas la 2.0.0.
         assert(gateway.copies.length == 1 && gateway.copies.first[0..1] == [:create, 'v200'])
         copie = gateway.copies.first[2]
         assert(copie['demoAccountName'] == SRC_NOM && copie['notes'] == composees && copie['demoAccountRequired'] == true)

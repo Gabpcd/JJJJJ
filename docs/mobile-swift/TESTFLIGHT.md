@@ -46,8 +46,8 @@ même commit (garde `ci-ios`) : si ce commit n'en a pas, lancer `ios-swift-ci.ym
 
 ## Numérotation
 
-- **Version** : `MARKETING_VERSION` de `ios-native/Config/Base.xcconfig`, aujourd'hui `2.0.0`
-  (décision du plan, lot 6). Le workflow ne la surcharge pas. La garde `identite` exige au moins
+- **Version** : `MARKETING_VERSION` de `ios-native/Config/Base.xcconfig` : `2.0.0` au lot 6 (décision du plan),
+  `2.0.1` pour le build 33 en distribution, `2.0.2` préparée et non envoyée. Le workflow ne la surcharge pas. La garde `identite` exige au moins
   2.0.0, une version supérieure à celle de la coquille Capacitor (1.0.7) et l'égalité avec
   `ios.marketingVersion` de `config/mobile-release.json`.
 - **Build** : `CFBundleVersion`, injecté par `xcodebuild CURRENT_PROJECT_VERSION=<N>`. La valeur

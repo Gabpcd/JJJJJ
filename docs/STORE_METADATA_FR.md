@@ -180,7 +180,7 @@ sur chaque plateforme.
 - **App Store, 2.0.2** : `config/mobile-release-notes-ios.txt` (412 caractères). Seul changement visible de l'app
   Swift : l'affichage clos d'un contrat rompu (#1245). Le second paragraphe (reconnexion et Face ID) reste exigé
   par la garde `notes` : il vaut pour un appareil resté en 1.0.7.
-- **Google Play, 1.0.11 (28)** : `fastlane/metadata/android/fr-FR/changelogs/28.txt` (447 caractères, limite
+- **Google Play, 1.0.11 (28)** : `fastlane/metadata/android/fr-FR/changelogs/28.txt` (462 caractères, limite
   500) : contrat rompu affiché clos (#1237), contrat en cours après réattribution dans le détail, le suivi et
   l'aperçu d'annulation (#1237), net estimé des missions salariées dans la liste de l'Explorer (#1234). Les
   corrections d'accessibilité (#1234, #1235) ne sont pas citées.
