@@ -19,9 +19,9 @@ import { SuiviMission } from '@/components/SuiviMission';
 import { construirePlanningCandidat } from '@/components/planning/planning-candidat';
 import { BlocContratTravailMission } from '@/components/BlocContratTravailMission';
 import {
-  CarteContratElectroniqueMission,
-  type ContratElectroniqueMissionResume,
+  CarteContratElectroniqueMission, type ContratElectroniqueMissionResume,
 } from '@/components/CarteContratElectroniqueMission';
+import { choisirContratCourantMission, type ContratCourantMission, type ContratDeMission } from '@/lib/contratMissionUi';
 import { AffichageCodeRotatifEtab } from '@/components/pointage/AffichageCodeRotatifEtab';
 import { ModalConfirmation } from '@/components/ModalConfirmation';
 // La page reste lazy ; ce second import dynamique préchargeait à nouveau
@@ -430,7 +430,7 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
   const [terminating, setTerminating] = useState(false);
   const [showEvaluation, setShowEvaluation] = useState(true);
   const [alerteRequalif, setAlerteRequalif] = useState<any>(null);
-  const [contratElectronique, setContratElectronique] = useState<ContratElectroniqueMissionResume | null>(null);
+  const [contratElectronique, setContratElectronique] = useState<ContratCourantMission<ContratElectroniqueMissionResume & ContratDeMission>>({ contrat: null, clos: false });
 
   // IA Matching
   const [ongletMission, setOngletMission] = useState('details');
@@ -558,12 +558,12 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
           .maybeSingle(),
         supabase
           .from('contrats_mission')
-          .select('id, numero_contrat, statut, signature_soignant, signature_etablissement')
+          .select('id, numero_contrat, statut, signature_soignant, signature_etablissement, soignant_id, cree_le')
           .eq('mission_id', id)
-          .in('statut', ['BROUILLON', 'EN_ATTENTE_SIGNATURES', 'SIGNE_SOIGNANT', 'SIGNE_ETABLISSEMENT', 'SIGNE_COMPLET'])
+          // Tous les contrats de la mission (ancien titulaire, rompus compris) : le choix passe par
+          // choisirContratCourantMission (titulaire actuel, statut non terminal), jamais par une liste recopiée ici.
           .order('cree_le', { ascending: false })
-          .limit(1)
-          .maybeSingle(),
+          .order('id', { ascending: false }),
       ]);
 
       const m = missionResult.data;
@@ -584,7 +584,7 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
       if (contratElectroniqueResult.error) {
         logger.warn('[DetailMission] Contrat électronique indisponible', contratElectroniqueResult.error);
       }
-      setContratElectronique((contratElectroniqueResult.data as ContratElectroniqueMissionResume | null) || null);
+      setContratElectronique(choisirContratCourantMission(contratElectroniqueResult.error ? [] : (contratElectroniqueResult.data as (ContratElectroniqueMissionResume & ContratDeMission)[] | null), m?.soignant_assigne_id));
 
       setErreurPlanning(creneauxResult.error ? extraireMessageErreur(creneauxResult.error) : null);
       const missionAvecPlanning = m
@@ -1225,9 +1225,9 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
                   )}
                 </div>
               )}
-              {m.soignant_assigne_id && (
+              {m.soignant_assigne_id && !contratElectronique.clos && (
                 <CarteContratElectroniqueMission
-                  contrat={contratElectronique}
+                  contrat={contratElectronique.contrat}
                   viewerRole={isAdmin ? 'ADMIN' : 'ETABLISSEMENT'}
                   onOpen={(contratId) => navigate(isAdmin ? `/admin/contrats/${contratId}` : `/contrat/${contratId}`)}
                 />

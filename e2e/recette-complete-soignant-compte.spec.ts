@@ -69,6 +69,12 @@ test('SOIGNANT — suppression compte annulée, refusée puis simulée avec déc
   await expect(page.getByPlaceholder('Tape SUPPRIMER', { exact: true })).toHaveValue('SUPPRIMER');
   await page.getByRole('button', { name: 'Supprimer définitivement', exact: true }).click();
   await expect(page).not.toHaveURL(/\/soignant\//);
+  // La suppression ramène sur l'accueil, qui charge sa page puis lance la
+  // recherche publique. Attendre son résultat avant le goto suivant : sinon la
+  // navigation annule la lecture et WebKit le signale en erreur de page.
+  expect(new URL(page.url()).pathname).toBe('/');
+  await expect(page.getByText('Pas de mission pour le moment pour cette profession.', { exact: true })).toBeVisible();
+  expect(state.calls.filter(c => c.name === 'fn_missions_publiques_recherche')).toHaveLength(1);
   await aller(page,'/soignant/mes-documents');
   await expect(page).toHaveURL(/\/connexion/);
   expect(state.calls.filter(c => c.name === 'delete-account')).toHaveLength(2);

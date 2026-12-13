@@ -451,9 +451,9 @@
       ],
       "source": "src/pages/ContratMission.tsx:594-597",
       "code": [
-        "Statut : {contrat.statut === 'SIGNE_COMPLET'",
+        "Statut : {statutContratAffiche(contrat.statut) === 'SIGNE_COMPLET'",
         "? '✅ Signé'",
-        ": contrat.statut === 'ANNULE' ? '❌ Annulé'",
+        ": statutContratAffiche(contrat.statut) === 'ANNULE' ? '❌ Annulé'",
         ": '⏳ En attente de signatures'}"
       ]
     },

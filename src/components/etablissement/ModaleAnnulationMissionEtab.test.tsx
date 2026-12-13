@@ -31,8 +31,8 @@ function query(data: unknown) {
   const builder: any = {};
   builder.select = vi.fn(() => builder);
   builder.eq = vi.fn(() => builder);
-  builder.limit = vi.fn(() => Promise.resolve({ data, error: null }));
-  builder.maybeSingle = vi.fn(() => Promise.resolve({ data, error: null }));
+  builder.order = vi.fn(() => builder);
+  builder.limit = vi.fn(() => Promise.resolve({ data: Array.isArray(data) ? data : [data], error: null }));
   return builder;
 }
 

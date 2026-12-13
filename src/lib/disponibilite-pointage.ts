@@ -37,17 +37,39 @@ interface PeriodeMissionPointage {
   fin_le: string;
 }
 
-const STATUTS_CONTRAT_TERMINAUX = new Set([
-  'ANNULE',
-  'EXPIRE',
-  'REFUSE',
+/**
+ * Statuts de rupture d'un contrat de mission (`docs/ANNULATION_MISSION.md`) : `RUPTURE_SOIGNANT` posé par
+ * `fn_annuler_candidature_soignant`, `RUPTURE_ETAB` par `fn_annuler_mission_etab`. Terminaux comme les autres
+ * statuts ci-dessous ; le serveur refuse toute signature d'un contrat rompu (« Ce contrat ne peut plus être signé. »).
+ */
+export const STATUTS_CONTRAT_ROMPUS: ReadonlySet<string> = new Set([
   'RUPTURE_ETAB',
   'RUPTURE_SOIGNANT',
 ]);
 
+/**
+ * Source unique des statuts de contrat terminaux du web (pointage, liste et page du contrat) : un contrat dans
+ * l'un de ces statuts n'est ni signable ni retenu pour le pointage. Miroir iOS :
+ * `DisponibilitePointage.statutsContratTerminaux`.
+ */
+const STATUTS_CONTRAT_TERMINAUX: ReadonlySet<string> = new Set([
+  'ANNULE',
+  'EXPIRE',
+  'REFUSE',
+  ...STATUTS_CONTRAT_ROMPUS,
+]);
+
+export function estStatutContratTerminal(statut: string | null | undefined): boolean {
+  return STATUTS_CONTRAT_TERMINAUX.has(statut ?? '');
+}
+
+export function estStatutContratRompu(statut: string | null | undefined): boolean {
+  return STATUTS_CONTRAT_ROMPUS.has(statut ?? '');
+}
+
 export function choisirContratPointage<T extends ContratPointage>(contrats: T[]): T | undefined {
   return [...contrats]
-    .filter((contrat) => !STATUTS_CONTRAT_TERMINAUX.has(contrat.statut))
+    .filter((contrat) => !estStatutContratTerminal(contrat.statut))
     .sort((a, b) => {
       const prioriteA = a.statut === 'SIGNE_COMPLET' ? 1 : 0;
       const prioriteB = b.statut === 'SIGNE_COMPLET' ? 1 : 0;
