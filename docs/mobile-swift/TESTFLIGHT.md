@@ -60,9 +60,9 @@ même commit (garde `ci-ios`) : si ce commit n'en a pas, lancer `ios-swift-ci.ym
     Connect. La borne haute protège d'une faute de frappe (3100 pour 31) qui relèverait définitivement
     le plancher de tous les builds suivants.
   - **Plancher** : `max(24, ios.minimumBuildNumber − 1)`. 24 est le dernier build Capacitor publié
-    (1.0.7) ; `ios.minimumBuildNumber` de `config/mobile-release.json` vaut 32 depuis le lot 6, parce
-    que les builds 25 à 31 existent déjà et précèdent la clôture des lots 4 et 5. Le premier numéro
-    calculé est donc 32.
+    (1.0.7) ; `ios.minimumBuildNumber` de `config/mobile-release.json` valait 32 au lot 6, parce
+    que les builds 25 à 31 existent déjà et précèdent la clôture des lots 4 et 5 : le premier numéro
+    calculé était donc 32 (2.0.0). Il vaut 33 pour la 2.0.1, puis 34 pour la 2.0.2 (préparée le 13/12/2026).
   - Le numéro est relu dans App Store Connect juste avant l'envoi (`verify-free`).
 - **`config/mobile-release.json` est scindé par plateforme** depuis le lot 6
   (`DECISIONS_LOT6.md`, D3) : la section `ios` porte la version de l'app Swift et son build minimal,

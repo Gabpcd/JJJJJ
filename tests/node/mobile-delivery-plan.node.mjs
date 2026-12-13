@@ -667,12 +667,12 @@ const SCINDEE = { ios: { runtime: 'swift', marketingVersion: '2.0.0', minimumBui
   android: { runtime: 'capacitor', marketingVersion: '1.0.8', buildNumber: 25 } };
 const scindee = (patch = {}) => JSON.stringify({ ios: { ...SCINDEE.ios, ...patch.ios }, android: { ...SCINDEE.android, ...patch.android }, ...patch.racine });
 
-test('la configuration du dépôt est scindée : iOS Swift 2.0.1 (build 33 minimum), Android Capacitor 1.0.x', () => {
+test('la configuration du dépôt est scindée : iOS Swift 2.0.2 (build 34 minimum), Android Capacitor 1.0.x', () => {
   const config = lireConfigLivraison(readFileSync(join(root, 'config/mobile-release.json'), 'utf8'));
   assert.deepEqual(Object.keys(config).sort(), ['android', 'ios']);
   assert.equal(config.ios.runtime, 'swift');
-  assert.equal(config.ios.marketingVersion, '2.0.1');
-  assert.ok(config.ios.minimumBuildNumber >= 33, 'TestFlight contient déjà 2.0.0 (25 à 32) ; le build 32 est la 2.0.0 en vente');
+  assert.equal(config.ios.marketingVersion, '2.0.2');
+  assert.ok(config.ios.minimumBuildNumber >= 34, 'TestFlight contient déjà 2.0.0 (25 à 32) et 2.0.1 (33, en distribution)');
   assert.equal(config.android.runtime, 'capacitor');
   assert.match(config.android.marketingVersion, /^1\.0\.\d+$/);
   assert.ok(config.android.buildNumber >= COQUILLE_IOS_FIGEE.buildNumber);

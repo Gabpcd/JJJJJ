@@ -1,8 +1,8 @@
 {
   "ios": {
     "runtime": "swift",
-    "marketingVersion": "2.0.1",
-    "minimumBuildNumber": 33
+    "marketingVersion": "2.0.2",
+    "minimumBuildNumber": 34
   },
   "android": {
     "runtime": "capacitor",
