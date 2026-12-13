@@ -46,17 +46,23 @@ final class DemoEvaluationsScoreTests: JoleneUITestCase {
         let troisMois = element("evaluations-periode-3M")
         scrollTo(troisMois, in: ecran)
         XCTAssertEqual(troisMois.label, "3 derniers mois")
-        troisMois.tap()
-        require("La page filtrée est relue") { self.element("evaluations-total").label == "2 évaluations" }
+        // Toucher perdu rejoué une fois (run 48646599681, tentative 1, ipad-portrait : arbre d'accessibilité identique
+        // avant le toucher et à l'échec, « Toutes périodes » toujours sélectionnée, aucune erreur ni lecture en cours).
+        let toutes = element("evaluations-periode-TOUT")
+        toucherPuisExiger(troisMois, "La page filtrée est relue",
+                          rienNAChange: { self.periodeAuRepos(selectionnee: toutes, touchee: troisMois, total: "4 évaluations") }) {
+            self.element("evaluations-total").label == "2 évaluations"
+        }
         XCTAssertEqual(elements(withPrefix: "evaluation-note-demo-notation-").count, 2)
         XCTAssertTrue(element("evaluations-periode-3M").isSelected)
         let moyenne = element("evaluations-stat-moyenne")
         scrollTo(moyenne, in: ecran, downward: false)
         verifierStatistiques()
-        let toutes = element("evaluations-periode-TOUT")
         scrollTo(toutes, in: ecran)
-        toutes.tap()
-        require("Toutes les évaluations sont relues") { self.element("evaluations-total").label == "4 évaluations" }
+        toucherPuisExiger(toutes, "Toutes les évaluations sont relues",
+                          rienNAChange: { self.periodeAuRepos(selectionnee: troisMois, touchee: toutes, total: "2 évaluations") }) {
+            self.element("evaluations-total").label == "4 évaluations"
+        }
 
         // Signalement : la carte n'est « Déjà signalée » qu'après relecture.
         let signaler = element("evaluation-signaler-\(Attendus.notation)")
@@ -174,6 +180,16 @@ final class DemoEvaluationsScoreTests: JoleneUITestCase {
         XCTAssertEqual(element("evaluations-stat-total").label, "4", "total de la fixture", file: file, line: line)
         XCTAssertEqual(element("evaluations-stat-pct5").label, "25%", "part de cinq étoiles de la fixture", file: file, line: line)
         XCTAssertEqual(element("evaluations-stat-evolution").label, "5.0", "note du dernier mois servi", file: file, line: line)
+    }
+
+    /// État relu d'avant un toucher de période (`toucherPuisExiger`) : l'ancienne période est toujours sélectionnée, la
+    /// période touchée ne l'est pas et reste active (aucune lecture en vol : `.disabled(model.lectureEnCours)`), le
+    /// total n'a pas bougé et aucune erreur n'est affichée. Le modèle sélectionne la période dès le toucher reçu
+    /// (`EvaluationsModel.choisir(periode:)`) et la rétablit avec une erreur si la lecture échoue : un toucher reçu
+    /// n'est donc jamais rejoué.
+    private func periodeAuRepos(selectionnee: XCUIElement, touchee: XCUIElement, total: String) -> Bool {
+        selectionnee.isSelected && !touchee.isSelected && touchee.isEnabled
+            && element("evaluations-total").label == total && !element("evaluations-action-erreur").exists
     }
 
     /// Conteneur de défilement : la `ScrollView` portant l'identifiant, sinon la première correspondance.
