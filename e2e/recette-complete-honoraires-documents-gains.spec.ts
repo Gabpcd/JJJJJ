@@ -512,8 +512,36 @@ test('menus et dialogue — position conservée, Select imbriqué et clavier san
   const positionDialogue = await page.evaluate(() => scrollY);
   await activer(dialogue.getByRole('combobox'), info);
   await expect(body).toHaveAttribute('data-scroll-locked', '2');
+  // Sans valeur, Radix Select (2.2.5) donne le focus à la première option à
+  // l'ouverture. Un défilement programmé (scrollIntoViewIfNeeded) laisse ce
+  // focus en place : la flèche « haut » qui apparaît alors ramène l'option
+  // focalisée en vue (SelectScrollButtonImpl, scrollIntoView au montage), et
+  // la liste revient en haut environ 15 ms plus tard. L'assertion ne passait
+  // que si elle mesurait avant ce retour (échec CI du 13/12 : option 01 active,
+  // liste en haut). Faire défiler comme l'utilisateur de chaque format.
+  const premiere = page.getByRole('option', { name: /^Mission de recette 01/ });
   const derniere = page.getByRole('option', { name: /^Mission de recette 12/ });
-  await derniere.scrollIntoViewIfNeeded();
+  await expect(premiere).toBeFocused();
+  const zone = (await premiere.boundingBox())!;
+  if (!info.project.use.hasTouch) {
+    // Souris : au survol le focus suit le pointeur, le défilement tient.
+    await page.mouse.move(zone.x + zone.width / 2, zone.y + zone.height / 2);
+    await page.mouse.wheel(0, 400);
+  } else if (info.project.use.browserName === 'chromium') {
+    // Android : vrai geste de balayage tactile ; le défilement en cours
+    // l'emporte sur le recentrage de la flèche (vérifié, la liste reste en bas).
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send('Input.synthesizeScrollGesture', { x: Math.round(zone.x + zone.width / 2),
+      y: Math.round(zone.y + zone.height * 4), yDistance: -400, gestureSourceType: 'touch' });
+    await cdp.detach();
+  } else {
+    // WebKit mobile : Playwright ne sait ni balayer ni utiliser la molette.
+    // Premier défilement programmé, attendre la flèche « haut » (et donc son
+    // recentrage), puis défiler à nouveau : la flèche déjà montée ne recentre plus.
+    await derniere.scrollIntoViewIfNeeded();
+    await expect(page.getByRole('listbox').locator(':scope > [aria-hidden="true"]:first-child')).toHaveCount(1);
+    await derniere.scrollIntoViewIfNeeded();
+  }
   await expect(derniere).toBeInViewport();
   await activer(derniere, info);
   await expect(body).toHaveAttribute('data-scroll-locked', '1');
