@@ -140,3 +140,9 @@ document final est celui de la seconde tentative, avec `attempts: 2` et
 `retryReason: "dependency_resolution"` (schéma v2) ; deux échecs restent rouges.
 Une dépendance réellement introuvable échoue donc deux fois : le défaut n'est pas
 masqué, il coûte une tentative de plus.
+
+Le résumé et l'annotation sont publiés après l'écriture de l'artefact, à partir
+du code de sortie final de l'étape : « réussi » n'est annoncé que si Gradle a
+réussi et que l'étape sort en 0. Une seconde tentative sans code Gradle
+(`launch_failed`, `collection_failed`) ou un artefact non écrit est annoncé en
+erreur, avec le statut du diagnostic.
