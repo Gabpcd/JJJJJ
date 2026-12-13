@@ -11,14 +11,23 @@ public enum ScenarioDemoContrats: Equatable, Sendable {
     /// Lot 5, T10 (espace établissement seulement) : le contrat à signer de l'établissement démo est servi sans
     /// original (CDD à préparer par l'employeur : renvoi web). Sans effet sur les contrats du soignant démo.
     case cddAPreparer
+    /// Contrat rompu : le contrat en attente du soignant démo (`demo-contrat-001`) est servi `RUPTURE_SOIGNANT`, celui
+    /// de l'établissement démo (`DemoEtabContratsGateway.contratASigner`) `RUPTURE_ETAB` (statuts de la migration
+    /// serveur `20261212121000`). Rien d'autre ne change : original, signatures et autres contrats restent ceux des
+    /// fixtures.
+    case contratRompu
 
     public static let argument = "-JOLENE_DEMO_SCENARIO"
+
+    /// Contrat du soignant démo servi rompu par le scénario `contrat-rompu`.
+    public static let contratRompuSoignant = "demo-contrat-001"
 
     public init(argument: String?) {
         switch argument {
         case "otp-expire": self = .otpExpire
         case "compte-test": self = .compteTest
         case "cdd-a-preparer": self = .cddAPreparer
+        case "contrat-rompu": self = .contratRompu
         default: self = .nominal
         }
     }
@@ -129,9 +138,14 @@ actor EtatDemoContrats {
         self.charger = charger
     }
 
+    /// Fixture lue une fois ; `contrat-rompu` sert le contrat en attente `RUPTURE_SOIGNANT`.
     private func donnees() throws -> DemoFixtures.ContratsFile {
         if let fichier { return fichier }
-        let lu = try charger()
+        var lu = try charger()
+        if scenario == .contratRompu,
+           let index = lu.contrats.firstIndex(where: { $0.id == ScenarioDemoContrats.contratRompuSoignant }) {
+            lu.contrats[index].statut = "RUPTURE_SOIGNANT"
+        }
         fichier = lu
         return lu
     }

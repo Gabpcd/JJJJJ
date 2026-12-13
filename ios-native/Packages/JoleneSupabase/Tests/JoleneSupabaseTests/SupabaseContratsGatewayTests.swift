@@ -449,6 +449,18 @@ final class SupabaseContratsGatewayTests: XCTestCase {
         XCTAssertEqual(issue, .refuse(code: "SQLSTATE_23514", message: "Rôle de signature invalide", tentativesRestantes: nil))
     }
 
+    /// Contrat rompu pendant la lecture : le déclencheur `dec_contrat_rupture_terminale` (migration serveur
+    /// `20261212121000`, PR #1236) refuse la signature par une exception `check_violation` sans `error_code` ; son
+    /// message est restitué tel quel (même texte que `messageRefusContratClos` du web), sans renvoi ni relecture.
+    func testContratRompuPendantLaLectureRefusVerbatim() async throws {
+        let client = try await connecte()
+        registry.add("POST", cheminSignature, respond: .json(400,
+            #"{"code":"23514","message":"Ce contrat ne peut plus être signé.","details":null,"hint":null}"#))
+        let issue = try await gateway(client).signer(contratId: id, code: "123456", empreinte: empreinte, context: TestClient.context)
+        XCTAssertEqual(issue, .refuse(code: "SQLSTATE_23514", message: "Ce contrat ne peut plus être signé.", tentativesRestantes: nil))
+        XCTAssertEqual(registry.requests(to: cheminSignature).count, 1, "jamais de renvoi")
+    }
+
     // MARK: - Admission de recette
 
     func testAdmissionSurStagingParNomDeRPCEtCleExacte() async throws {

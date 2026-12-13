@@ -15,7 +15,8 @@ import Foundation
 ///
 /// Scénarios (`-JOLENE_DEMO_SCENARIO`) : `cdd-a-preparer` sert le contrat à signer sans original (CDD à préparer par
 /// l'employeur : renvoi web) ; `compte-test` marque l'établissement démo comme compte TEST (signature renvoyée au web,
-/// aucune admission de recette en démo) ; `otp-expire` refuse tout code `OTP_EXPIRE`.
+/// aucune admission de recette en démo) ; `otp-expire` refuse tout code `OTP_EXPIRE` ; `contrat-rompu` sert le contrat à
+/// signer `RUPTURE_ETAB` (contrat clos : ni signature, ni compte à rebours).
 public struct DemoEtabContratsGateway: Sendable {
     /// Contrat que l'établissement démo signe (mission M5 « Contrat à signer »).
     public static let contratASigner = "demo-etab-contrat-m05"
@@ -145,6 +146,10 @@ actor EtatDemoEtabContrats {
             lu.contrats[index].storagePath = nil
             lu.contrats[index].contenuHtmlRenduLe = nil
             lu.originaux.removeAll { $0.contratId == DemoEtabContratsGateway.contratASigner }
+        }
+        // `contrat-rompu` : le contrat à signer est servi `RUPTURE_ETAB`, original et signatures inchangés.
+        if scenario == .contratRompu, let index = lu.contrats.firstIndex(where: { $0.id == DemoEtabContratsGateway.contratASigner }) {
+            lu.contrats[index].statut = "RUPTURE_ETAB"
         }
         fichier = lu
         return lu

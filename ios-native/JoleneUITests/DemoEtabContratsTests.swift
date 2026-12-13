@@ -100,6 +100,36 @@ final class DemoEtabContratsTests: JoleneUITestCase {
         require("Le renvoi web est fermé, le contrat reste affiché") { !renvoi.exists && self.containerVisible(ecran) }
     }
 
+    /// Contrat rompu côté établissement (`-JOLENE_DEMO_SCENARIO contrat-rompu` : contrat de M5 servi `RUPTURE_ETAB`) :
+    /// pastille « ❌ Annulé », plus d'appel « Signer », contrat clos (statut « ❌ Annulé », ni compte à rebours, ni zone de
+    /// signature, ni mode OTP, ni bandeau).
+    func testContratRompuAfficheClos() throws {
+        launchDemo(extraArguments: espaceEtablissement + ["-JOLENE_DEMO_SCENARIO", "contrat-rompu"])
+        connecter(email: DemoEtabSessionTests.emailEtablissement)
+        ouvrirContrats()
+        let carte = element("etab-contrat-\(aSigner)")
+        require("La carte du contrat rompu est rendue") { carte.exists }
+        XCTAssertTrue(carte.label.contains("❌ Annulé"), carte.label)
+        XCTAssertFalse(carte.label.contains("Signer le contrat"), carte.label)
+        record("\(proofPrefix)-etab-contrat-rompu-liste")
+
+        scrollTo(carte, in: element("etab-contrats-screen"))
+        carte.tap()
+        let ecran = element("contrat-detail")
+        require("Le contrat est affiché", timeout: 30) { self.containerVisible(ecran) }
+        let statut = element("contrat-statut")
+        require("Le statut du contrat est affiché") { statut.exists }
+        XCTAssertEqual(statut.label, "Statut : ❌ Annulé")
+        XCTAssertFalse(element("contrat-countdown").exists, "aucun compte à rebours")
+        XCTAssertFalse(element("contrat-bandeau-annule").exists, "aucun bandeau d'annulation de mission")
+        let pied = element("contrat-pied-de-page")
+        scrollTo(pied, in: ecran)
+        XCTAssertFalse(element("contrat-zone-signature").exists, "aucune zone « Votre signature »")
+        XCTAssertFalse(element("contrat-mode-otp").exists, "aucun mode de signature")
+        XCTAssertFalse(element("contrat-otp-envoyer").exists)
+        record("\(proofPrefix)-etab-contrat-rompu")
+    }
+
     func testPointageOnlySansEntreeContrats() throws {
         launchDemo(extraArguments: espaceEtablissement + ["-JOLENE_DEMO_ROLE_ETAB", "POINTAGE_ONLY"])
         connecter(email: DemoEtabSessionTests.emailEtablissement)

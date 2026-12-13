@@ -236,6 +236,18 @@ final class SupabaseEtabContratsGatewayTests: XCTestCase {
         XCTAssertEqual(refuse, .refuse(code: "NON_AUTORISE", message: TextesWeb.SignatureOtp.nonAutorise, tentativesRestantes: nil))
     }
 
+    /// Contrat rompu pendant la lecture (PR serveur #1236, déclencheur `dec_contrat_rupture_terminale`) : l'exception
+    /// `check_violation` sans `error_code` est restituée telle quelle à l'établissement, sans relecture ni renvoi.
+    func testContratRompuPendantLaLectureRefusVerbatim() async throws {
+        let client = try await connecte()
+        registry.add("POST", cheminSignature, respond: .json(400,
+            #"{"code":"23514","message":"Ce contrat ne peut plus être signé.","details":null,"hint":null}"#))
+        let issue = try await gateway(client).signer(contratId: id, code: "123456", empreinte: empreinte, etab: contexte())
+        XCTAssertEqual(issue, .refuse(code: "SQLSTATE_23514", message: "Ce contrat ne peut plus être signé.", tentativesRestantes: nil))
+        XCTAssertEqual(registry.requests(to: cheminSignature).count, 1, "jamais de renvoi")
+        XCTAssertEqual(registry.requests(to: cheminSignatures).count, 0, "aucune relecture d'une signature refusée")
+    }
+
     func testEmpreinteInvalideAucuneRequete() async throws {
         let issue = try await gateway().signer(contratId: id, code: "123456", empreinte: "abc", etab: contexte())
         XCTAssertEqual(issue, ContratsEtablissement.refusSignatureOriginalChange)

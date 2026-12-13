@@ -48,16 +48,29 @@ final class ContratPresentationTests: XCTestCase {
         XCTAssertFalse(carte.aSigner)
     }
 
-    func testCarteAnnuleeJamaisASignerExpireeEncoreProposee() {
+    func testCarteCloseJamaisASigner() {
         let annulee = ContratPresentation.carte(resume(statut: "ANNULE"))
         XCTAssertEqual(annulee.badge, "❌ Annulé")
         XCTAssertFalse(annulee.aSigner)
         XCTAssertEqual(annulee.action, "Voir le contrat")
-        // `aSigner` du web (l.156-158) n'exclut que ANNULE : un contrat expiré non signé garde l'appel à signer,
-        // et la page du contrat affiche son bandeau d'expiration.
-        let expiree = ContratPresentation.carte(resume(statut: "EXPIRE"))
-        XCTAssertEqual(expiree.badge, "⏳ En attente")
-        XCTAssertTrue(expiree.aSigner)
+        // `aSigner` du web (l.156-158) lit `contratAttendSignatures` depuis la PR #1237 : un contrat expiré ou refusé
+        // garde sa pastille « En attente » mais n'appelle plus à signer.
+        for statut in ["EXPIRE", "REFUSE"] {
+            let close = ContratPresentation.carte(resume(statut: statut))
+            XCTAssertEqual(close.badge, "⏳ En attente", statut)
+            XCTAssertFalse(close.aSigner, statut)
+            XCTAssertEqual(close.action, "Voir le contrat", statut)
+        }
+        // Contrat rompu : pastille existante d'un contrat annulé, aucun appel à signer.
+        for statut in ["RUPTURE_SOIGNANT", "RUPTURE_ETAB"] {
+            for partie in [PartieContrat.soignant, .etablissement] {
+                let rompue = ContratPresentation.carte(resume(statut: statut), partie: partie)
+                XCTAssertEqual(rompue.badge, "❌ Annulé", statut)
+                XCTAssertEqual(rompue.statut, .annule, statut)
+                XCTAssertFalse(rompue.aSigner, statut)
+                XCTAssertEqual(rompue.action, "Voir le contrat", statut)
+            }
+        }
     }
 
     // MARK: - Dates

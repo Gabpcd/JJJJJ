@@ -98,6 +98,24 @@ final class DemoEtabContratsGatewayTests: XCTestCase {
         }
     }
 
+    /// Scénario `contrat-rompu` : le contrat à signer de l'établissement démo est servi `RUPTURE_ETAB` ; carte et contrat
+    /// clos pour l'établissement (pastille « ❌ Annulé », ni « Signer », ni zone de signature, ni compte à rebours).
+    func testContratRompuCoteEtablissement() async throws {
+        let port = port(.contratRompu)
+        let ctx = try contexte()
+        let liste = try await port.contratsEtablissement(context: ctx)
+        let rompu = try XCTUnwrap(liste.first { $0.id == aSigner })
+        XCTAssertEqual(rompu.statut, "RUPTURE_ETAB")
+        let carte = EtabContratsPresentation.carte(rompu)
+        XCTAssertEqual(carte.statut, .annule)
+        XCTAssertFalse(carte.aSigner)
+        let contrat = try await port.contrat(id: aSigner, etab: ctx)
+        XCTAssertFalse(ContratRules.zoneSignatureVisible(contrat, partie: .etablissement))
+        XCTAssertFalse(ContratRules.afficheCompteARebours(contrat))
+        XCTAssertEqual(ContratRules.bandeaux(contrat, partie: .etablissement), [])
+        XCTAssertEqual(ContratRules.statutAffiche(contrat), .annule)
+    }
+
     func testContratsDuSoignantDemoInchanges() async throws {
         // Le scénario de l'établissement n'altère jamais les contrats du soignant démo.
         let soignant = try await port(.cddAPreparer).contrats(context: DemoWorld.context)

@@ -741,6 +741,134 @@
     "expected": true
   },
   {
+    "name": "contratAttendSignatures/annule",
+    "input": {
+      "fonction": "contratAttendSignatures",
+      "statut": "ANNULE"
+    },
+    "expected": false
+  },
+  {
+    "name": "contratAttendSignatures/brouillon",
+    "input": {
+      "fonction": "contratAttendSignatures",
+      "statut": "BROUILLON"
+    },
+    "expected": true
+  },
+  {
+    "name": "contratAttendSignatures/en-attente",
+    "input": {
+      "fonction": "contratAttendSignatures",
+      "statut": "EN_ATTENTE_SIGNATURES"
+    },
+    "expected": true
+  },
+  {
+    "name": "contratAttendSignatures/espace-rupture",
+    "input": {
+      "fonction": "contratAttendSignatures",
+      "statut": " RUPTURE_ETAB"
+    },
+    "expected": true
+  },
+  {
+    "name": "contratAttendSignatures/expire",
+    "input": {
+      "fonction": "contratAttendSignatures",
+      "statut": "EXPIRE"
+    },
+    "expected": false
+  },
+  {
+    "name": "contratAttendSignatures/inconnu",
+    "input": {
+      "fonction": "contratAttendSignatures",
+      "statut": "STATUT_INCONNU"
+    },
+    "expected": true
+  },
+  {
+    "name": "contratAttendSignatures/minuscules-annule",
+    "input": {
+      "fonction": "contratAttendSignatures",
+      "statut": "annule"
+    },
+    "expected": true
+  },
+  {
+    "name": "contratAttendSignatures/minuscules-rupture",
+    "input": {
+      "fonction": "contratAttendSignatures",
+      "statut": "rupture_soignant"
+    },
+    "expected": true
+  },
+  {
+    "name": "contratAttendSignatures/null",
+    "input": {
+      "fonction": "contratAttendSignatures",
+      "statut": null
+    },
+    "expected": true
+  },
+  {
+    "name": "contratAttendSignatures/refuse",
+    "input": {
+      "fonction": "contratAttendSignatures",
+      "statut": "REFUSE"
+    },
+    "expected": false
+  },
+  {
+    "name": "contratAttendSignatures/rupture-etab",
+    "input": {
+      "fonction": "contratAttendSignatures",
+      "statut": "RUPTURE_ETAB"
+    },
+    "expected": false
+  },
+  {
+    "name": "contratAttendSignatures/rupture-soignant",
+    "input": {
+      "fonction": "contratAttendSignatures",
+      "statut": "RUPTURE_SOIGNANT"
+    },
+    "expected": false
+  },
+  {
+    "name": "contratAttendSignatures/signe-complet",
+    "input": {
+      "fonction": "contratAttendSignatures",
+      "statut": "SIGNE_COMPLET"
+    },
+    "expected": false
+  },
+  {
+    "name": "contratAttendSignatures/signe-etablissement",
+    "input": {
+      "fonction": "contratAttendSignatures",
+      "statut": "SIGNE_ETABLISSEMENT"
+    },
+    "expected": true
+  },
+  {
+    "name": "contratAttendSignatures/signe-soignant",
+    "input": {
+      "fonction": "contratAttendSignatures",
+      "statut": "SIGNE_SOIGNANT"
+    },
+    "expected": true
+  },
+  {
+    "name": "contratAttendSignatures/vide",
+    "input": {
+      "fonction": "contratAttendSignatures",
+      "statut": ""
+    },
+    "expected": true
+  },
+  {
     "name": "contratNecessiteRenduServeur/grille/stockage-absent/contrat-absent/apercu",
     "input": {
       "fonction": "contratNecessiteRenduServeur",
@@ -1488,5 +1616,389 @@
       }
     },
     "expected": true
+  },
+  {
+    "name": "estStatutContratRompu/annule",
+    "input": {
+      "fonction": "estStatutContratRompu",
+      "statut": "ANNULE"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratRompu/brouillon",
+    "input": {
+      "fonction": "estStatutContratRompu",
+      "statut": "BROUILLON"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratRompu/en-attente",
+    "input": {
+      "fonction": "estStatutContratRompu",
+      "statut": "EN_ATTENTE_SIGNATURES"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratRompu/espace-rupture",
+    "input": {
+      "fonction": "estStatutContratRompu",
+      "statut": " RUPTURE_ETAB"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratRompu/expire",
+    "input": {
+      "fonction": "estStatutContratRompu",
+      "statut": "EXPIRE"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratRompu/inconnu",
+    "input": {
+      "fonction": "estStatutContratRompu",
+      "statut": "STATUT_INCONNU"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratRompu/minuscules-annule",
+    "input": {
+      "fonction": "estStatutContratRompu",
+      "statut": "annule"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratRompu/minuscules-rupture",
+    "input": {
+      "fonction": "estStatutContratRompu",
+      "statut": "rupture_soignant"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratRompu/null",
+    "input": {
+      "fonction": "estStatutContratRompu",
+      "statut": null
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratRompu/refuse",
+    "input": {
+      "fonction": "estStatutContratRompu",
+      "statut": "REFUSE"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratRompu/rupture-etab",
+    "input": {
+      "fonction": "estStatutContratRompu",
+      "statut": "RUPTURE_ETAB"
+    },
+    "expected": true
+  },
+  {
+    "name": "estStatutContratRompu/rupture-soignant",
+    "input": {
+      "fonction": "estStatutContratRompu",
+      "statut": "RUPTURE_SOIGNANT"
+    },
+    "expected": true
+  },
+  {
+    "name": "estStatutContratRompu/signe-complet",
+    "input": {
+      "fonction": "estStatutContratRompu",
+      "statut": "SIGNE_COMPLET"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratRompu/signe-etablissement",
+    "input": {
+      "fonction": "estStatutContratRompu",
+      "statut": "SIGNE_ETABLISSEMENT"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratRompu/signe-soignant",
+    "input": {
+      "fonction": "estStatutContratRompu",
+      "statut": "SIGNE_SOIGNANT"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratRompu/vide",
+    "input": {
+      "fonction": "estStatutContratRompu",
+      "statut": ""
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratTerminal/annule",
+    "input": {
+      "fonction": "estStatutContratTerminal",
+      "statut": "ANNULE"
+    },
+    "expected": true
+  },
+  {
+    "name": "estStatutContratTerminal/brouillon",
+    "input": {
+      "fonction": "estStatutContratTerminal",
+      "statut": "BROUILLON"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratTerminal/en-attente",
+    "input": {
+      "fonction": "estStatutContratTerminal",
+      "statut": "EN_ATTENTE_SIGNATURES"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratTerminal/espace-rupture",
+    "input": {
+      "fonction": "estStatutContratTerminal",
+      "statut": " RUPTURE_ETAB"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratTerminal/expire",
+    "input": {
+      "fonction": "estStatutContratTerminal",
+      "statut": "EXPIRE"
+    },
+    "expected": true
+  },
+  {
+    "name": "estStatutContratTerminal/inconnu",
+    "input": {
+      "fonction": "estStatutContratTerminal",
+      "statut": "STATUT_INCONNU"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratTerminal/minuscules-annule",
+    "input": {
+      "fonction": "estStatutContratTerminal",
+      "statut": "annule"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratTerminal/minuscules-rupture",
+    "input": {
+      "fonction": "estStatutContratTerminal",
+      "statut": "rupture_soignant"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratTerminal/null",
+    "input": {
+      "fonction": "estStatutContratTerminal",
+      "statut": null
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratTerminal/refuse",
+    "input": {
+      "fonction": "estStatutContratTerminal",
+      "statut": "REFUSE"
+    },
+    "expected": true
+  },
+  {
+    "name": "estStatutContratTerminal/rupture-etab",
+    "input": {
+      "fonction": "estStatutContratTerminal",
+      "statut": "RUPTURE_ETAB"
+    },
+    "expected": true
+  },
+  {
+    "name": "estStatutContratTerminal/rupture-soignant",
+    "input": {
+      "fonction": "estStatutContratTerminal",
+      "statut": "RUPTURE_SOIGNANT"
+    },
+    "expected": true
+  },
+  {
+    "name": "estStatutContratTerminal/signe-complet",
+    "input": {
+      "fonction": "estStatutContratTerminal",
+      "statut": "SIGNE_COMPLET"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratTerminal/signe-etablissement",
+    "input": {
+      "fonction": "estStatutContratTerminal",
+      "statut": "SIGNE_ETABLISSEMENT"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratTerminal/signe-soignant",
+    "input": {
+      "fonction": "estStatutContratTerminal",
+      "statut": "SIGNE_SOIGNANT"
+    },
+    "expected": false
+  },
+  {
+    "name": "estStatutContratTerminal/vide",
+    "input": {
+      "fonction": "estStatutContratTerminal",
+      "statut": ""
+    },
+    "expected": false
+  },
+  {
+    "name": "statutContratAffiche/annule",
+    "input": {
+      "fonction": "statutContratAffiche",
+      "statut": "ANNULE"
+    },
+    "expected": "ANNULE"
+  },
+  {
+    "name": "statutContratAffiche/brouillon",
+    "input": {
+      "fonction": "statutContratAffiche",
+      "statut": "BROUILLON"
+    },
+    "expected": "EN_ATTENTE"
+  },
+  {
+    "name": "statutContratAffiche/en-attente",
+    "input": {
+      "fonction": "statutContratAffiche",
+      "statut": "EN_ATTENTE_SIGNATURES"
+    },
+    "expected": "EN_ATTENTE"
+  },
+  {
+    "name": "statutContratAffiche/espace-rupture",
+    "input": {
+      "fonction": "statutContratAffiche",
+      "statut": " RUPTURE_ETAB"
+    },
+    "expected": "EN_ATTENTE"
+  },
+  {
+    "name": "statutContratAffiche/expire",
+    "input": {
+      "fonction": "statutContratAffiche",
+      "statut": "EXPIRE"
+    },
+    "expected": "EN_ATTENTE"
+  },
+  {
+    "name": "statutContratAffiche/inconnu",
+    "input": {
+      "fonction": "statutContratAffiche",
+      "statut": "STATUT_INCONNU"
+    },
+    "expected": "EN_ATTENTE"
+  },
+  {
+    "name": "statutContratAffiche/minuscules-annule",
+    "input": {
+      "fonction": "statutContratAffiche",
+      "statut": "annule"
+    },
+    "expected": "EN_ATTENTE"
+  },
+  {
+    "name": "statutContratAffiche/minuscules-rupture",
+    "input": {
+      "fonction": "statutContratAffiche",
+      "statut": "rupture_soignant"
+    },
+    "expected": "EN_ATTENTE"
+  },
+  {
+    "name": "statutContratAffiche/null",
+    "input": {
+      "fonction": "statutContratAffiche",
+      "statut": null
+    },
+    "expected": "EN_ATTENTE"
+  },
+  {
+    "name": "statutContratAffiche/refuse",
+    "input": {
+      "fonction": "statutContratAffiche",
+      "statut": "REFUSE"
+    },
+    "expected": "EN_ATTENTE"
+  },
+  {
+    "name": "statutContratAffiche/rupture-etab",
+    "input": {
+      "fonction": "statutContratAffiche",
+      "statut": "RUPTURE_ETAB"
+    },
+    "expected": "ANNULE"
+  },
+  {
+    "name": "statutContratAffiche/rupture-soignant",
+    "input": {
+      "fonction": "statutContratAffiche",
+      "statut": "RUPTURE_SOIGNANT"
+    },
+    "expected": "ANNULE"
+  },
+  {
+    "name": "statutContratAffiche/signe-complet",
+    "input": {
+      "fonction": "statutContratAffiche",
+      "statut": "SIGNE_COMPLET"
+    },
+    "expected": "SIGNE_COMPLET"
+  },
+  {
+    "name": "statutContratAffiche/signe-etablissement",
+    "input": {
+      "fonction": "statutContratAffiche",
+      "statut": "SIGNE_ETABLISSEMENT"
+    },
+    "expected": "EN_ATTENTE"
+  },
+  {
+    "name": "statutContratAffiche/signe-soignant",
+    "input": {
+      "fonction": "statutContratAffiche",
+      "statut": "SIGNE_SOIGNANT"
+    },
+    "expected": "EN_ATTENTE"
+  },
+  {
+    "name": "statutContratAffiche/vide",
+    "input": {
+      "fonction": "statutContratAffiche",
+      "statut": ""
+    },
+    "expected": "EN_ATTENTE"
   }
 ]

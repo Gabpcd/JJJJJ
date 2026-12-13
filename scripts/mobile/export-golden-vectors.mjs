@@ -2132,6 +2132,27 @@ function vecteursContratMissionUi() {
     }
   }
 
+  // --- Statut du contrat : terminal, rompu, attend des signatures, libellé affiché -------------------------------
+  // Source unique du web (`estStatutContratTerminal` / `estStatutContratRompu` de disponibilite-pointage.ts,
+  // `contratAttendSignatures` / `statutContratAffiche` de contratMissionUi.ts), rejouée par `ContratRules` (iOS).
+  const statutsContrat = [
+    ['brouillon', 'BROUILLON'], ['en-attente', 'EN_ATTENTE_SIGNATURES'], ['signe-soignant', 'SIGNE_SOIGNANT'],
+    ['signe-etablissement', 'SIGNE_ETABLISSEMENT'], ['signe-complet', 'SIGNE_COMPLET'], ['annule', 'ANNULE'],
+    ['expire', 'EXPIRE'], ['refuse', 'REFUSE'], ['rupture-soignant', 'RUPTURE_SOIGNANT'], ['rupture-etab', 'RUPTURE_ETAB'],
+    ['inconnu', 'STATUT_INCONNU'], ['minuscules-rupture', 'rupture_soignant'], ['minuscules-annule', 'annule'],
+    ['espace-rupture', ' RUPTURE_ETAB'], ['vide', ''], ['null', null],
+  ];
+  for (const [nom, statut] of statutsContrat) {
+    for (const [fonction, regle] of [
+      ['estStatutContratTerminal', pointage.estStatutContratTerminal],
+      ['estStatutContratRompu', pointage.estStatutContratRompu],
+      ['contratAttendSignatures', contratUi.contratAttendSignatures],
+      ['statutContratAffiche', contratUi.statutContratAffiche],
+    ]) {
+      c.ajoute(`${fonction}/${nom}`, { fonction, statut }, regle(statut));
+    }
+  }
+
   return c.tries();
 }
 
