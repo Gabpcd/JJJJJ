@@ -117,6 +117,21 @@ function missionSalarieeAssignee() {
 }
 const blocContrat = (page: Page, titre: string) =>
   page.getByText(titre, { exact: true }).locator('xpath=ancestor::div[contains(@class,"rounded-xl")][1]');
+/**
+ * La page mission de l'établissement relit l'état du pointage toutes les 5 s
+ * (AffichageCodeRotatifEtab, refetchInterval 5000). Un rechargement pendant
+ * cette lecture la coupe, et WebKit le signale en erreur de page (« … due to
+ * access control checks. »). Recharger juste après la fin d'une lecture laisse
+ * l'intervalle entier au rechargement. Si la page cesse de relire, l'attente
+ * échoue au lieu de passer en silence.
+ */
+async function rechargerApresLecturePointage(page: Page) {
+  await page.waitForEvent('requestfinished', {
+    predicate: req => new URL(req.url()).pathname === '/rest/v1/rpc/fn_etat_pointage_mission' && req.method() === 'POST',
+    timeout: 12_000,
+  });
+  await page.reload();
+}
 const sansEcritureDirecte = (serveur: { interdits: string[] }, appels: { name: string }[]) => {
   expect(serveur.interdits).toEqual([]);
   expect(appels.filter(a => a.name === 'fn_creer_notification')).toEqual([]);
@@ -176,7 +191,7 @@ test('ÉTABLISSEMENT → SOIGNANT — dépôt du contrat de travail : refus dit,
     await preuve(depose, 'depot-etablissement-depose', info);
 
     // Reprise après rechargement, puis remplacement : ni email ni nouvelle notification.
-    await page.reload();
+    await rechargerApresLecturePointage(page);
     const relu = blocContrat(page, TITRE_DEPOT);
     await expect(relu).toContainText('Déposé le 24 septembre 2026');
     await relu.getByRole('button', { name: 'Remplacer', exact: true }).click();
