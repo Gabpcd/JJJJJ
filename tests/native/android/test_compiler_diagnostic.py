@@ -322,12 +322,16 @@ DEPENDENCY = b'> Could not resolve all files for configuration private.\n'
 class SequenceLauncher:
     """Hands out one mock Gradle process per launch, in order."""
     def __init__(self, *runs):
-        self.processes = [MockProcess(content, code) for content, code in runs]
+        # A run is (content, code), a ready process, or an exception to raise.
+        self.processes = [run if not isinstance(run, tuple) else MockProcess(*run) for run in runs]
         self.calls = []
 
     def __call__(self, command, **kwargs):
         self.calls.append((command, kwargs))
-        return self.processes[len(self.calls) - 1]
+        process = self.processes[len(self.calls) - 1]
+        if isinstance(process, BaseException):
+            raise process
+        return process
 
 
 class RetryTests(unittest.TestCase):
@@ -351,11 +355,11 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(result['assemblyResult'], 'succeeded')
         self.assertEqual(result['failureCategories'], [])
         self.assertEqual((result['attempts'], result['retryReason']), (2, 'dependency_resolution'))
-        summary = diagnostic.summary_text(result)
+        summary = diagnostic.summary_text(result, 0, True)
         self.assertIn('- Tentatives : 2', summary)
         self.assertIn('Nouvelle tentative unique après `dependency_resolution`', summary)
         self.assertIn('réussi (code Gradle 0)', summary)
-        self.assertTrue(diagnostic.annotation_text(result).startswith('::warning '))
+        self.assertTrue(diagnostic.annotation_text(result, 0, True).startswith('::warning '))
 
     def test_two_dependency_failures_stay_red_without_third_attempt(self):
         result, launcher, pauses = self.assemble((DEPENDENCY, 1), (DEPENDENCY, 1), (b'', 0))
@@ -364,7 +368,7 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(result['wrapperExitCode'], 1)
         self.assertEqual(result['failureCategories'], ['dependency_resolution'])
         self.assertEqual((result['attempts'], result['retryReason']), (2, 'dependency_resolution'))
-        annotation = diagnostic.annotation_text(result)
+        annotation = diagnostic.annotation_text(result, 1, True)
         self.assertTrue(annotation.startswith('::error '))
         self.assertIn('dependency_resolution', annotation)
         self.assertEqual(annotation.count('\n'), 1)
@@ -413,7 +417,7 @@ class RetryTests(unittest.TestCase):
     def test_success_and_refused_context_are_single_attempt(self):
         result, launcher, pauses = self.assemble((b'', 0))
         self.assertEqual((len(launcher.calls), pauses, result['attempts']), (1, [], 1))
-        self.assertIsNone(diagnostic.annotation_text(result))
+        self.assertIsNone(diagnostic.annotation_text(result, 0, True))
         launcher = Mock()
         refused = diagnostic.run_assembly(Path('/fixture'), 'secret', launcher, Mock())
         launcher.assert_not_called()
@@ -434,7 +438,7 @@ class RetryTests(unittest.TestCase):
         raw = (b'> Could not resolve all files for configuration fakeCredentialCanary.\n'
                b'https://secret.invalid/repo Authorization: Bearer fakeToken\n')
         result, _, _ = self.assemble((raw, 1), (raw, 1))
-        text = diagnostic.summary_text(result) + diagnostic.annotation_text(result)
+        text = diagnostic.summary_text(result, 1, True) + diagnostic.annotation_text(result, 1, True)
         for canary in ['fakeCredentialCanary', 'secret.invalid', 'fakeToken', 'Authorization']:
             self.assertNotIn(canary, text)
 
@@ -442,7 +446,7 @@ class RetryTests(unittest.TestCase):
         clean, _, _ = self.assemble((b'', 0))
         for mutation in [{'variant': '`injected`'}, {'failureCategories': ['## injected']}]:
             with self.assertRaises(ValueError):
-                diagnostic.summary_text({**clean, **mutation})
+                diagnostic.summary_text({**clean, **mutation}, 0, True)
 
     def test_main_writes_summary_and_annotation_and_keeps_exit(self):
         for runs, expected_exit, marker in [
@@ -465,6 +469,74 @@ class RetryTests(unittest.TestCase):
                 summary = summary_file.read_text(encoding='utf-8')
                 self.assertIn('variante `optimized`', summary)
                 self.assertIn('- Tentatives : ' + str(len(runs)), summary)
+
+    def test_second_attempt_without_gradle_code_is_announced_as_error(self):
+        class WaitFails(MockProcess):
+            def wait(self):
+                raise OSError('fakeCredentialCanary')
+        for second, status in [(OSError('fakeCredentialCanary'), 'launch_failed'),
+                               (WaitFails(b'', 0), 'collection_failed')]:
+            result, launcher, _ = self.assemble((DEPENDENCY, 1), second)
+            self.assertEqual(len(launcher.calls), 2)
+            self.assertEqual(result['diagnosticStatus'], status)
+            self.assertIsNone(result['gradleExitCode'])
+            self.assertEqual(result['assemblyResult'], 'unknown')
+            self.assertEqual(result['wrapperExitCode'], 1)
+            self.assertEqual(result['retryReason'], 'dependency_resolution')
+            annotation = diagnostic.annotation_text(result, result['wrapperExitCode'], True)
+            self.assertTrue(annotation.startswith('::error '), annotation)
+            self.assertNotIn('réussi', annotation)
+            self.assertIn('statut ' + status, annotation)
+            self.assertIn('code Gradle inconnu', annotation)
+            self.assertNotIn('fakeCredentialCanary', annotation)
+            summary = diagnostic.summary_text(result, 1, True)
+            self.assertIn('inconnu (code Gradle inconnu)', summary)
+            self.assertIn('- Code de sortie de l’étape : 1 (rouge)', summary)
+
+    def test_success_is_announced_only_with_exit_zero_and_written_artifact(self):
+        result, _, _ = self.assemble((DEPENDENCY, 1), (b'', 0))
+        for exit_status, written in [(1, False), (1, True), (0, False)]:
+            annotation = diagnostic.annotation_text(result, exit_status, written)
+            self.assertTrue(annotation.startswith('::error '), (exit_status, written))
+            self.assertNotIn('réussi', annotation)
+        plain, _, _ = self.assemble((b'', 0))
+        self.assertTrue(diagnostic.annotation_text(plain, 1, False).startswith('::error '))
+        for bad in [(-1, True), (256, True), (True, True), (0, 'oui')]:
+            with self.assertRaises(ValueError):
+                diagnostic.annotation_text(result, *bad)
+
+    def test_failed_assembly_is_implied_by_exit_one(self):
+        # Why retry_reason does not test assemblyResult: every closed document
+        # with gradleExitCode 1 is 'failed', whatever its status or content.
+        for status in sorted(diagnostic.STATUSES):
+            self.assertEqual(diagnostic.closed_document('debug', True, 1, status)['assemblyResult'], 'failed')
+        for content in [b'', DEPENDENCY, b'\xff', b'BUILD SUCCESSFUL\n']:
+            result, _, _ = self.assemble((content, 1), (content, 1))
+            self.assertEqual(result['assemblyResult'], 'failed')
+
+    def test_artifact_write_error_after_retry_success_is_announced_red(self):
+        launcher = SequenceLauncher((DEPENDENCY, 1), (b'', 0))
+        with tempfile.TemporaryDirectory() as temp:
+            summary_file = Path(temp) / 'summary.md'
+            gh_output = Path(temp) / 'out'
+            env = {'CI': 'true', 'NATIVE_RECETTE': '1', 'NATIVE_RECETTE_VARIANT': 'debug',
+                   'GITHUB_OUTPUT': str(gh_output), 'GITHUB_STEP_SUMMARY': str(summary_file)}
+            stdout = io.StringIO()
+            real = diagnostic.run_compiler
+            with patch.dict(os.environ, env, clear=True), patch.object(diagnostic.sys, 'argv', ['diagnostic']), \
+                 patch.object(diagnostic, 'run_compiler', lambda root, variant, _l=None: real(root, variant, launcher)), \
+                 patch.object(diagnostic, 'write_closed', side_effect=ValueError('secret')), \
+                 contextlib.redirect_stdout(stdout):
+                self.assertEqual(diagnostic.main(pause=lambda _s: None), 1)
+            self.assertFalse(gh_output.exists())
+            annotation = stdout.getvalue()
+            self.assertTrue(annotation.startswith('::error '), annotation)
+            self.assertNotIn('réussi', annotation)
+            self.assertIn('diagnostic fermé non écrit', annotation)
+            self.assertIn('code de sortie 1', annotation)
+            summary = summary_file.read_text(encoding='utf-8')
+            self.assertIn('- Diagnostic fermé écrit pour l’artefact : non', summary)
+            self.assertIn('- Code de sortie de l’étape : 1 (rouge)', summary)
 
     def test_summary_write_error_never_changes_exit(self):
         launcher = SequenceLauncher((b'', 0))

@@ -226,7 +226,8 @@ def retry_reason(document):
     if (isinstance(document, dict)
             and document.get('compilerStarted') is True
             and document.get('diagnosticStatus') == 'complete'
-            and document.get('assemblyResult') == 'failed'
+            # assemblyResult is not tested: closed_document derives 'failed'
+            # from a non-null non-zero gradleExitCode, so code 1 implies it.
             and type(document.get('gradleExitCode')) is int
             and document.get('gradleExitCode') == 1
             and document.get('failureCategories') == [RETRY_CATEGORY]
@@ -298,9 +299,12 @@ def write_closed(root, document):
 RESULT_LABELS = {'succeeded': 'réussi', 'failed': 'échec', 'unknown': 'inconnu'}
 
 
-def summary_text(document):
-    """Markdown for the job summary, built only from a schema-checked document."""
+def summary_text(document, exit_status, artifact_written):
+    """Markdown for the job summary, built only from a schema-checked document
+    and the step's final exit status (what is announced is what the step does)."""
     encode_closed(document)
+    if type(exit_status) is not int or not 0 <= exit_status <= 255 or type(artifact_written) is not bool:
+        raise ValueError('CLOSED_SCHEMA_REFUSED')
     code = document['gradleExitCode']
     categories = ', '.join('`' + value + '`' for value in document['failureCategories']) or 'aucune'
     tasks = ', '.join('`' + value + '`' for value in document['failedTasks']) or 'aucune'
@@ -314,33 +318,50 @@ def summary_text(document):
         '- Tâches en échec reconnues : ' + tasks,
         '- Tâche en échec hors liste : ' + ('oui' if document['unrecognizedFailedTask'] else 'non'),
         '- Tentatives : ' + str(document['attempts']),
+        '- Diagnostic fermé écrit pour l’artefact : ' + ('oui' if artifact_written else 'non'),
+        '- Code de sortie de l’étape : ' + str(exit_status) + (' (vert)' if exit_status == 0 else ' (rouge)'),
     ]
     if document['retryReason'] is not None:
         lines.append('- Nouvelle tentative unique après `' + document['retryReason'] + '` à la première '
                      'tentative (résolution ou téléchargement d’une dépendance Gradle impossible, '
                      'sans tâche en échec) ; le résultat ci-dessus est celui de la seconde.')
+    if not artifact_written:
+        lines.append('- Le diagnostic fermé n’a pas pu être écrit : l’étape échoue quel que soit le résultat de Gradle.')
     return '\n'.join(lines) + '\n'
 
 
-def annotation_text(document):
-    """At most one workflow annotation line, closed values only, or None."""
-    encode_closed(document)
-    categories = ','.join(document['failureCategories']) or 'aucune'
-    if document['assemblyResult'] == 'failed':
-        retried = ' après une nouvelle tentative (' + document['retryReason'] + ')' if document['retryReason'] else ''
-        return ('::error title=Assemblage Android de recette::échec' + retried
-                + ' ; catégories observées : ' + categories + '\n')
-    if document['retryReason'] is not None:
+def annotation_text(document, exit_status, artifact_written):
+    """At most one workflow annotation line, closed values only, or None.
+
+    Success is announced only when Gradle succeeded AND the step exits 0;
+    every other outcome (failed, unknown code, artifact not written) is an error.
+    """
+    summary_text(document, exit_status, artifact_written)  # same closed checks
+    succeeded = (document['assemblyResult'] == 'succeeded' and exit_status == 0
+                 and artifact_written)
+    if succeeded:
+        if document['retryReason'] is None:
+            return None
         return ('::warning title=Assemblage Android de recette::réussi à la seconde tentative'
                 ' après ' + document['retryReason'] + ' à la première\n')
-    return None
+    categories = ','.join(document['failureCategories']) or 'aucune'
+    retried = (' après une nouvelle tentative (' + document['retryReason'] + ')'
+               if document['retryReason'] else '')
+    code = document['gradleExitCode']
+    artifact = '' if artifact_written else ' ; diagnostic fermé non écrit'
+    return ('::error title=Assemblage Android de recette::échec' + retried
+            + ' ; résultat ' + document['assemblyResult']
+            + ' ; code Gradle ' + ('inconnu' if code is None else str(code))
+            + ' ; statut ' + document['diagnosticStatus']
+            + ' ; catégories observées : ' + categories + artifact
+            + ' ; code de sortie ' + str(exit_status) + '\n')
 
 
-def publish_summary(document):
-    """Best effort: a summary error never changes the compiler's exit code."""
+def publish_summary(document, exit_status, artifact_written):
+    """Best effort, after the exit status is final: never changes it."""
     try:
-        annotation = annotation_text(document)
-        summary = summary_text(document)
+        annotation = annotation_text(document, exit_status, artifact_written)
+        summary = summary_text(document, exit_status, artifact_written)
     except Exception:
         return
     if annotation:
@@ -365,17 +386,19 @@ def main(pause=time.sleep):
                      and os.environ.get('NATIVE_RECETTE') == '1')
     document = (run_assembly(root, variant, pause=pause) if valid_context else
                 closed_document(variant, False, None, 'context_refused'))
-    publish_summary(document)
     try:
         write_closed(root, document)
         # A fixed step output gates upload, so a rejected/stale file is never
         # uploaded merely because it already exists in a workspace.
         with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='ascii') as stream:
             stream.write('diagnostic_ready=true\n')
+        artifact_written, status = True, document['wrapperExitCode']
     except Exception:
         # A failed compiler is never turned into success by an artifact error.
-        return document['wrapperExitCode'] or 1
-    return document['wrapperExitCode']
+        artifact_written, status = False, document['wrapperExitCode'] or 1
+    # Published last, from the final status: the announcement matches the exit.
+    publish_summary(document, status, artifact_written)
+    return status
 
 
 if __name__ == '__main__':
