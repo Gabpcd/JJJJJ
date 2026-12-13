@@ -287,7 +287,15 @@ ${ancrage}`;
     assert.equal(live.split(ancrage).length, 2, 'ancrage unique dans le corps LIVE');
     assert.equal(nouveau, live.replace(ancienneSelection, nouvelleSelection).replace(ancienneGarde, nouvelleGarde)
       .replace(ancrage, garde));
-  } else assert.equal(live, nouveau, 'dump re-baseliné : corps de la migration');
+  } else if (live !== nouveau) {
+    // Re-baseline postérieure à 20261212131000 (#1239), qui redéfinit la fonction depuis ce corps (contrat lu avant la
+    // libération ; dérivation vérifiée par tests/node/rupture-contrat-signe.node.mjs) : le dump porte ce dernier corps.
+    const suivante = read('supabase/migrations/20261212131000_rupture_contrat_signe_enregistree.sql');
+    const ouvertureSuivante = 'AS $fn_annuler_candidature_rupture$';
+    const debut = suivante.indexOf(ouvertureSuivante) + ouvertureSuivante.length;
+    assert.equal(live, suivante.slice(debut, suivante.indexOf('$fn_annuler_candidature_rupture$;', debut)),
+      'dump re-baseliné : corps de la migration ou de sa redéfinition 20261212131000');
+  }
   assert.match(annulation, /'de94f91ff48fb57c98bd5e4963560452', 'fe9d0ee952b031e342fe7886cfe71115'/, 'préflight : corps LIVE relu ou rejeu');
   assert.match(annulation, /INSERT INTO private\.security_definer_inventory[\s\S]*'RPC_UTILISATEUR_AUTH_INTERNE', pg_catalog\.md5\(p\.prosrc\)/);
   assert.match(annulation, /garde titulaire absente/, 'post-condition : garde titulaire vérifiée');

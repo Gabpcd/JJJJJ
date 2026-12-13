@@ -4,8 +4,8 @@ import Supabase
 
 /// `IbanPort` sur Supabase (lot 3, T14b, B9 ; D20, TJ6), port de `SectionIbanPrime` (`SectionPaiements.tsx`
 /// l.241-272). Contrats : fiches `fn_consulter_mon_iban` et `fn_enregistrer_mon_iban` de
-/// `docs/mobile-swift/CONTRATS_RPC_SOIGNANT.md` (dump `supabase/schema/public.sql` l.26228-26276 et l.32989-33048 ;
-/// GRANT EXECUTE `authenticated` l.83126 et l.83556). `fn_lier_iban_verifie_document` (service_role seul) n'est jamais
+/// `docs/mobile-swift/CONTRATS_RPC_SOIGNANT.md` (dump `supabase/schema/public.sql` l.26335-26383 et l.33096-33155 ;
+/// GRANT EXECUTE `authenticated` l.83305 et l.83735). `fn_lier_iban_verifie_document` (service_role seul) n'est jamais
 /// appelée : `fn_enregistrer_mon_iban` la délègue côté serveur. Aucune migration.
 ///
 /// - Consulter : `{error}` → « Non authentifié » = session expirée, sinon message serveur ; `iban_renseigne` et
