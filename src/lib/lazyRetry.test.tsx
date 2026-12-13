@@ -3,7 +3,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as Sentry from '@sentry/react';
 import { ErrorBoundary } from '@/components/ErrorBoundary';
-import { APP_RELEASE, installVitePreloadRecovery } from './chunkRecovery';
+import { APP_RELEASE, installVitePreloadRecovery, RELOAD_WATCHDOG_MS } from './chunkRecovery';
 import { lazyRetry } from './lazyRetry';
 
 vi.mock('@sentry/react', () => ({ captureException: vi.fn() }));
@@ -87,6 +87,26 @@ describe('React.lazy et récupération du préchargement Vite', () => {
     expect(screen.getByText('Chargement de la page')).toBeVisible();
     expect(screen.queryByRole('heading', { name: 'Une erreur est survenue' })).not.toBeInTheDocument();
     expect(Sentry.captureException).not.toHaveBeenCalled();
+  });
+
+  it('remonte l’erreur à l’ErrorBoundary si le rechargement demandé n’a pas remplacé le document', async () => {
+    vi.useFakeTimers();
+    try {
+      const erreur = new TypeError('Importing a module script failed.');
+      afficher(() => Promise.reject(erreur));
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      expect(reload).toHaveBeenCalledTimes(1);
+      await act(async () => { await vi.advanceTimersByTimeAsync(RELOAD_WATCHDOG_MS - 1); });
+      expect(screen.getByText('Chargement de la page')).toBeVisible();
+      await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+      expect(screen.getByRole('heading', { name: 'Une erreur est survenue' })).toBeVisible();
+      expect(screen.getByRole('button', { name: 'Rafraîchir la page' })).toBeEnabled();
+      // Le verrou de session empêche un second reload automatique depuis l'ErrorBoundary.
+      expect(reload).toHaveBeenCalledTimes(1);
+      expect(Sentry.captureException).toHaveBeenCalledExactlyOnceWith(erreur, expect.any(Object));
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('conserve le rejet si l’accès à sessionStorage est lui-même interdit', async () => {
