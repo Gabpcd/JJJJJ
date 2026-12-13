@@ -72,14 +72,14 @@ function base(options: { paiementIlYa?: number } = {}): Base {
       { user_id: MEMBRE_AILLEURS, etablissement_id: ETAB_AILLEURS, role: 'PROPRIETAIRE', actif: true },
     ],
     soignants: [
-      { id: SOIGNANT, prenom: 'Camille', nom: 'Martin', profession: 'INFIRMIER', email: 'soignant@example.invalid' },
-      { id: AUTRE, prenom: 'Alex', nom: 'Durand', profession: 'AIDE_SOIGNANT', email: 'autre@example.invalid' },
+      { id: SOIGNANT, prenom: 'Camille', nom: 'Martin', profession: 'INFIRMIER', email: 'soignant@example.invalid', disponible_urgence: true },
+      { id: AUTRE, prenom: 'Alex', nom: 'Durand', profession: 'AIDE_SOIGNANT', email: 'autre@example.invalid', disponible_urgence: false },
     ],
     missions: [
       { id: M_ASSIGNEE, intitule: 'Remplacement de jour', debut_le: '2026-03-16T06:30:00Z', fin_le: '2026-03-16T18:30:00Z',
         taux_horaire_base: 14.5, etablissement_id: ETAB, soignant_assigne_id: SOIGNANT, statut: 'ASSIGNEE' },
       { id: M_OUVERTE, intitule: 'Nuit en urgence', debut_le: '2026-03-20T19:00:00Z', fin_le: '2026-03-21T05:00:00Z',
-        taux_horaire_base: 16, etablissement_id: ETAB, soignant_assigne_id: null, statut: 'OUVERTE' },
+        taux_horaire_base: 16, etablissement_id: ETAB, soignant_assigne_id: null, statut: 'OUVERTE', est_urgente: true },
       { id: M_AUTRE, intitule: 'Mission passée', debut_le: '2026-02-02T07:00:00Z', fin_le: '2026-02-02T15:00:00Z',
         taux_horaire_base: 13, etablissement_id: ETAB, soignant_assigne_id: AUTRE, statut: 'TERMINEE' },
     ],
@@ -97,6 +97,10 @@ function base(options: { paiementIlYa?: number } = {}): Base {
       montant_net: 120.5, methode: 'VIREMENT', reference_virement: 'REF-BANC-01', date_paiement: '2026-03-14',
       montant_du_reference: 120.5, solde_restant: 0, cree_le: ilYa(options.paiementIlYa ?? 5 * 60_000),
     }],
+    presences: [
+      { id: uuid(60), mission_id: M_ASSIGNEE, soignant_id: SOIGNANT, pointage_arrivee_le: '2026-03-16T06:31:00Z', pointage_depart_le: '2026-03-16T18:29:00Z' },
+      { id: uuid(61), mission_id: M_AUTRE, soignant_id: AUTRE, pointage_arrivee_le: '2026-02-02T07:00:00Z', pointage_depart_le: null },
+    ],
     preferences_notifications: [],
     admins_groupe_sante: [],
   };
@@ -140,6 +144,10 @@ function banc(options: { paiementIlYa?: number; panne?: string } = {}) {
       eq: (c: string, v: unknown) => { filtres.push(l => l[c] === v); return q; },
       in: (c: string, v: unknown[]) => { filtres.push(l => v.includes(l[c])); return q; },
       gte: (c: string, v: string) => { filtres.push(l => String(l[c]) >= v); return q; },
+      not: (c: string, op: string, v: unknown) => {
+        if (op !== 'is' || v !== null) throw new Error(`filtre not imprévu ${op}`);
+        filtres.push(l => l[c] != null); return q;
+      },
       or: (expr: string) => { ou = expr; return q; },
       order: (c: string) => { tri = c; return q; },
       limit: () => q,
@@ -548,5 +556,158 @@ describe('send-email : clé d\'idempotence réservée au service et aux administ
     expect(etat.envois).toHaveLength(1);
     expect(etat.journal).toHaveLength(1);
     expect(etat.journal[0].idempotency_key).toBeNull();
+  });
+});
+
+// ── Identifiants transmis par le front de main (après Android 1.0.10) ───────
+describe('send-email : identifiants transmis par le front, contrôle précis', () => {
+  const refuse = async (type: string, appelant: string, destinataire: string, data: Record<string, unknown>, code = 'ENVOI_NON_JUSTIFIE', b = banc()) => {
+    const r = await b.appeler(type, jeton(appelant), destinataire, data);
+    expect(r.corps.code).toBe(code);
+    expect(b.etat.envois).toEqual([]);
+  };
+  const P_SOIGNANT = uuid(50);
+
+  it('les écrans de main transmettent mission_id (fin de mission) et paiement_id (déclaration)', () => {
+    const presences = readFileSync('src/pages/PresencesSoignant.tsx', 'utf8');
+    const debut = presences.indexOf("type: 'MISSION_TERMINEE'");
+    expect(presences.slice(debut, presences.indexOf('destinataire_id: user.id', debut))).toContain('mission_id: missionId');
+    const facturation = readFileSync('src/pages/FacturationEtablissement.tsx', 'utf8');
+    const debutP = facturation.indexOf("type: 'PAIEMENT_SOIGNANT_DECLARE'");
+    expect(facturation.slice(debutP, facturation.indexOf('if (erreurEmail', debutP))).toContain('paiement_id: res.paiement_id');
+  });
+
+  it.each([
+    ['MISSION_TERMINEE', { mission_id: M_ASSIGNEE }],
+    ['PAIEMENT_SOIGNANT_DECLARE', { paiement_id: P_SOIGNANT }],
+  ] as const)('%s : avec l\'identifiant, même e-mail et même journal qu\'avec la charge utile publiée', async (type, ajout) => {
+    const p = PUBLIEES[type];
+    const { appeler, etat } = banc();
+    expect((await appeler(type, jeton(p.appelant), p.destinataire, p.data)).status).toBe(200);
+    expect((await appeler(type, jeton(p.appelant), p.destinataire, { ...p.data, ...ajout })).status).toBe(200);
+    expect(etat.envois).toHaveLength(2);
+    expect(etat.envois[1].subject).toBe(etat.envois[0].subject);
+    expect(etat.envois[1].html).toBe(etat.envois[0].html);
+    expect(etat.journal[1]).toEqual(etat.journal[0]);
+  });
+
+  it('MISSION_TERMINEE avec mission_id : mission, établissement et prénom lus en base', async () => {
+    const { appeler, etat } = banc();
+    const INVENTE = 'Valeur ' + 'inventée';
+    const r = await appeler('MISSION_TERMINEE', jeton(SOIGNANT), SOIGNANT,
+      { ...PUBLIEES.MISSION_TERMINEE.data, prenom: INVENTE, mission: INVENTE, etablissement: INVENTE, mission_id: M_ASSIGNEE });
+    expect(r.status).toBe(200);
+    expect(etat.envois[0].subject + etat.envois[0].html).not.toContain(INVENTE);
+    expect(etat.envois[0].subject + etat.envois[0].html).toContain(mA.intitule);
+  });
+
+  it('MISSION_TERMINEE avec mission_id : mission de l\'appelant dont il a pointé le départ', async () => {
+    const data = PUBLIEES.MISSION_TERMINEE.data;
+    await refuse('MISSION_TERMINEE', SOIGNANT, SOIGNANT, { ...data, mission_id: 'a/b' }, 'IDENTIFIANT_REQUIS');
+    await refuse('MISSION_TERMINEE', SOIGNANT, SOIGNANT, { ...data, mission_id: uuid(99) });
+    // Mission de l'appelant, départ non pointé.
+    await refuse('MISSION_TERMINEE', AUTRE, AUTRE, { ...data, mission_id: M_AUTRE });
+    // Mission attribuée à un autre soignant que l'appelant.
+    await refuse('MISSION_TERMINEE', AUTRE, AUTRE, { ...data, mission_id: M_ASSIGNEE });
+    const sansDepart = banc();
+    sansDepart.tables.presences[0].pointage_depart_le = null;
+    await refuse('MISSION_TERMINEE', SOIGNANT, SOIGNANT, { ...data, mission_id: M_ASSIGNEE }, 'ENVOI_NON_JUSTIFIE', sansDepart);
+    // Départ pointé par un autre compte sur la mission de l'appelant.
+    const departAutre = banc();
+    departAutre.tables.presences[0].soignant_id = AUTRE;
+    await refuse('MISSION_TERMINEE', SOIGNANT, SOIGNANT, { ...data, mission_id: M_ASSIGNEE }, 'ENVOI_NON_JUSTIFIE', departAutre);
+    // Départ pointé par un ancien soignant de la mission, réattribuée depuis.
+    const reattribuee = banc();
+    reattribuee.tables.presences.push({ id: uuid(62), mission_id: M_ASSIGNEE, soignant_id: AUTRE, pointage_depart_le: '2026-03-16T10:00:00Z' });
+    await refuse('MISSION_TERMINEE', AUTRE, AUTRE, { ...data, mission_id: M_ASSIGNEE }, 'ENVOI_NON_JUSTIFIE', reattribuee);
+    // Toujours vers l'appelant lui-même.
+    await refuse('MISSION_TERMINEE', SOIGNANT, ETAB, { ...data, mission_id: M_ASSIGNEE });
+  });
+
+  it('PAIEMENT_SOIGNANT_DECLARE avec paiement_id : la déclaration désignée parmi celles de la fenêtre', async () => {
+    const b = banc();
+    b.tables.paiements_soignant.push({
+      ...b.tables.paiements_soignant[0], id: uuid(51), montant_net: 80, reference_virement: 'REF-BANC-02', cree_le: new Date().toISOString(),
+    });
+    // Sans identifiant : la plus récente dans la fenêtre.
+    expect((await b.appeler('PAIEMENT_SOIGNANT_DECLARE', jeton(ETAB), SOIGNANT, {})).status).toBe(200);
+    expect(b.etat.envois[0].html).toContain('REF-BANC-02');
+    // Avec identifiant : la déclaration désignée, même si une autre est plus récente.
+    expect((await b.appeler('PAIEMENT_SOIGNANT_DECLARE', jeton(ETAB), SOIGNANT, { paiement_id: P_SOIGNANT })).status).toBe(200);
+    expect(b.etat.envois[1].html).toContain('REF-BANC-01');
+    expect(b.etat.envois[1].subject).toContain('120.50');
+  });
+
+  it('PAIEMENT_SOIGNANT_DECLARE : déclaration hors fenêtre refusée, avec et sans identifiant', async () => {
+    const ancienne = () => banc({ paiementIlYa: renduServeur.FENETRE_DECLARATION_PAIEMENT_MS + 60_000 });
+    await refuse('PAIEMENT_SOIGNANT_DECLARE', ETAB, SOIGNANT, {}, 'ENVOI_NON_JUSTIFIE', ancienne());
+    await refuse('PAIEMENT_SOIGNANT_DECLARE', ETAB, SOIGNANT, { paiement_id: P_SOIGNANT }, 'ENVOI_NON_JUSTIFIE', ancienne());
+  });
+
+  it.each([
+    ['MISSION_TERMINEE', SOIGNANT, SOIGNANT, 'mission_id'],
+    ['PAIEMENT_SOIGNANT_DECLARE', ETAB, SOIGNANT, 'paiement_id'],
+  ] as const)('%s : identifiant null, tableau ou nombre refusé (400)', async (type, appelant, destinataire, cle) => {
+    for (const valeur of [null, [P_SOIGNANT], 42]) {
+      await refuse(type, appelant, destinataire, { ...PUBLIEES[type].data, [cle]: valeur }, 'IDENTIFIANT_REQUIS');
+    }
+  });
+
+  it('PAIEMENT_SOIGNANT_DECLARE avec paiement_id : déclaration DECLARE de l\'appelant pour ce soignant', async () => {
+    await refuse('PAIEMENT_SOIGNANT_DECLARE', ETAB, SOIGNANT, { paiement_id: 'x' }, 'IDENTIFIANT_REQUIS');
+    await refuse('PAIEMENT_SOIGNANT_DECLARE', ETAB, SOIGNANT, { paiement_id: uuid(98) });
+    const confirme = banc();
+    confirme.tables.paiements_soignant[0].statut = 'CONFIRME';
+    await refuse('PAIEMENT_SOIGNANT_DECLARE', ETAB, SOIGNANT, { paiement_id: P_SOIGNANT }, 'ENVOI_NON_JUSTIFIE', confirme);
+    // Déclaration d'un autre soignant, désignée vers celui-ci.
+    const autre = banc();
+    autre.tables.paiements_soignant.push({ ...autre.tables.paiements_soignant[0], id: uuid(52), soignant_id: AUTRE, mission_id: M_AUTRE });
+    await refuse('PAIEMENT_SOIGNANT_DECLARE', ETAB, SOIGNANT, { paiement_id: uuid(52) }, 'ENVOI_NON_JUSTIFIE', autre);
+    // Déclaration d'un autre établissement.
+    const ailleurs = banc();
+    ailleurs.tables.paiements_soignant[0].etablissement_id = ETAB_AILLEURS;
+    await refuse('PAIEMENT_SOIGNANT_DECLARE', ETAB, SOIGNANT, { paiement_id: P_SOIGNANT }, 'ENVOI_NON_JUSTIFIE', ailleurs);
+  });
+
+  it('MISSION_URGENTE : mission marquée urgente, destinataire inscrit au pool d\'urgence', async () => {
+    const data = { mission_id: M_OUVERTE };
+    const nonUrgente = banc();
+    nonUrgente.tables.missions[1].est_urgente = false;
+    await refuse('MISSION_URGENTE', ETAB, SOIGNANT, data, 'ENVOI_NON_JUSTIFIE', nonUrgente);
+    const pourvue = banc();
+    pourvue.tables.missions[1].statut = 'ASSIGNEE';
+    await refuse('MISSION_URGENTE', ETAB, SOIGNANT, data, 'ENVOI_NON_JUSTIFIE', pourvue);
+    const horsPool = banc();
+    horsPool.tables.soignants[0].disponible_urgence = false;
+    await refuse('MISSION_URGENTE', ETAB, SOIGNANT, data, 'ENVOI_NON_JUSTIFIE', horsPool);
+    // Même règle depuis l'administration.
+    const r = await horsPool.appeler('MISSION_URGENTE', jeton(ADMIN), SOIGNANT, data);
+    expect(r.corps.code).toBe('ENVOI_NON_JUSTIFIE');
+    // La proposition nominative n'exige ni l'un ni l'autre.
+    const p = await nonUrgente.appeler('MISSION_PROPOSEE', jeton(ETAB), SOIGNANT, data);
+    expect(p.status).toBe(200);
+    const proposeHorsPool = await horsPool.appeler('MISSION_PROPOSEE', jeton(ETAB), SOIGNANT, data);
+    expect(proposeHorsPool.status).toBe(200);
+  });
+
+  it.each(['PROPRIETAIRE', 'ADMIN_GROUPE', 'RH'])('CONTRAT_SIGNE : copie à soi d\'un membre %s (permission contrats)', async role => {
+    const b = banc();
+    b.tables.membres_etablissement[0].role = role;
+    const r = await b.appeler('CONTRAT_SIGNE', jeton(MEMBRE), MEMBRE, { prenom: 'Sacha', contrat_id: C_SIGNE });
+    expect(r.status).toBe(200);
+    expect(b.etat.envois).toHaveLength(1);
+  });
+
+  it.each(['POINTAGE_ONLY', 'LECTURE_SEULE'])('CONTRAT_SIGNE : membre %s (sans permission contrats) refusé', async role => {
+    const b = banc();
+    b.tables.membres_etablissement[0].role = role;
+    await refuse('CONTRAT_SIGNE', MEMBRE, MEMBRE, { contrat_id: C_SIGNE }, 'ENVOI_NON_JUSTIFIE', b);
+  });
+
+  it('lecture des présences en échec : refus 503', async () => {
+    const b = banc({ panne: 'presences' });
+    const r = await b.appeler('MISSION_TERMINEE', jeton(SOIGNANT), SOIGNANT, { ...PUBLIEES.MISSION_TERMINEE.data, mission_id: M_ASSIGNEE });
+    expect(r.status).toBe(503);
+    expect(b.etat.envois).toEqual([]);
   });
 });
