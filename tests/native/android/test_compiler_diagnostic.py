@@ -591,6 +591,39 @@ class TransferLabelTests(unittest.TestCase):
                 result, _ = self.classify(line.encode())
                 self.assertEqual(result['transferRepositories'], [label], line)
 
+    def test_connection_failures_name_both_repository_and_error(self):
+        for line, repository, error in [
+                (b'> Connect to repo.maven.apache.org:443 [repo.maven.apache.org/192.0.2.1] failed: Connection timed out',
+                 'maven_central', 'timeout'),
+                (b'> Connect to plugins.gradle.org:443 [plugins.gradle.org/192.0.2.1] failed: Connection refused',
+                 'gradle_plugin_portal', 'connection_refused')]:
+            result, encoded = self.classify(line)
+            self.assertEqual((result['transferRepositories'], result['transferErrors']), ([repository], [error]))
+            self.assertNotIn(b'192.0.2.1', encoded)
+
+    def test_wrapper_download_failure_names_the_distribution(self):
+        raw = (b'Downloading https://services.gradle.org/distributions/gradle-8.14.5-all.zip\n'
+               b'Exception in thread "main" java.io.IOException: Server returned HTTP response code: 502 '
+               b'for URL: https://services.gradle.org/distributions/gradle-8.14.5-all.zip\n')
+        result, encoded = self.classify(raw)
+        self.assertEqual(result['transferRepositories'], ['gradle_distribution'])
+        self.assertEqual(result['transferErrors'], ['http_5xx'])
+        self.assertEqual(result['failureCategories'], ['unclassified_failure'])
+        self.assertIsNone(diagnostic.retry_reason(result))
+        self.assertNotIn(b'services.gradle.org', encoded)
+
+    def test_not_found_requires_a_complete_coordinate_line(self):
+        for line in [b'Could not find a valid installation.', b'> Could not find androidx.a:b:1.0. extra',
+                     b'Could not find method implementation() for arguments']:
+            result, _ = self.classify(line)
+            self.assertEqual(result['transferErrors'], [], line)
+
+    def test_empty_lists_use_the_right_agreement(self):
+        result, _ = self.classify(b'Unrecognized failure\n')
+        summary = diagnostic.summary_text(result, 1, True)
+        self.assertIn('- Dépôts nommés par une erreur de téléchargement : aucun\n', summary)
+        self.assertIn('- Erreurs de transfert observées : aucune\n', summary)
+
     def test_unknown_host_is_other_and_never_serialized(self):
         result, encoded = self.classify(b"> Could not GET 'https://fakecredentialcanary.invalid/a.pom'. Received status code 418 from server\n")
         self.assertEqual(result['transferRepositories'], ['other_host'])
@@ -610,6 +643,11 @@ class TransferLabelTests(unittest.TestCase):
             b'> Remote host terminated the handshake': ['tls_handshake'],
             b'> repo.maven.apache.org: Temporary failure in name resolution': ['dns'],
             b'java.net.UnknownHostException: secret': ['dns'],
+            b'> Connect to repo.maven.apache.org:443 [repo.maven.apache.org/192.0.2.1] failed: Connection timed out': ['timeout'],
+            b'> Connect to dl.google.com:443 [dl.google.com/192.0.2.1] failed: Connection refused': ['connection_refused'],
+            b'> Could not find androidx.secret:artifact:1.2.3.': ['http_404'],
+            b'Could not find com.example.secret:lib.': ['http_404'],
+            b'Exception in thread "main" java.io.IOException: Server returned HTTP response code: 503 for URL: https://services.gradle.org/secret.zip': ['http_5xx'],
         }
         for content, expected in fixtures.items():
             result, encoded = self.classify(content)

@@ -124,10 +124,16 @@ REPOSITORY_HOSTS = {
 REPOSITORIES = frozenset(REPOSITORY_HOSTS.values()) | {'other_host'}
 TRANSFER_HOST = re.compile(
     r"^(?:> )?(?:Could not (?:GET|HEAD|get resource|download)\b[^']*'https?://([A-Za-z0-9.-]+)(?::[0-9]+)?/"
-    r"|Connect to ([A-Za-z0-9.-]+):[0-9]+ \[)")
-STATUS_CODE = re.compile(r'Received status code ([1-5][0-9]{2}) from server')
+    r"|Connect to ([A-Za-z0-9.-]+):[0-9]+ \["
+    # Gradle wrapper (HttpURLConnection) download of the distribution.
+    r"|.*\bfor URL: https?://([A-Za-z0-9.-]+)(?::[0-9]+)?/)")
+STATUS_CODE = re.compile(r'(?:Received status code|Server returned HTTP response code:) ([1-5][0-9]{2})\b')
+# Gradle reports a module absent from every repository (each answered 404) as
+# "Could not find group:name:version." rather than with a status code.
+NOT_FOUND = re.compile(r'^(?:> )?Could not find [A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+(?::[A-Za-z0-9_.+-]+)?\.$')
 NETWORK_ERRORS = {
-    'timeout': r'\b(?:Read|Connect|connect) timed out\b|SocketTimeoutException',
+    'timeout': r'\b(?:Read|Connect|connect|Connection) timed out\b|SocketTimeoutException',
+    'connection_refused': r'\bConnection refused\b',
     'connection_reset': r'\bConnection reset\b',
     'tls_handshake': r'Remote host terminated the handshake|SSLHandshakeException',
     'dns': r'Temporary failure in name resolution|Name or service not known|UnknownHostException',
@@ -219,10 +225,13 @@ def classify(capture, variant, code):
                     signals.add(category)
             host = TRANSFER_HOST.search(line)
             if host:
-                repositories.add(REPOSITORY_HOSTS.get((host.group(1) or host.group(2)).lower(), 'other_host'))
+                name = host.group(1) or host.group(2) or host.group(3)
+                repositories.add(REPOSITORY_HOSTS.get(name.lower(), 'other_host'))
             status = STATUS_CODE.search(line)
             if status:
                 errors.add(status_label(status.group(1)))
+            if NOT_FOUND.search(line):
+                errors.add('http_404')
             for label, pattern in NETWORK_ERRORS.items():
                 if re.search(pattern, line):
                     errors.add(label)
@@ -344,8 +353,8 @@ def write_closed(root, document):
 RESULT_LABELS = {'succeeded': 'réussi', 'failed': 'échec', 'unknown': 'inconnu'}
 
 
-def labels(values):
-    return ', '.join('`' + value + '`' for value in values) or 'aucun'
+def labels(values, empty):
+    return ', '.join('`' + value + '`' for value in values) or empty
 
 
 def summary_text(document, exit_status, artifact_written):
@@ -366,8 +375,8 @@ def summary_text(document, exit_status, artifact_written):
         '- Catégories observées (signaux, pas une cause établie) : ' + categories,
         '- Tâches en échec reconnues : ' + tasks,
         '- Tâche en échec hors liste : ' + ('oui' if document['unrecognizedFailedTask'] else 'non'),
-        '- Dépôts nommés par une erreur de téléchargement : ' + labels(document['transferRepositories']),
-        '- Erreurs de transfert observées : ' + labels(document['transferErrors']),
+        '- Dépôts nommés par une erreur de téléchargement : ' + labels(document['transferRepositories'], 'aucun'),
+        '- Erreurs de transfert observées : ' + labels(document['transferErrors'], 'aucune'),
         '- Tentatives : ' + str(document['attempts']),
         '- Diagnostic fermé écrit pour l’artefact : ' + ('oui' if artifact_written else 'non'),
         '- Code de sortie de l’étape : ' + str(exit_status) + (' (vert)' if exit_status == 0 else ' (rouge)'),

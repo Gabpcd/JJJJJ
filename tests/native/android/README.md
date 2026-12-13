@@ -153,7 +153,10 @@ déclaré une erreur de téléchargement a nommé : `google_maven`, `maven_centr
 `gradle_plugin_portal` (déclaré par les scripts de build des plugins Capacitor),
 `gradle_distribution` ou `other_host`. `transferErrors` donne le type d'erreur :
 `http_5xx`, `http_429`, `http_404`, `http_auth`, `http_other`, `timeout`,
-`connection_reset`, `tls_handshake` ou `dns`. L'hôte, l'URL et les coordonnées
+`connection_refused`, `connection_reset`, `tls_handshake` ou `dns`. `http_404`
+couvre aussi « Could not find groupe:nom:version. », la forme sous laquelle
+Gradle signale un module introuvable dans tous les dépôts. `gradle_distribution`
+vient de l'erreur de téléchargement du wrapper (« … for URL: https://… »). L'hôte, l'URL et les coordonnées
 Maven ne sont jamais écrits, seule l'étiquette l'est. Ce sont des observations,
 pas une cause établie, et elles ne changent pas la règle de reprise.
 

@@ -17,7 +17,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[3]
 HERE = Path(__file__).resolve().parent
 # `::name ...::` (current syntax) and `##[name]` (legacy syntax) at line start.
-WORKFLOW_COMMAND = re.compile(r'^\s*(?:::[A-Za-z][A-Za-z-]*(?:\s[^\n]*)?::|##\[[A-Za-z-]+\])', re.M)
+WORKFLOW_COMMAND = re.compile(r'^\s*(?:::[A-Za-z][A-Za-z-]*(?:\s[^\n]*)?::|##\[[A-Za-z-]+(?:\s[^\]\n]*)?\])', re.M)
 
 
 def commands_in(text):
@@ -26,7 +26,7 @@ def commands_in(text):
 
 class WorkflowCommandGuardTests(unittest.TestCase):
     def test_pattern_detects_both_syntaxes_and_ignores_prose(self):
-        self.assertEqual(len(commands_in('::error title=x::y\n  ::warning::z\n##[error]w\n')), 3)
+        self.assertEqual(len(commands_in('::error title=x::y\n  ::warning::z\n##[error]w\n##[error file=a;]v\n')), 4)
         self.assertEqual(commands_in('ok ::error:: inline\nC++::std\n:: not a command\n'), [])
 
     def test_python_structural_tests_write_no_workflow_command(self):
