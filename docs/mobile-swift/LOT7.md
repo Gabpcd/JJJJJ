@@ -6,9 +6,11 @@ Capacitor). Contexte : l'app Swift 2.0.0 (32) est en vente sur l'App Store depui
 `DECISION_ANDROID.md`. Mise à jour du 12/12/2026 (heures UTC) : iOS 2.0.1 (33) relue
 `READY_FOR_DISTRIBUTION` le 12/12/2026 à 13:11:53, Android 1.0.10 (27) publiée sur la piste production
 (run `mobile-store-status.yml` 48978269617) ; publication progressive de la 2.0.1 non relue
-(`APP_STORE.md`, « État au 12/12/2026 »). Préparées le 13/12/2026, non envoyées : Android 1.0.11 (28) et
-iOS 2.0.2 (build 34 au moins), pour l'affichage d'un contrat rompu (`DECISION_ANDROID.md` §2 et §4,
-`APP_STORE.md`, « Version suivante : 2.0.2 »).
+(`APP_STORE.md`, « État au 12/12/2026 »). Mise à jour du 13/12/2026 (heures UTC), pour l'affichage d'un contrat
+rompu (`DECISION_ANDROID.md` §2 et §4) : Android 1.0.11 (28) envoyée à Google Play à 06:44, relue publiée sur la
+piste production à 12:29:52 ; iOS 2.0.2 (34) soumise à la revue Apple à 12:28:32, relue `WAITING_FOR_REVIEW` à
+12:29:52, ni approuvée ni en vente à cette heure (run `mobile-store-status.yml` 49109652232 ; `APP_STORE.md`,
+« État au 13/12/2026 »).
 
 ## 1. Critères de sortie du lot 7
 
@@ -73,7 +75,7 @@ figurent à ses filtres `pull_request` et `push`.
   des chemins à la condition 1 (`ios/`, `package.json`, `package-lock.json`, `capacitor.config.ts`).
   Une évolution du front qui compte pour Android passe donc par une version Google Play (la 1.0.9, 26,
   préparée le 08/12/2026 et publiée le 10/12/2026 ; puis la 1.0.10, 27, préparée le 10/12/2026 ; puis la
-  1.0.11, 28, préparée le 13/12/2026), ou
+  1.0.11, 28, préparée, envoyée et relue publiée le 13/12/2026), ou
   par un chemin OTA à rétablir après une nouvelle version : c'est la charge de l'option retenue dans
   `DECISION_ANDROID.md` (conditions exactes et inventaires de compatibilité de la 1.0.8, de la 1.0.9 et
   de la 1.0.10 au §2). Depuis la base `mobile-native-android-26`, la condition 2 est vraie dès #1213 (08/12/2026,
