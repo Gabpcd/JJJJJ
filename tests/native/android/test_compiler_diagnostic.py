@@ -188,6 +188,9 @@ class DiagnosticTests(unittest.TestCase):
             {'gradleExitCode': 'secret'}, {'wrapperExitCode': True},
             {'unrecognizedFailedTask': 'secret'}, {'compilerStarted': 1},
             {'schemaVersion': True}, {'failureCategories': ['manifest', 'manifest']},
+            {'schemaVersion': 1}, {'attempts': 0}, {'attempts': 3}, {'attempts': True},
+            {'attempts': 2}, {'attempts': 2, 'retryReason': 'manifest'},
+            {'retryReason': 'dependency_resolution'}, {'retryReason': 'secret'},
         ]
         for mutation in mutations:
             with self.assertRaises(ValueError):
@@ -275,7 +278,8 @@ class DiagnosticTests(unittest.TestCase):
             gh_output = Path(temp) / 'step-output'
             env = {'CI': 'true', 'NATIVE_RECETTE': '1', 'NATIVE_RECETTE_VARIANT': 'optimized', 'GITHUB_OUTPUT': str(gh_output)}
             with patch.dict(os.environ, env, clear=True), patch.object(diagnostic.sys, 'argv', ['diagnostic']), \
-                 patch.object(diagnostic, 'run_compiler', return_value=document), patch.object(diagnostic, 'write_closed'):
+                 patch.object(diagnostic, 'run_compiler', return_value=document), patch.object(diagnostic, 'write_closed'), \
+                 contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(diagnostic.main(), 42)
             self.assertEqual(gh_output.read_text(), 'diagnostic_ready=true\n')
 
@@ -287,7 +291,8 @@ class DiagnosticTests(unittest.TestCase):
                 env = {'CI': 'true', 'NATIVE_RECETTE': '1', 'NATIVE_RECETTE_VARIANT': 'debug', 'GITHUB_OUTPUT': str(gh_output)}
                 with patch.dict(os.environ, env, clear=True), patch.object(diagnostic.sys, 'argv', ['diagnostic']), \
                      patch.object(diagnostic, 'run_compiler', return_value=document), \
-                     patch.object(diagnostic, 'write_closed', side_effect=ValueError('secret')):
+                     patch.object(diagnostic, 'write_closed', side_effect=ValueError('secret')), \
+                     contextlib.redirect_stdout(io.StringIO()):
                     self.assertEqual(diagnostic.main(), code or 1)
                 self.assertFalse(gh_output.exists())
 
@@ -308,6 +313,170 @@ class DiagnosticTests(unittest.TestCase):
         self.assertIn('name: android-compiler-diagnostic-${{ matrix.variant }}-', workflow)
         self.assertIn('path: test-results/android-native/\n', workflow)
         self.assertNotIn('continue-on-error', workflow)
+
+
+
+DEPENDENCY = b'> Could not resolve all files for configuration private.\n'
+
+
+class SequenceLauncher:
+    """Hands out one mock Gradle process per launch, in order."""
+    def __init__(self, *runs):
+        self.processes = [MockProcess(content, code) for content, code in runs]
+        self.calls = []
+
+    def __call__(self, command, **kwargs):
+        self.calls.append((command, kwargs))
+        return self.processes[len(self.calls) - 1]
+
+
+class RetryTests(unittest.TestCase):
+    def assemble(self, *runs, variant='debug'):
+        launcher = SequenceLauncher(*runs)
+        pauses = []
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout):
+            result = diagnostic.run_assembly(Path('/fixture'), variant, launcher, pauses.append)
+        self.assertEqual(stdout.getvalue(), '')
+        diagnostic.encode_closed(result)
+        return result, launcher, pauses
+
+    def test_dependency_resolution_then_success_is_green_and_says_why(self):
+        result, launcher, pauses = self.assemble((DEPENDENCY, 1), (b'BUILD SUCCESSFUL\n', 0))
+        self.assertEqual(len(launcher.calls), 2)
+        self.assertEqual(launcher.calls[0], launcher.calls[1])
+        self.assertEqual(launcher.calls[0][0], ['./gradlew', '--no-daemon', 'assembleDebug'])
+        self.assertEqual(pauses, [diagnostic.RETRY_DELAY_SECONDS])
+        self.assertEqual(result['wrapperExitCode'], 0)
+        self.assertEqual(result['assemblyResult'], 'succeeded')
+        self.assertEqual(result['failureCategories'], [])
+        self.assertEqual((result['attempts'], result['retryReason']), (2, 'dependency_resolution'))
+        summary = diagnostic.summary_text(result)
+        self.assertIn('- Tentatives : 2', summary)
+        self.assertIn('Nouvelle tentative unique après `dependency_resolution`', summary)
+        self.assertIn('réussi (code Gradle 0)', summary)
+        self.assertTrue(diagnostic.annotation_text(result).startswith('::warning '))
+
+    def test_two_dependency_failures_stay_red_without_third_attempt(self):
+        result, launcher, pauses = self.assemble((DEPENDENCY, 1), (DEPENDENCY, 1), (b'', 0))
+        self.assertEqual(len(launcher.calls), 2)
+        self.assertEqual(len(pauses), 1)
+        self.assertEqual(result['wrapperExitCode'], 1)
+        self.assertEqual(result['failureCategories'], ['dependency_resolution'])
+        self.assertEqual((result['attempts'], result['retryReason']), (2, 'dependency_resolution'))
+        annotation = diagnostic.annotation_text(result)
+        self.assertTrue(annotation.startswith('::error '))
+        self.assertIn('dependency_resolution', annotation)
+        self.assertEqual(annotation.count('\n'), 1)
+
+    def test_retry_then_compile_error_is_red_and_keeps_second_categories(self):
+        compile_error = b'> Compilation failed; see the compiler error output for details.\n'
+        result, launcher, _ = self.assemble((DEPENDENCY, 1), (compile_error, 1))
+        self.assertEqual(len(launcher.calls), 2)
+        self.assertEqual(result['wrapperExitCode'], 1)
+        self.assertEqual(result['failureCategories'], ['java_compile'])
+        self.assertEqual(result['retryReason'], 'dependency_resolution')
+
+    def test_compile_errors_and_other_signals_are_never_retried(self):
+        never = [
+            b'> Compilation failed; see the compiler error output for details.\n',
+            b'> A failure occurred while executing org.jetbrains.kotlin.compilerRunner.X\n',
+            b'R8: Compilation failed to complete\n',
+            b'Android resource linking failed\n',
+            b'Lint found fatal errors while assembling a release target.\n',
+            b'Unrecognized failure\n',
+            # Dependency signal mixed with a compile error or any failed task.
+            DEPENDENCY + b'> Compilation failed; see the compiler error output for details.\n',
+            DEPENDENCY + b"Execution failed for task ':app:checkDebugAarMetadata'.\n",
+            DEPENDENCY + b'> Task :private:custom FAILED\n',
+            DEPENDENCY + b'java.io.IOException: No space left on device\n',
+        ]
+        for content in never:
+            result, launcher, pauses = self.assemble((content, 1), (b'', 0))
+            self.assertEqual(len(launcher.calls), 1, content)
+            self.assertEqual(pauses, [])
+            self.assertEqual(result['wrapperExitCode'], 1)
+            self.assertEqual((result['attempts'], result['retryReason']), (1, None))
+
+    def test_dependency_signal_with_other_exit_or_incomplete_capture_is_not_retried(self):
+        for code in [2, 137, 143]:
+            _, launcher, _ = self.assemble((DEPENDENCY, code), (b'', 0))
+            self.assertEqual(len(launcher.calls), 1)
+        with patch.object(diagnostic, 'MAX_CAPTURE_BYTES', 8):
+            result, launcher, _ = self.assemble((DEPENDENCY, 1), (b'', 0))
+        self.assertEqual(result['diagnosticStatus'], 'output_limit_refused')
+        self.assertEqual(len(launcher.calls), 1)
+        result, launcher, _ = self.assemble((DEPENDENCY + b'\x1b[31m', 1), (b'', 0))
+        self.assertEqual(result['diagnosticStatus'], 'text_format_refused')
+        self.assertEqual(len(launcher.calls), 1)
+
+    def test_success_and_refused_context_are_single_attempt(self):
+        result, launcher, pauses = self.assemble((b'', 0))
+        self.assertEqual((len(launcher.calls), pauses, result['attempts']), (1, [], 1))
+        self.assertIsNone(diagnostic.annotation_text(result))
+        launcher = Mock()
+        refused = diagnostic.run_assembly(Path('/fixture'), 'secret', launcher, Mock())
+        launcher.assert_not_called()
+        self.assertEqual(refused['attempts'], 1)
+
+    def test_retry_reason_is_strict_on_types(self):
+        clean, _, _ = self.assemble((DEPENDENCY, 1), (DEPENDENCY, 1))
+        first = {**clean, 'attempts': 1, 'retryReason': None}
+        self.assertEqual(diagnostic.retry_reason(first), 'dependency_resolution')
+        for mutation in [{'gradleExitCode': True}, {'compilerStarted': 1},
+                         {'unrecognizedFailedTask': True}, {'failedTasks': [':app:assembleDebug']},
+                         {'failureCategories': ['dependency_resolution', 'manifest']},
+                         {'diagnosticStatus': 'collection_failed'}]:
+            self.assertIsNone(diagnostic.retry_reason({**first, **mutation}))
+        self.assertIsNone(diagnostic.retry_reason(None))
+
+    def test_summary_is_closed_even_when_raw_output_held_secrets(self):
+        raw = (b'> Could not resolve all files for configuration fakeCredentialCanary.\n'
+               b'https://secret.invalid/repo Authorization: Bearer fakeToken\n')
+        result, _, _ = self.assemble((raw, 1), (raw, 1))
+        text = diagnostic.summary_text(result) + diagnostic.annotation_text(result)
+        for canary in ['fakeCredentialCanary', 'secret.invalid', 'fakeToken', 'Authorization']:
+            self.assertNotIn(canary, text)
+
+    def test_summary_refuses_open_document(self):
+        clean, _, _ = self.assemble((b'', 0))
+        for mutation in [{'variant': '`injected`'}, {'failureCategories': ['## injected']}]:
+            with self.assertRaises(ValueError):
+                diagnostic.summary_text({**clean, **mutation})
+
+    def test_main_writes_summary_and_annotation_and_keeps_exit(self):
+        for runs, expected_exit, marker in [
+                (((DEPENDENCY, 1), (b'', 0)), 0, '::warning '),
+                (((DEPENDENCY, 1), (DEPENDENCY, 1)), 1, '::error '),
+                (((b'> Compilation failed; see the compiler error output for details.\n', 1),), 1, '::error ')]:
+            launcher = SequenceLauncher(*runs)
+            with tempfile.TemporaryDirectory() as temp:
+                summary_file = Path(temp) / 'summary.md'
+                env = {'CI': 'true', 'NATIVE_RECETTE': '1', 'NATIVE_RECETTE_VARIANT': 'optimized',
+                       'GITHUB_OUTPUT': str(Path(temp) / 'out'), 'GITHUB_STEP_SUMMARY': str(summary_file)}
+                stdout = io.StringIO()
+                real = diagnostic.run_compiler
+                with patch.dict(os.environ, env, clear=True), patch.object(diagnostic.sys, 'argv', ['diagnostic']), \
+                     patch.object(diagnostic, 'run_compiler', lambda root, variant, _l=None: real(root, variant, launcher)), \
+                     patch.object(diagnostic, 'write_closed'), contextlib.redirect_stdout(stdout):
+                    self.assertEqual(diagnostic.main(pause=lambda _s: None), expected_exit)
+                self.assertTrue(stdout.getvalue().startswith(marker))
+                self.assertEqual(stdout.getvalue().count('\n'), 1)
+                summary = summary_file.read_text(encoding='utf-8')
+                self.assertIn('variante `optimized`', summary)
+                self.assertIn('- Tentatives : ' + str(len(runs)), summary)
+
+    def test_summary_write_error_never_changes_exit(self):
+        launcher = SequenceLauncher((b'', 0))
+        with tempfile.TemporaryDirectory() as temp:
+            env = {'CI': 'true', 'NATIVE_RECETTE': '1', 'NATIVE_RECETTE_VARIANT': 'debug',
+                   'GITHUB_OUTPUT': str(Path(temp) / 'out'),
+                   'GITHUB_STEP_SUMMARY': str(Path(temp) / 'missing-dir' / 'summary.md')}
+            real = diagnostic.run_compiler
+            with patch.dict(os.environ, env, clear=True), patch.object(diagnostic.sys, 'argv', ['diagnostic']), \
+                 patch.object(diagnostic, 'run_compiler', lambda root, variant, _l=None: real(root, variant, launcher)), \
+                 patch.object(diagnostic, 'write_closed'):
+                self.assertEqual(diagnostic.main(pause=lambda _s: None), 0)
 
 
 if __name__ == '__main__':
