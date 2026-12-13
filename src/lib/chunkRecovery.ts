@@ -2,12 +2,6 @@ declare const __APP_VERSION__: string;
 
 const CHUNK_RECOVERY_STORAGE_KEY = 'jolene:chunk-recovery';
 const CHUNK_RECOVERY_COOLDOWN_MS = 60_000;
-/**
- * Délai après lequel un rechargement automatique demandé est considéré comme
- * non abouti si le document courant est toujours là. Nettement inférieur au
- * verrou : l'ErrorBoundary affiche alors l'erreur sans relancer de reload.
- */
-export const RELOAD_WATCHDOG_MS = 8_000;
 
 type StorageMinimal = Pick<Storage, 'getItem' | 'setItem'>;
 

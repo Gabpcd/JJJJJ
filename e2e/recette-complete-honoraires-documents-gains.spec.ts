@@ -481,7 +481,7 @@ async function mesurerLigne(motif: Locator, extremite: 'premiere' | 'derniere') 
   }, extremite);
 }
 
-test('menus et dialogue — position conservée, Select imbriqué et clavier sans création de litige', async ({ page }, info) => {
+test('menus et dialogue — position conservée, Select imbriqué et clavier sans création de litige', async ({ page, browserName }, info) => {
   const banc = await preparerGains(page, info); await banc.ouvrir();
   const body = page.locator('body');
   const select = page.getByRole('combobox', { name: 'Période des revenus', exact: true });
@@ -523,13 +523,16 @@ test('menus et dialogue — position conservée, Select imbriqué et clavier san
   const derniere = page.getByRole('option', { name: /^Mission de recette 12/ });
   await expect(premiere).toBeFocused();
   const zone = (await premiere.boundingBox())!;
+  let geste: string;
   if (!info.project.use.hasTouch) {
     // Souris : au survol le focus suit le pointeur, le défilement tient.
+    geste = 'molette';
     await page.mouse.move(zone.x + zone.width / 2, zone.y + zone.height / 2);
     await page.mouse.wheel(0, 400);
-  } else if (info.project.use.browserName === 'chromium') {
-    // Android : vrai geste de balayage tactile ; le défilement en cours
-    // l'emporte sur le recentrage de la flèche (vérifié, la liste reste en bas).
+  } else if (browserName === 'chromium') {
+    // Android : vrai geste de balayage tactile (CDP) ; le défilement en cours
+    // l'emporte sur le recentrage de la flèche (mesuré : la liste reste en bas).
+    geste = 'balayage-tactile-cdp';
     const cdp = await page.context().newCDPSession(page);
     await cdp.send('Input.synthesizeScrollGesture', { x: Math.round(zone.x + zone.width / 2),
       y: Math.round(zone.y + zone.height * 4), yDistance: -400, gestureSourceType: 'touch' });
@@ -537,11 +540,14 @@ test('menus et dialogue — position conservée, Select imbriqué et clavier san
   } else {
     // WebKit mobile : Playwright ne sait ni balayer ni utiliser la molette.
     // Premier défilement programmé, attendre la flèche « haut » (et donc son
-    // recentrage), puis défiler à nouveau : la flèche déjà montée ne recentre plus.
+    // recentrage), puis défiler à nouveau : la flèche déjà montée ne recentre
+    // plus. Contournement : le comportement d'un vrai balayage iOS n'est pas prouvé.
+    geste = 'defilement-programme-double';
     await derniere.scrollIntoViewIfNeeded();
     await expect(page.getByRole('listbox').locator(':scope > [aria-hidden="true"]:first-child')).toHaveCount(1);
     await derniere.scrollIntoViewIfNeeded();
   }
+  await info.attach('geste-defilement-select', { body: geste, contentType: 'text/plain' });
   await expect(derniere).toBeInViewport();
   await activer(derniere, info);
   await expect(body).toHaveAttribute('data-scroll-locked', '1');
