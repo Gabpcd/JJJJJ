@@ -13,7 +13,7 @@ automatique après approbation, progressive sur sept jours. Heures UTC.
 | Étape | Constat | Preuve |
 |---|---|---|
 | CI iOS du commit source | `db6b9b8cb` : les 8 jobs verts à la tentative 1, run terminé le 13/12/2026 à 12:19 | run `ios-swift-ci.yml` 49078872448 |
-| Build | 2.0.2 (34) envoyé sur TestFlight (test interne) depuis `db6b9b8cb`, traitement App Store Connect terminé le 13/12/2026 à 07:09 | run `ios-native-testflight.yml` 49078953752 |
+| Build | 2.0.2 (34) envoyé sur TestFlight (test interne) depuis `db6b9b8cb` : run lancé le 13/12/2026 à 06:53, traitement App Store Connect terminé à 07:09. L'envoi a donc précédé la fin de la CI iOS de ce commit (12:19, ligne précédente) : la garde `ci-ios` ne vaut que pour la soumission, et l'a lue verte à la répétition puis à la soumission (12:25 et 12:27) | run `ios-native-testflight.yml` 49078953752 |
 | Répétition | mode `verifier` vert sur `main` `1ff0dc567` : toutes les gardes ; « compte de démo : connexion OK, rôle soignant » ; pré-vol `a_creer`, identifiants de la version distribuée 2.0.1 vérifiés | run 49109219097 |
 | Soumission | mode `soumettre`, publication automatique après approbation, progressive sur sept jours ; soumise à la revue le 13/12/2026 à 12:28:32 ; tag `mobile-native-ios-34` posé sur `db6b9b8cb` | run `ios-native-app-store.yml` 49109408161 |
 | Fiche de vérification | la lane a créé la version 2.0.2 par l'API ; « Notes pour la revue déjà à jour (bloc 2.0 en tête) : aucune écriture » ; « Nouveautés » fr-FR écrites (`config/mobile-release-notes-ios.txt`) ; fiche en ligne non relue | journal du run 49109408161 |

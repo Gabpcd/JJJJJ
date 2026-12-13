@@ -108,7 +108,8 @@ date de publication par Google non connue ; elle exécute le front de `c4a848244
 revue (`RELEASE_LIFECYCLE_STATE_IN_REVIEW`) à 06:46 UTC (run `mobile-store-status` 49078297472), puis publiée sur
 la piste production (`RELEASE_LIFECYCLE_STATE_PUBLISHED`) à 12:29 UTC (run 49109652232), date de publication par
 Google non connue ; elle exécute le front de `75b05f2f6` (tags `mobile-native-source-android-28` et
-`mobile-native-android-28`), donc sans #1246, mergée ensuite. Le planificateur refuse toute OTA depuis `mobile-native-android-27` dès le premier commit de
+`mobile-native-android-28`), donc sans #1246, mergée ensuite. Le planificateur refuse toute OTA depuis
+`mobile-native-android-27` dès le premier commit de
 `main` qui suit la 1.0.10 (#1230, 11/12/2026, qui touche `ios-native/` et `scripts/mobile/`), depuis
 `mobile-native-android-26` dès #1213 (08/12/2026, qui touche `.github/`), et depuis
 `mobile-native-android-25` dès #1185 (25/11/2026). Conditions exactes et inventaires de
