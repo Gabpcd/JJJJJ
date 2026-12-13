@@ -31,6 +31,7 @@ import { PROFESSIONS, BADGES_STATUT } from '@/lib/constantes';
 import { useEtablissementScope } from '@/hooks/useEtablissementScope';
 import { logger } from '@/lib/logger';
 import { cn } from '@/lib/utils';
+import { alerteLivree } from '@/lib/alertePushLivree';
 import { usePageTitle } from '@/hooks/usePageTitle';
 
 interface SoignantPool {
@@ -270,7 +271,7 @@ export default function PoolUrgenceEtablissement({ isAdmin = false }: { isAdmin?
   }, [historiqueClos, filtreHistorique]);
 
   const alerterSoignant = async (s: SoignantPool) => {
-    const { error } = await supabase.functions.invoke('send-push', {
+    const { data, error } = await supabase.functions.invoke('send-push', {
       body: {
         destinataire_id: s.soignant_id,
         titre: '🚨 Mission urgente disponible',
@@ -278,7 +279,7 @@ export default function PoolUrgenceEtablissement({ isAdmin = false }: { isAdmin?
         lien: '/soignant/missions',
       },
     });
-    if (error) toast.error("Erreur lors de l'envoi de l'alerte");
+    if (!alerteLivree(data, error)) toast.error("Erreur lors de l'envoi de l'alerte");
     else toast.success(`🚨 Alerte envoyée à ${s.prenom} ${s.nom}`);
   };
 
@@ -306,12 +307,12 @@ export default function PoolUrgenceEtablissement({ isAdmin = false }: { isAdmin?
     const disponibles = filtered.filter(s => !s.en_mission_maintenant);
     let sent = 0;
     for (const s of disponibles) {
-      const { error } = await supabase.functions.invoke('send-push', {
+      const { data, error } = await supabase.functions.invoke('send-push', {
         body: { destinataire_id: s.soignant_id, titre: '🚨 Mission urgente', corps: 'Remplacement urgent disponible.', lien: '/soignant/missions' },
       });
-      if (!error) sent++;
+      if (alerteLivree(data, error)) sent++;
     }
-    toast.success(`🚨 Alerte envoyée à ${sent}/${disponibles.length} soignants`);
+    if (sent === 0 && disponibles.length > 0) toast.error("Erreur lors de l'envoi de l'alerte"); else toast.success(`🚨 Alerte envoyée à ${sent}/${disponibles.length} soignants`);
   };
 
   const ouvrirProposerMission = async (s: SoignantPool) => {
