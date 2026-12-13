@@ -137,11 +137,14 @@ déclencheur, quatre déclencheurs et leurs droits, et élargit `contrats_missio
 `RUPTURE_SOIGNANT` et `RUPTURE_ETAB` : aucune colonne, fonction ni aucun droit retiré, aucune signature de RPC
 changée. Les commentaires « Mergée » de #1236, #1239, #1240 et #1242 consignent, en lecture seule,
 l'enregistrement des huit migrations, les empreintes des fonctions redéfinies, les déclencheurs de #1236 et
-les versions actives des trois Edge. Relevé de production en lecture seule, agrégats seulement (13/12/2026 vers
-03:10 UTC) : aucun contrat `RUPTURE_SOIGNANT` ni `RUPTURE_ETAB`, aucun code de signature envoyé pour un contrat
-rompu, aucune mission à plusieurs contrats, `dec_verrou_rappel_dpae_annulation` présent et actif,
-`fn_envoyer_otp_signature` limitée à `ANNULE` et `EXPIRE`. Les défauts « cassé » et « dégradé » du tableau ne touchent donc aucun contrat
-ni aucune mission à cette date : la 1.0.11 est une livraison préventive. Non relus : la part des appareils en 1.0.10.
+les versions actives des trois Edge. Relevé de production en lecture seule, agrégats seulement (13/12/2026,
+vers 03:10 puis 03:22 UTC) : aucun contrat `RUPTURE_SOIGNANT` ni `RUPTURE_ETAB`, aucun contrat `ANNULE` ni `EXPIRE`,
+aucun code de signature envoyé pour un contrat rompu, aucune mission à plusieurs contrats,
+`dec_verrou_rappel_dpae_annulation` présent et actif, `fn_envoyer_otp_signature` avec sa clause
+`IN ('ANNULE', 'EXPIRE')` et sans mention de `RUPTURE`. À cette date, le défaut « cassé » (contrat rompu), la ligne
+`DetailMission` (contrat annulé du titulaire) et les défauts liés à plusieurs contrats par mission (aperçu
+d'annulation, suivi) ne touchent donc aucun contrat ni aucune mission : la 1.0.11 est une livraison préventive.
+Le relevé ne dit rien des contrats créés ensuite. Non relus : la part des appareils en 1.0.10.
 
 | Parcours | Appel de la 1.0.10 | Changement serveur | Effet sur la 1.0.10 | Classement |
 |---|---|---|---|---|
