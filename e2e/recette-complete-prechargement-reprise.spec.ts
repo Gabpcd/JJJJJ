@@ -14,6 +14,12 @@ for (const panne of ['temporaire', 'persistante', 'module'] as const) {
       if (request.resourceType() === 'document' && request.isNavigationRequest()
         && request.frame() === page.mainFrame()) documents.push(new URL(request.url()).pathname);
     });
+    const navigationsEchouees: string[] = [];
+    page.on('requestfailed', request => {
+      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+        navigationsEchouees.push(`${new URL(request.url()).pathname} : ${request.failure()?.errorText}`);
+      }
+    });
     page.on('console', message => {
       if (message.type() === 'error' && /_result\.default|reading ['"]default|default.*undefined|undefined.*default/i.test(message.text())) {
         erreursSecondaires.push('module-undefined');
@@ -62,7 +68,21 @@ for (const panne of ['temporaire', 'persistante', 'module'] as const) {
       await page.getByRole('button', { name: 'Rafraîchir la page' }).click();
     }
     await expect(page.getByRole('heading', { name: 'Une question ? Écrivez-nous.' })).toBeVisible();
-    await expect(page.getByLabel('Votre nom *', { exact: true })).toBeVisible();
+    try {
+      await expect(page.getByLabel('Votre nom *', { exact: true })).toBeVisible();
+    } catch (erreur) {
+      // Échec CI du 13/12 (iPad paysage), non reproduit : le rechargement
+      // automatique a échoué dans WebKit et l'ancien document est resté sur
+      // « Chargement en cours ». Dire dans l'échec ce qui s'est passé.
+      const etat = await Promise.race([
+        page.evaluate(() => document.body.innerText.replace(/\s+/g, ' ').slice(0, 200)),
+        new Promise<string>(resolve => setTimeout(() => resolve('(page illisible : navigation en cours)'), 2_000)),
+      ]).catch(e => `(page illisible : ${(e as Error).message})`);
+      throw new Error(`${(erreur as Error).message}\n\nDocuments demandés : ${JSON.stringify(documents)}`
+        + `\nNavigations échouées : ${JSON.stringify(navigationsEchouees)}\nAppels du chunk : ${appelsChunk}`
+        + `\nTexte de la page : ${etat}`);
+    }
+    expect(navigationsEchouees).toEqual([]);
     expect(documents).toHaveLength(panne === 'persistante' ? 3 : 2);
     expect(appelsChunk).toBe(panne === 'persistante' ? 3 : 2);
     const evenements = await page.evaluate(() => JSON.parse(sessionStorage.getItem('recette-preload') || '[]'));
