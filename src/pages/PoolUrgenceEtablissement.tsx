@@ -312,7 +312,8 @@ export default function PoolUrgenceEtablissement({ isAdmin = false }: { isAdmin?
       });
       if (alerteLivree(data, error)) sent++;
     }
-    if (sent === 0 && disponibles.length > 0) toast.error("Erreur lors de l'envoi de l'alerte"); else toast.success(`🚨 Alerte envoyée à ${sent}/${disponibles.length} soignants`);
+    if (sent === 0 && disponibles.length > 0) toast.error("Erreur lors de l'envoi de l'alerte");
+    else toast.success(`🚨 Alerte envoyée à ${sent}/${disponibles.length} soignants`);
   };
 
   const ouvrirProposerMission = async (s: SoignantPool) => {

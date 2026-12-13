@@ -624,18 +624,33 @@ describe('send-email : identifiants transmis par le front, contrôle précis', (
     await refuse('MISSION_TERMINEE', SOIGNANT, ETAB, { ...data, mission_id: M_ASSIGNEE });
   });
 
-  it('PAIEMENT_SOIGNANT_DECLARE avec paiement_id : cette déclaration, hors fenêtre comprise', async () => {
-    const b = banc({ paiementIlYa: renduServeur.FENETRE_DECLARATION_PAIEMENT_MS + 60_000 });
+  it('PAIEMENT_SOIGNANT_DECLARE avec paiement_id : la déclaration désignée parmi celles de la fenêtre', async () => {
+    const b = banc();
     b.tables.paiements_soignant.push({
       ...b.tables.paiements_soignant[0], id: uuid(51), montant_net: 80, reference_virement: 'REF-BANC-02', cree_le: new Date().toISOString(),
     });
     // Sans identifiant : la plus récente dans la fenêtre.
     expect((await b.appeler('PAIEMENT_SOIGNANT_DECLARE', jeton(ETAB), SOIGNANT, {})).status).toBe(200);
     expect(b.etat.envois[0].html).toContain('REF-BANC-02');
-    // Avec identifiant : la déclaration désignée, même ancienne.
+    // Avec identifiant : la déclaration désignée, même si une autre est plus récente.
     expect((await b.appeler('PAIEMENT_SOIGNANT_DECLARE', jeton(ETAB), SOIGNANT, { paiement_id: P_SOIGNANT })).status).toBe(200);
     expect(b.etat.envois[1].html).toContain('REF-BANC-01');
     expect(b.etat.envois[1].subject).toContain('120.50');
+  });
+
+  it('PAIEMENT_SOIGNANT_DECLARE : déclaration hors fenêtre refusée, avec et sans identifiant', async () => {
+    const ancienne = () => banc({ paiementIlYa: renduServeur.FENETRE_DECLARATION_PAIEMENT_MS + 60_000 });
+    await refuse('PAIEMENT_SOIGNANT_DECLARE', ETAB, SOIGNANT, {}, 'ENVOI_NON_JUSTIFIE', ancienne());
+    await refuse('PAIEMENT_SOIGNANT_DECLARE', ETAB, SOIGNANT, { paiement_id: P_SOIGNANT }, 'ENVOI_NON_JUSTIFIE', ancienne());
+  });
+
+  it.each([
+    ['MISSION_TERMINEE', SOIGNANT, SOIGNANT, 'mission_id'],
+    ['PAIEMENT_SOIGNANT_DECLARE', ETAB, SOIGNANT, 'paiement_id'],
+  ] as const)('%s : identifiant null, tableau ou nombre refusé (400)', async (type, appelant, destinataire, cle) => {
+    for (const valeur of [null, [P_SOIGNANT], 42]) {
+      await refuse(type, appelant, destinataire, { ...PUBLIEES[type].data, [cle]: valeur }, 'IDENTIFIANT_REQUIS');
+    }
   });
 
   it('PAIEMENT_SOIGNANT_DECLARE avec paiement_id : déclaration DECLARE de l\'appelant pour ce soignant', async () => {

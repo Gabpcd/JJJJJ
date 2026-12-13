@@ -244,19 +244,21 @@ async function contratTravailDepose(sb: Client, c: Contexte): Promise<ResultatRe
 }
 
 async function paiementDeclare(sb: Client, c: Contexte): Promise<ResultatRendu> {
-  // Déclaration de l'établissement appelant pour ce soignant, encore DECLARE.
-  // Avec paiement_id : celle-là. Sans (versions publiées) : la plus récente
-  // enregistrée dans la fenêtre.
+  // Déclaration de l'établissement appelant pour ce soignant, encore DECLARE,
+  // enregistrée dans la fenêtre (l'écran envoie l'e-mail juste après la RPC).
+  // paiement_id précise la déclaration visée ; sans lui (versions publiées),
+  // la plus récente de la fenêtre.
   const colonnes = 'id, mission_id, montant_net, methode, reference_virement, date_paiement, montant_du_reference, solde_restant';
+  const depuis = new Date(Date.now() - FENETRE_DECLARATION_PAIEMENT_MS).toISOString();
   let requete = sb.from('paiements_soignant').select(colonnes)
-    .eq('etablissement_id', c.appelant).eq('soignant_id', c.destinataire).eq('statut', 'DECLARE');
+    .eq('etablissement_id', c.appelant).eq('soignant_id', c.destinataire).eq('statut', 'DECLARE')
+    .gte('cree_le', depuis);
   if (c.data.paiement_id !== undefined) {
     const paiementId = identifiant(c.data, 'paiement_id');
     if (!paiementId) return refus('IDENTIFIANT_REQUIS', `${c.type} : paiement_id invalide`, 400);
     requete = requete.eq('id', paiementId);
   } else {
-    const depuis = new Date(Date.now() - FENETRE_DECLARATION_PAIEMENT_MS).toISOString();
-    requete = requete.gte('cree_le', depuis).order('cree_le', { ascending: false });
+    requete = requete.order('cree_le', { ascending: false });
   }
   const { data: paiement, error } = await requete.limit(1).maybeSingle();
   if (error) throw new Error('lecture paiements_soignant impossible');
