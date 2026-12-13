@@ -631,7 +631,7 @@ function FacturationEtablissementContent() {
               date_paiement_fr: new Date(declarerDatePaiement).toLocaleDateString('fr-FR'),
               etablissement_nom: (data as any)?.etablissement_nom || '',
               mission_intitule: res.mission_intitule || declarerDialogMission.intitule || '',
-              deep_link: '/soignant/mes-gains',
+              deep_link: '/soignant/mes-gains', ...(typeof res.paiement_id === 'string' ? { paiement_id: res.paiement_id } : {}),
             },
           },
         });

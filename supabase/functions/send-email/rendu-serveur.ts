@@ -9,9 +9,15 @@
 //   que l'e-mail d'un envoi légitime soit inchangé.
 //
 // Deux cas gardent une valeur de l'appelant, et ne sont acceptés que vers
-// l'appelant lui-même : MISSION_TERMINEE (aucun identifiant dans les charges
-// utiles publiées) et le prénom de la copie à soi de CONTRAT_SIGNE envoyée par
-// un compte d'établissement (propriétaire ou membre habilité aux contrats).
+// l'appelant lui-même : MISSION_TERMINEE (heures et montant ; sans mission_id,
+// charges utiles des versions publiées, toutes ses valeurs) et le prénom de la
+// copie à soi de CONTRAT_SIGNE envoyée par un compte d'établissement
+// (propriétaire ou membre habilité aux contrats).
+//
+// Identifiants ajoutés aux charges utiles après Android 1.0.10 (mission_id de
+// MISSION_TERMINEE, paiement_id de PAIEMENT_SOIGNANT_DECLARE) : présents, ils
+// sont exigés valides et donnent le contrôle précis ; absents, la règle des
+// versions publiées s'applique.
 // Garde : tests/admin/security/send-email-rendu-serveur.test.ts.
 
 // deno-lint-ignore no-explicit-any
@@ -101,8 +107,8 @@ async function lire(sb: Client, table: string, colonnes: string, id: string) {
 }
 
 const lireMission = (sb: Client, id: string) => lire(sb, 'missions',
-  'id, intitule, debut_le, fin_le, taux_horaire_base, etablissement_id, soignant_assigne_id, statut', id);
-const lireSoignant = (sb: Client, id: string) => lire(sb, 'soignants', 'id, prenom, nom, profession', id);
+  'id, intitule, debut_le, fin_le, taux_horaire_base, etablissement_id, soignant_assigne_id, statut, est_urgente', id);
+const lireSoignant = (sb: Client, id: string) => lire(sb, 'soignants', 'id, prenom, nom, profession, disponible_urgence', id);
 const lireEtablissement = (sb: Client, id: string) => lire(sb, 'etablissements', 'id, nom', id);
 
 // Rôles d'équipe qui ont la permission `contrats` (fn_a_permission_etablissement).
@@ -168,11 +174,30 @@ async function missionAcceptee(sb: Client, c: Contexte): Promise<ResultatRendu> 
 }
 
 async function missionTerminee(sb: Client, c: Contexte): Promise<ResultatRendu> {
-  // Aucune charge utile publiée ne porte d'identifiant : valeurs de l'appelant,
-  // acceptées seulement d'un soignant vers lui-même.
-  if (c.destinataire !== c.appelant || !(await lireSoignant(sb, c.appelant))) return nonJustifie(c.type);
+  // Toujours d'un soignant vers lui-même.
+  if (c.destinataire !== c.appelant) return nonJustifie(c.type);
+  const soignant = await lireSoignant(sb, c.appelant);
+  if (!soignant) return nonJustifie(c.type);
   const { prenom, mission, etablissement, heures, net } = c.data;
-  return { ok: true, data: { prenom, mission, etablissement, heures, net } };
+  if (c.data.mission_id === undefined) {
+    // Charges utiles des versions publiées, sans identifiant : valeurs de l'appelant.
+    return { ok: true, data: { prenom, mission, etablissement, heures, net } };
+  }
+  const missionId = identifiant(c.data, 'mission_id');
+  if (!missionId) return refus('IDENTIFIANT_REQUIS', `${c.type} : mission_id invalide`, 400);
+  const ligne = await lireMission(sb, missionId);
+  // Mission attribuée à l'appelant, dont il a pointé le départ.
+  if (!ligne || ligne.soignant_assigne_id !== c.appelant) return nonJustifie(c.type);
+  const { data: depart, error } = await sb.from('presences').select('id')
+    .eq('mission_id', ligne.id).eq('soignant_id', c.appelant).not('pointage_depart_le', 'is', null)
+    .limit(1).maybeSingle();
+  if (error) throw new Error('lecture presences impossible');
+  if (!depart) return nonJustifie(c.type);
+  const etab = await lireEtablissement(sb, ligne.etablissement_id);
+  return {
+    ok: true,
+    data: { prenom: soignant.prenom, mission: ligne.intitule || 'Mission', etablissement: etab?.nom || '', heures, net },
+  };
 }
 
 async function contratSigne(sb: Client, c: Contexte): Promise<ResultatRendu> {
@@ -219,13 +244,21 @@ async function contratTravailDepose(sb: Client, c: Contexte): Promise<ResultatRe
 }
 
 async function paiementDeclare(sb: Client, c: Contexte): Promise<ResultatRendu> {
-  // Les écrans n'envoient pas l'identifiant de la déclaration : celle que
-  // l'établissement appelant vient d'enregistrer pour ce soignant.
-  const depuis = new Date(Date.now() - FENETRE_DECLARATION_PAIEMENT_MS).toISOString();
-  const { data: paiement, error } = await sb.from('paiements_soignant')
-    .select('id, mission_id, montant_net, methode, reference_virement, date_paiement, montant_du_reference, solde_restant')
-    .eq('etablissement_id', c.appelant).eq('soignant_id', c.destinataire).eq('statut', 'DECLARE')
-    .gte('cree_le', depuis).order('cree_le', { ascending: false }).limit(1).maybeSingle();
+  // Déclaration de l'établissement appelant pour ce soignant, encore DECLARE.
+  // Avec paiement_id : celle-là. Sans (versions publiées) : la plus récente
+  // enregistrée dans la fenêtre.
+  const colonnes = 'id, mission_id, montant_net, methode, reference_virement, date_paiement, montant_du_reference, solde_restant';
+  let requete = sb.from('paiements_soignant').select(colonnes)
+    .eq('etablissement_id', c.appelant).eq('soignant_id', c.destinataire).eq('statut', 'DECLARE');
+  if (c.data.paiement_id !== undefined) {
+    const paiementId = identifiant(c.data, 'paiement_id');
+    if (!paiementId) return refus('IDENTIFIANT_REQUIS', `${c.type} : paiement_id invalide`, 400);
+    requete = requete.eq('id', paiementId);
+  } else {
+    const depuis = new Date(Date.now() - FENETRE_DECLARATION_PAIEMENT_MS).toISOString();
+    requete = requete.gte('cree_le', depuis).order('cree_le', { ascending: false });
+  }
+  const { data: paiement, error } = await requete.limit(1).maybeSingle();
   if (error) throw new Error('lecture paiements_soignant impossible');
   if (!paiement) return nonJustifie(c.type);
   const [soignant, mission] = await Promise.all([
@@ -270,11 +303,16 @@ async function missionPourSoignant(sb: Client, c: Contexte): Promise<ResultatRen
       .limit(1).maybeSingle();
     if (error) throw new Error('lecture candidatures impossible');
     if (!proposition) return nonJustifie(c.type);
+  } else if (mission.est_urgente !== true) {
+    // MISSION_URGENTE : l'écran n'alerte que pour une mission urgente.
+    return nonJustifie(c.type);
   }
   const [soignant, etablissement] = await Promise.all([
     lireSoignant(sb, c.destinataire), lireEtablissement(sb, mission.etablissement_id),
   ]);
   if (!soignant) return nonJustifie(c.type);
+  // MISSION_URGENTE : destinataire inscrit au pool d'urgence (fn_soignants_urgence).
+  if (c.type === 'MISSION_URGENTE' && soignant.disponible_urgence !== true) return nonJustifie(c.type);
   const taux = mission.taux_horaire_base;
   return {
     ok: true,

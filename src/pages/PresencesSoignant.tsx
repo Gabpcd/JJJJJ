@@ -433,7 +433,7 @@ export default function PresencesSoignant() {
             mission: missionData.intitule || 'Mission',
             etablissement: missionData.etablissements?.nom || '',
             heures: missionData.duree_heures || 0,
-            net: finance?.montant || 0,
+            net: finance?.montant || 0, mission_id: missionId,
           },
           destinataire_id: user.id,
         },
