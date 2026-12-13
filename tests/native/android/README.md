@@ -146,3 +146,8 @@ du code de sortie final de l'étape : « réussi » n'est annoncé que si Gradle
 réussi et que l'étape sort en 0. Une seconde tentative sans code Gradle
 (`launch_failed`, `collection_failed`) ou un artefact non écrit est annoncé en
 erreur, avec le statut du diagnostic.
+
+Les tests structurels ne doivent écrire aucune commande de workflow (`::error`,
+`::warning`, `##[…]`) sur la sortie du job : chacune devenait une annotation sur
+tous les runs. `test_no_workflow_commands.py` relance chaque module Python et
+les tests Node dans un processus fils, et échoue si une telle ligne apparaît.

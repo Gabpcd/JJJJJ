@@ -301,9 +301,14 @@ class DiagnosticTests(unittest.TestCase):
             for env in [{}, {'CI': 'true'}, {'NATIVE_RECETTE': '1'}]:
                 env = {**env, 'GITHUB_OUTPUT': str(Path(temp) / 'output')}
                 with patch.dict(os.environ, env, clear=True), patch.object(diagnostic.sys, 'argv', ['diagnostic']), \
-                     patch.object(diagnostic, 'run_compiler') as compiler, patch.object(diagnostic, 'write_closed'):
+                     patch.object(diagnostic, 'run_compiler') as compiler, patch.object(diagnostic, 'write_closed'), \
+                     contextlib.redirect_stdout(io.StringIO()) as stdout:
                     self.assertEqual(diagnostic.main(), 1)
                     compiler.assert_not_called()
+                # The refusal is announced, but only on the captured stream:
+                # an uncaptured ::error here became a red annotation on every job.
+                self.assertTrue(stdout.getvalue().startswith('::error '))
+                self.assertIn('statut context_refused', stdout.getvalue())
 
     def test_workflow_upload_is_distinct_exact_file_and_gated(self):
         workflow = (ROOT / '.github/workflows/android-native-recette.yml').read_text()
