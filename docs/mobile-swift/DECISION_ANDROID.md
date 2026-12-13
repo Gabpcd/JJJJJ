@@ -165,7 +165,7 @@ Défauts du front de la 1.0.10 sans lien avec le serveur, corrigés sur `main` :
 « Calculé après assignation » pour une mission salariée (#1234), badge de majoration annoncé deux fois et
 mascotte annoncée comme un traitement en cours par les lecteurs d'écran (#1234, #1235). Aucune OTA ne peut
 porter ces correctifs : depuis `mobile-native-android-27`, la condition 1 est vraie dès #1230 (`ios-native/`), la
-condition 2 dès #1230 (`scripts/`) et #1236 (`supabase/`), la condition 3 dès #1234 (`src/` sans l'étiquette). Suite : Android 1.0.11 (28), préparée le 13/12/2026, qui embarque le front de `main`.
+condition 2 dès #1230 (`scripts/`) et #1236 (`supabase/`), la condition 3 dès #1234 (`src/` sans l'étiquette). Suite : Android 1.0.11 (28), préparée le 13/12/2026, qui embarque le front de `main` à `75b05f2f6` ; envoyée à Google Play le 13/12/2026 à 06:44 UTC (run `mobile-delivery` 49077655642), état publié relu à 12:29 UTC (run `mobile-store-status` 49109652232 ; date de publication par Google non connue, part des appareils servis non connue). Elle n'embarque pas #1246, mergée après l'envoi (identifiants de mission et de paiement transmis par le front aux e-mails de fin de mission et de paiement déclaré) : ces identifiants partent avec la version Android suivante (décision de la fondatrice du 13/12/2026 : pas de 1.0.12 pour ce seul motif).
 
 ## 3. Les trois options
 
@@ -236,11 +236,11 @@ la notification dans l'application de l'alerte du pool d'urgence pour les soigna
 de mise en urgence n'avait pas atteints, dégradée sur la 1.0.8 (inventaire du §2). Le
 second est la 1.0.10 (27), préparée le 10/12/2026, envoyée le 10/12, état publié relu le 11/12/2026 à 06:29 UTC (date de publication par Google non connue) : la signature du contrat de service, refusée à la
 1.0.9 depuis le passage du serveur à la v1.0.1, y redevient possible (inventaire du §2). Le troisième est la
-1.0.11 (28), préparée le 13/12/2026 : un contrat rompu, statut que le serveur produit depuis le 12/12/2026,
+1.0.11 (28), préparée et envoyée le 13/12/2026, état publié relu le 13/12/2026 à 12:29 UTC (date de publication par Google non connue) : un contrat rompu, statut que le serveur produit depuis le 12/12/2026,
 s'y affiche clos au lieu de proposer une signature refusée (inventaire du §2).
 
 Seuil 4 du §5 à relire par la fondatrice : trois versions Google Play en décembre 2026 (1.0.9 envoyée le
-08/12, 1.0.10 envoyée le 10/12, état publié relu le 11/12 ; 1.0.11 préparée le 13/12). La deuxième est imposée par un refus serveur volontaire plus que par les
+08/12, 1.0.10 envoyée le 10/12, état publié relu le 11/12 ; 1.0.11 envoyée le 13/12, état publié relu le même jour). La deuxième est imposée par un refus serveur volontaire plus que par les
 seules évolutions du front ; la troisième suit un changement serveur (statuts de rupture) que le front embarqué
 affiche mal. C'est la lecture de Claude, qui ne rouvre pas la décision seule.
 

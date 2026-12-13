@@ -103,8 +103,12 @@ front est celui de son commit source. La 1.0.9 (`versionCode` 26), publiée sur 
 Google Play le 10/12/2026 à 22:26 UTC (run `mobile-delivery` 48660944123) ; état publié sur la piste production
 (`RELEASE_LIFECYCLE_STATE_PUBLISHED`) relu le 11/12/2026 à 06:29 UTC (run `mobile-store-status` 48728694119),
 date de publication par Google non connue ; elle exécute le front de `c4a848244` (tags
-`mobile-native-source-android-27` et `mobile-native-android-27`). La 1.0.11 (`versionCode` 28) est préparée le
-13/12/2026. Le planificateur refuse toute OTA depuis `mobile-native-android-27` dès le premier commit de
+`mobile-native-source-android-27` et `mobile-native-android-27`). La 1.0.11 (`versionCode` 28), préparée le
+13/12/2026, est envoyée à Google Play le 13/12/2026 à 06:44 UTC (run `mobile-delivery` 49077655642) ; relue en
+revue (`RELEASE_LIFECYCLE_STATE_IN_REVIEW`) à 06:46 UTC (run `mobile-store-status` 49078297472), puis publiée sur
+la piste production (`RELEASE_LIFECYCLE_STATE_PUBLISHED`) à 12:29 UTC (run 49109652232), date de publication par
+Google non connue ; elle exécute le front de `75b05f2f6` (tags `mobile-native-source-android-28` et
+`mobile-native-android-28`), donc sans #1246, mergée ensuite. Le planificateur refuse toute OTA depuis `mobile-native-android-27` dès le premier commit de
 `main` qui suit la 1.0.10 (#1230, 11/12/2026, qui touche `ios-native/` et `scripts/mobile/`), depuis
 `mobile-native-android-26` dès #1213 (08/12/2026, qui touche `.github/`), et depuis
 `mobile-native-android-25` dès #1185 (25/11/2026). Conditions exactes et inventaires de

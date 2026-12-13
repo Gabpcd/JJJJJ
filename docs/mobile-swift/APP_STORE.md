@@ -4,6 +4,30 @@ Workflow : `.github/workflows/ios-native-app-store.yml` (« iOS Swift — soumis
 Gardes : `scripts/mobile/ios-native-app-store.mjs`, testées par `tests/node/ios-native-app-store.node.mjs`
 (job `validate-pr`, étape « Gardes de la soumission App Store »). Décisions : `DECISIONS_LOT6.md`.
 
+## État au 13/12/2026 : 2.0.2 (34) soumise à la revue Apple, `WAITING_FOR_REVIEW`
+
+Soumise le 13/12/2026 à 12:28:32, relue en attente de revue à 12:29:52. Rien n'est approuvé ni en vente pour la
+2.0.2 : la 2.0.1 (33) reste la version distribuée (section suivante). La soumission demande la publication
+automatique après approbation, progressive sur sept jours. Heures UTC.
+
+| Étape | Constat | Preuve |
+|---|---|---|
+| CI iOS du commit source | `db6b9b8cb` : les 8 jobs verts à la tentative 1, run terminé le 13/12/2026 à 12:19 | run `ios-swift-ci.yml` 49078872448 |
+| Build | 2.0.2 (34) envoyé sur TestFlight (test interne) depuis `db6b9b8cb`, traitement App Store Connect terminé le 13/12/2026 à 07:09 | run `ios-native-testflight.yml` 49078953752 |
+| Répétition | mode `verifier` vert sur `main` `1ff0dc567` : toutes les gardes ; « compte de démo : connexion OK, rôle soignant » ; pré-vol `a_creer`, identifiants de la version distribuée 2.0.1 vérifiés | run 49109219097 |
+| Soumission | mode `soumettre`, publication automatique après approbation, progressive sur sept jours ; soumise à la revue le 13/12/2026 à 12:28:32 ; tag `mobile-native-ios-34` posé sur `db6b9b8cb` | run `ios-native-app-store.yml` 49109408161 |
+| Fiche de vérification | la lane a créé la version 2.0.2 par l'API ; « Notes pour la revue déjà à jour (bloc 2.0 en tête) : aucune écriture » ; « Nouveautés » fr-FR écrites (`config/mobile-release-notes-ios.txt`) ; fiche en ligne non relue | journal du run 49109408161 |
+| Revue | 2.0.2 (34) `WAITING_FOR_REVIEW`, observation du 13/12/2026 à 12:29:52 ; 2.0.1 (33) et 2.0.0 (32) `READY_FOR_DISTRIBUTION` | run `mobile-store-status.yml` 49109652232 |
+| Source du build et `main` | entre `db6b9b8cb` (source du build) et `1ff0dc567` (tête de `main` à la soumission, #1249), aucun fichier de `ios-native/` ne change | `git diff --name-only db6b9b8cb 1ff0dc567 -- ios-native` : vide |
+| Preuve de journalisation | run vert le 13/12/2026 à 12:57 sur `1ff0dc567` (sources de l'app identiques à `db6b9b8cb`), lancé à 12:25, donc terminé après la soumission : ce n'est pas une garde du workflow ; « Journal de session d'E1 conforme : 2 CONNEXION et 1 DECONNEXION sous jolene-ios/2.0.2, aucune ligne de session sous un autre agent. » ; nettoyage prouvé, 0 objet marqué. Limite : STAGING, build de simulateur du schéma `Jolene-Staging`, pas le binaire de l'App Store ni la production | run `ios-swift-lot5-staging.yml` 49109261253 |
+
+Restent ouverts :
+
+- relire l'approbation d'Apple puis la mise en vente de la 2.0.2 par `mobile-store-status.yml` ;
+- recette du build 34 sur iPhone (`RECETTE_DEVICE_LOT4.md`, `RECETTE_DEVICE_LOT5.md`) : non faite ;
+- les points ouverts de la section suivante (publication progressive de la 2.0.1 non relue, `DECONNEXION` de
+  production, alerte Sentry) le restent.
+
 ## État au 12/12/2026 : 2.0.1 (33) approuvée par Apple, `READY_FOR_DISTRIBUTION`
 
 Soumise le 11/12/2026 à 13:11, relue en attente de revue le 11/12 à 13:13 et à 21:52:30, relue
@@ -78,7 +102,7 @@ défaut de l'app. Lancement :
 de `ios-swift-staging.yml` puis une relecture manuelle) n'est pas tenable : ce workflow n'a jamais été lancé, ses
 variables de dépôt et le secret de sa cohorte n'existent pas, et il ne relit pas `journaux_audit`.
 
-**Version suivante : 2.0.2, préparée le 13/12/2026 (non envoyée, non soumise).** La 2.0.1 (33) étant en
+**Version suivante : 2.0.2, préparée le 13/12/2026, soumise le 13/12/2026 (section « État au 13/12/2026 »).** La 2.0.1 (33) étant en
 distribution, `config/mobile-release.json` passe à `ios.marketingVersion` 2.0.2 et `ios.minimumBuildNumber` 34 ;
 `MARKETING_VERSION`, `JoleneCore.version` (donc l'agent `jolene-ios/2.0.2`) et les tests qui l'épinglent suivent.
 Seul changement de comportement de l'app depuis `mobile-native-ios-33` : un contrat `RUPTURE_SOIGNANT` ou
@@ -91,7 +115,8 @@ et la 2.0.1 les affiche comme des contrats en attente : appel « Signer », zone
 vérification : la source attendue est la 2.0.1, de plus haut numéro parmi les versions distribuées ; ses notes
 doivent porter la ligne de séparation unique (test hors réseau « following Swift version (2.0.2) »). Le run de
 preuve STAGING du lot 5 n'est pas une garde du workflow ; le relancer sur le commit source du build reste utile,
-il exige alors l'agent `jolene-ios/2.0.2`.
+il exige alors l'agent `jolene-ios/2.0.2` (fait le 13/12/2026 sur `1ff0dc567`, run 49109261253, vert : section
+« État au 13/12/2026 »).
 
 ## Ce que fait le workflow, et ce qu'il ne fait jamais
 
@@ -195,7 +220,7 @@ de démonstration et des notes. « Lots 1 à 5 clos » et « espace établisseme
 | `ota` | Aucun client de mise à jour à chaud (règle 2.5.2), cherché par nom dans les sources Swift de `Jolene/` et de `Packages/*/Sources`, **et** dans les `Package.swift`, `Package.resolved` et `project.yml` de `ios-native/` ; au moins un `Package.swift` et un `Package.resolved` doivent être lus. C'est une liste de noms interdits, pas une liste de dépendances admises. | Retirer la dépendance. |
 | backend | Le dernier déploiement Supabase de production est vert et couvre le backend de `main` (`delivery-plan-backend.mjs`). | Attendre ou réparer `deploy-supabase`. |
 | `build` | Dans App Store Connect : un seul build `N`, `VALID`, non expiré, `usesNonExemptEncryption = false`, version `ios.marketingVersion` (2.0.2 depuis la préparation du 13/12/2026), plateforme iOS ; version supérieure à 1.0.7, build supérieur à 24. | Attendre la fin du traitement, ou envoyer un nouveau build. |
-| compte de démonstration et notes | Lane `preflight_review_native` dans les gardes (les deux modes), puis de nouveau dans la lane de soumission, avant la garde « revue en cours » (`fastlane/ios_review_notes.rb`) : version modifiable égale à `ios.marketingVersion` (2.0.0 lors de sa soumission, 2.0.1 lors de la sienne ; 2.0.2 dans `config/mobile-release.json` depuis la PR de versions Android 1.0.11 et iOS 2.0.2, préparée et non envoyée), ou aucune ; fiche lue (celle de la version distribuée si la version configurée n'a pas d'identifiants) ; identifiants présents ; connexion à Supabase de production réussie, sur le rôle soignant ou établissement ; notes composées en 3 900 unités UTF-16 au plus. Détail : section « Notes pour la revue et compte de démonstration ». | Voir « Si le verrou refuse », dans cette section. |
+| compte de démonstration et notes | Lane `preflight_review_native` dans les gardes (les deux modes), puis de nouveau dans la lane de soumission, avant la garde « revue en cours » (`fastlane/ios_review_notes.rb`) : version modifiable égale à `ios.marketingVersion` (2.0.0 lors de sa soumission, 2.0.1 lors de la sienne ; 2.0.2 dans `config/mobile-release.json` depuis la PR de versions Android 1.0.11 et iOS 2.0.2, soumise le 13/12/2026), ou aucune ; fiche lue (celle de la version distribuée si la version configurée n'a pas d'identifiants) ; identifiants présents ; connexion à Supabase de production réussie, sur le rôle soignant ou établissement ; notes composées en 3 900 unités UTF-16 au plus. Détail : section « Notes pour la revue et compte de démonstration ». | Voir « Si le verrou refuse », dans cette section. |
 | revue en cours | Dans la lane (`fastlane/ios_review_submission.rb`) : version supérieure à la version en vente ; une soumission encore « en attente de revue » pour un build plus ancien est annulée puis remplacée ; une revue commencée (`IN_REVIEW`) n'est jamais interrompue. | Lire le message : la revue en cours est préservée. |
 
 ## Secrets et droits
