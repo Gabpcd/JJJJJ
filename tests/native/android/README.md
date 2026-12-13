@@ -116,3 +116,27 @@ Pour le binaire non debuggable, la collecte NetLog utilise l'adb root déjà req
 sur l'émulateur au lieu de `run-as`, exclusivement sous `app.jolene.recette`.
 L'isolation UID et les assertions de zéro trafic sortant restent obligatoires.
 Un refus CDP, permission, réflexion ou réseau reste un échec sans nouvelle tentative.
+
+## Assemblage : diagnostic fermé et nouvelle tentative unique
+
+`scripts/native/android_compiler_diagnostic.py` lance la commande Gradle inchangée
+et ne publie jamais sa sortie brute : seul un document fermé (valeurs tirées de
+listes fixes, schéma vérifié avant écriture) part dans l'artefact
+`android-compiler-diagnostic-*`. Le même document, et lui seul, alimente le
+résumé du job (variante, résultat, code Gradle, catégories observées, tâches
+reconnues, nombre de tentatives) et une annotation d'une ligne : la catégorie
+d'un échec se lit sans télécharger l'artefact.
+
+Dans la nuit du 12 au 13/12/2026, deux assemblages (une variante `optimized` sur
+main, une variante `debug` sur une PR) se sont arrêtés avec le seul signal
+`dependency_resolution` (« Could not resolve all … for configuration »), sans
+tâche en échec, et ont réussi à la relance manuelle. Le script refait donc
+l'assemblage **une seule fois**, après 30 secondes, uniquement quand la première
+tentative donne exactement : capture complète, code Gradle 1, catégories
+`["dependency_resolution"]`, aucune tâche en échec, aucune tâche hors liste. Toute
+autre combinaison (erreur Java ou Kotlin, R8, lint, ressources, manifeste, disque,
+tâche en échec, sortie refusée, signal mêlé) échoue sans nouvelle tentative. Le
+document final est celui de la seconde tentative, avec `attempts: 2` et
+`retryReason: "dependency_resolution"` (schéma v2) ; deux échecs restent rouges.
+Une dépendance réellement introuvable échoue donc deux fois : le défaut n'est pas
+masqué, il coûte une tentative de plus.

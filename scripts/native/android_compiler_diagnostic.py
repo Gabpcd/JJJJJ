@@ -2,6 +2,12 @@
 
 No raw output is printed or written to disk. A rejected capture is drained to
 EOF without cancelling Gradle. Categories are observed signals, not root causes.
+
+One bounded retry: only when the closed diagnostic of the first attempt is
+exactly a dependency resolution signal (Gradle exit 1, complete capture, no
+failed task, no other category). A compile, lint, R8, resource or unknown
+failure is never retried. The job summary and log only repeat closed values
+that already passed the schema check.
 """
 import json
 import os
@@ -9,11 +15,17 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import time
 
 MAX_CAPTURE_BYTES = 8 * 1024 * 1024
 READ_BYTES = 64 * 1024
 MAX_JSON_BYTES = 8192
 OUTPUT_PARTS = ('test-results', 'android-compiler-diagnostic', 'diagnostic.json')
+SCHEMA_VERSION = 2
+# The only retried signal; the second attempt is the last one, whatever it says.
+RETRY_CATEGORY = 'dependency_resolution'
+RETRY_DELAY_SECONDS = 30
+MAX_ATTEMPTS = 2
 COMMANDS = {
     'debug': ('./gradlew', '--no-daemon', 'assembleDebug'),
     'optimized': ('./gradlew', '--no-daemon', 'assembleRecetteOptimized'),
@@ -104,7 +116,8 @@ STATUSES = frozenset({'complete', 'output_limit_refused', 'text_format_refused',
 FAILED_TASK = re.compile(r"^(?:Execution failed for task '([^']+)'\.|> Task (\S+) FAILED)$")
 KEYS = frozenset({'schemaVersion', 'variant', 'compilerStarted', 'gradleExitCode',
                   'wrapperExitCode', 'diagnosticStatus', 'assemblyResult',
-                  'failureCategories', 'failedTasks', 'unrecognizedFailedTask'})
+                  'failureCategories', 'failedTasks', 'unrecognizedFailedTask',
+                  'attempts', 'retryReason'})
 
 
 def exit_code(returncode):
@@ -118,7 +131,7 @@ def closed_document(variant, started, code, status, signals=(), tasks=(), unknow
     complete = status == 'complete'
     failed = code is not None and code != 0
     return {
-        'schemaVersion': 1,
+        'schemaVersion': SCHEMA_VERSION,
         'variant': variant if variant in COMMANDS else 'unknown',
         'compilerStarted': started,
         'gradleExitCode': code,
@@ -128,6 +141,8 @@ def closed_document(variant, started, code, status, signals=(), tasks=(), unknow
         'failureCategories': sorted(signals or {'unclassified_failure'}) if complete and failed else [],
         'failedTasks': sorted(tasks) if complete and failed else [],
         'unrecognizedFailedTask': bool(unknown) if complete and failed else False,
+        'attempts': 1,
+        'retryReason': None,
     }
 
 
@@ -206,10 +221,40 @@ def run_compiler(root, variant, launcher=subprocess.Popen):
         return closed_document(variant, True, code, 'collection_failed')
 
 
+def retry_reason(document):
+    """Return the closed retry reason, or None. Strict: any other signal fails."""
+    if (isinstance(document, dict)
+            and document.get('compilerStarted') is True
+            and document.get('diagnosticStatus') == 'complete'
+            and document.get('assemblyResult') == 'failed'
+            and type(document.get('gradleExitCode')) is int
+            and document.get('gradleExitCode') == 1
+            and document.get('failureCategories') == [RETRY_CATEGORY]
+            and document.get('failedTasks') == []
+            and document.get('unrecognizedFailedTask') is False):
+        return RETRY_CATEGORY
+    return None
+
+
+def run_assembly(root, variant, launcher=subprocess.Popen, pause=time.sleep):
+    """At most two Gradle runs; the returned document is the last attempt's.
+
+    attempts=2 with retryReason set fully determines the first attempt: it can
+    only have been the exact closed dependency_resolution document above.
+    """
+    first = run_compiler(root, variant, launcher)
+    reason = retry_reason(first)
+    if reason is None:
+        return first
+    pause(RETRY_DELAY_SECONDS)
+    second = run_compiler(root, variant, launcher)
+    return {**second, 'attempts': MAX_ATTEMPTS, 'retryReason': reason}
+
+
 def encode_closed(document):
     """Reject unknown fields/values before a single byte reaches the artifact."""
     valid = isinstance(document, dict) and set(document) == KEYS
-    valid = valid and type(document['schemaVersion']) is int and document['schemaVersion'] == 1
+    valid = valid and type(document['schemaVersion']) is int and document['schemaVersion'] == SCHEMA_VERSION
     valid = valid and document['variant'] in {*COMMANDS, 'unknown'}
     valid = valid and type(document['compilerStarted']) is bool
     valid = valid and (document['gradleExitCode'] is None or
@@ -218,6 +263,9 @@ def encode_closed(document):
     valid = valid and document['diagnosticStatus'] in STATUSES
     valid = valid and document['assemblyResult'] in {'unknown', 'succeeded', 'failed'}
     valid = valid and type(document['unrecognizedFailedTask']) is bool
+    valid = valid and type(document['attempts']) is int and 1 <= document['attempts'] <= MAX_ATTEMPTS
+    valid = valid and (document['retryReason'] is None if document['attempts'] == 1
+                       else document['retryReason'] == RETRY_CATEGORY)
     for key, allowed in (('failureCategories', CATEGORIES),
                          ('failedTasks', TASKS.get(document.get('variant'), frozenset()))):
         values = document.get(key)
@@ -247,13 +295,77 @@ def write_closed(root, document):
         stream.write(encoded)
 
 
-def main():
+RESULT_LABELS = {'succeeded': 'réussi', 'failed': 'échec', 'unknown': 'inconnu'}
+
+
+def summary_text(document):
+    """Markdown for the job summary, built only from a schema-checked document."""
+    encode_closed(document)
+    code = document['gradleExitCode']
+    categories = ', '.join('`' + value + '`' for value in document['failureCategories']) or 'aucune'
+    tasks = ', '.join('`' + value + '`' for value in document['failedTasks']) or 'aucune'
+    lines = [
+        '### Assemblage Android de recette — variante `' + document['variant'] + '`',
+        '',
+        '- Résultat : ' + RESULT_LABELS[document['assemblyResult']]
+        + ' (code Gradle ' + ('inconnu' if code is None else str(code)) + ')',
+        '- Statut du diagnostic fermé : `' + document['diagnosticStatus'] + '`',
+        '- Catégories observées (signaux, pas une cause établie) : ' + categories,
+        '- Tâches en échec reconnues : ' + tasks,
+        '- Tâche en échec hors liste : ' + ('oui' if document['unrecognizedFailedTask'] else 'non'),
+        '- Tentatives : ' + str(document['attempts']),
+    ]
+    if document['retryReason'] is not None:
+        lines.append('- Nouvelle tentative unique après `' + document['retryReason'] + '` à la première '
+                     'tentative (résolution ou téléchargement d’une dépendance Gradle impossible, '
+                     'sans tâche en échec) ; le résultat ci-dessus est celui de la seconde.')
+    return '\n'.join(lines) + '\n'
+
+
+def annotation_text(document):
+    """At most one workflow annotation line, closed values only, or None."""
+    encode_closed(document)
+    categories = ','.join(document['failureCategories']) or 'aucune'
+    if document['assemblyResult'] == 'failed':
+        retried = ' après une nouvelle tentative (' + document['retryReason'] + ')' if document['retryReason'] else ''
+        return ('::error title=Assemblage Android de recette::échec' + retried
+                + ' ; catégories observées : ' + categories + '\n')
+    if document['retryReason'] is not None:
+        return ('::warning title=Assemblage Android de recette::réussi à la seconde tentative'
+                ' après ' + document['retryReason'] + ' à la première\n')
+    return None
+
+
+def publish_summary(document):
+    """Best effort: a summary error never changes the compiler's exit code."""
+    try:
+        annotation = annotation_text(document)
+        summary = summary_text(document)
+    except Exception:
+        return
+    if annotation:
+        try:
+            sys.stdout.write(annotation)
+            sys.stdout.flush()
+        except Exception:
+            pass
+    path = os.environ.get('GITHUB_STEP_SUMMARY')
+    if path:
+        try:
+            with open(path, 'a', encoding='utf-8') as stream:
+                stream.write(summary)
+        except Exception:
+            pass
+
+
+def main(pause=time.sleep):
     root = Path(__file__).resolve().parents[2]
     variant = os.environ.get('NATIVE_RECETTE_VARIANT')
     valid_context = (len(sys.argv) == 1 and os.environ.get('CI') == 'true'
                      and os.environ.get('NATIVE_RECETTE') == '1')
-    document = (run_compiler(root, variant) if valid_context else
+    document = (run_assembly(root, variant, pause=pause) if valid_context else
                 closed_document(variant, False, None, 'context_refused'))
+    publish_summary(document)
     try:
         write_closed(root, document)
         # A fixed step output gates upload, so a rejected/stale file is never
