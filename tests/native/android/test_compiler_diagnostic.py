@@ -188,7 +188,7 @@ class DiagnosticTests(unittest.TestCase):
             {'gradleExitCode': 'secret'}, {'wrapperExitCode': True},
             {'unrecognizedFailedTask': 'secret'}, {'compilerStarted': 1},
             {'schemaVersion': True}, {'failureCategories': ['manifest', 'manifest']},
-            {'schemaVersion': 1}, {'attempts': 0}, {'attempts': 3}, {'attempts': True},
+            {'schemaVersion': 1}, {'schemaVersion': 2}, {'attempts': 0}, {'attempts': 3}, {'attempts': True},
             {'attempts': 2}, {'attempts': 2, 'retryReason': 'manifest'},
             {'retryReason': 'dependency_resolution'}, {'retryReason': 'secret'},
         ]
@@ -554,6 +554,97 @@ class RetryTests(unittest.TestCase):
                  patch.object(diagnostic, 'run_compiler', lambda root, variant, _l=None: real(root, variant, launcher)), \
                  patch.object(diagnostic, 'write_closed'):
                 self.assertEqual(diagnostic.main(pause=lambda _s: None), 0)
+
+
+
+GRADLE_502 = (b"FAILURE: Build failed with an exception.\n\n* What went wrong:\n"
+              b"Could not resolve all files for configuration ':classpath'.\n"
+              b"   > Could not resolve com.android.tools.build:gradle:8.13.0.\n"
+              b"     Required by:\n         project :private-plugin\n"
+              b"      > Could not get resource 'https://dl.google.com/dl/android/maven2/com/android/tools/build/gradle/8.13.0/gradle-8.13.0.pom'.\n"
+              b"         > Could not GET 'https://dl.google.com/dl/android/maven2/com/android/tools/build/gradle/8.13.0/gradle-8.13.0.pom'. "
+              b"Received status code 502 from server: Bad Gateway\n")
+
+
+class TransferLabelTests(unittest.TestCase):
+    def classify(self, content, code=1, variant='optimized'):
+        result = diagnostic.classify(bytearray(content), variant, code)
+        encoded = diagnostic.encode_closed(result)
+        return result, encoded
+
+    def test_google_maven_502_is_labelled_without_url_or_coordinates(self):
+        result, encoded = self.classify(GRADLE_502)
+        self.assertEqual(result['failureCategories'], ['dependency_resolution'])
+        self.assertEqual(result['transferRepositories'], ['google_maven'])
+        self.assertEqual(result['transferErrors'], ['http_5xx'])
+        for raw in [b'dl.google.com', b'com.android.tools', b'private-plugin', b'Bad Gateway', b'502']:
+            self.assertNotIn(raw, encoded)
+        # The labels never change the retry decision.
+        self.assertEqual(diagnostic.retry_reason(result), 'dependency_resolution')
+
+    def test_each_declared_host_maps_to_its_fixed_label(self):
+        for host, label in diagnostic.REPOSITORY_HOSTS.items():
+            for line in ["> Could not GET 'https://" + host + "/m2/a/b/1/b-1.pom'.",
+                         "> Could not HEAD 'https://" + host + ":443/a.jar'.",
+                         "Could not get resource 'https://" + host + "/x.pom'.",
+                         "> Connect to " + host + ":443 [" + host + "/192.0.2.1] failed: Connect timed out"]:
+                result, _ = self.classify(line.encode())
+                self.assertEqual(result['transferRepositories'], [label], line)
+
+    def test_unknown_host_is_other_and_never_serialized(self):
+        result, encoded = self.classify(b"> Could not GET 'https://fakecredentialcanary.invalid/a.pom'. Received status code 418 from server\n")
+        self.assertEqual(result['transferRepositories'], ['other_host'])
+        self.assertEqual(result['transferErrors'], ['http_other'])
+        self.assertNotIn(b'fakecredentialcanary', encoded)
+
+    def test_status_and_network_error_labels(self):
+        fixtures = {
+            b'Received status code 503 from server: Service Unavailable': ['http_5xx'],
+            b'Received status code 429 from server: Too Many Requests': ['http_429'],
+            b'Received status code 404 from server: Not Found': ['http_404'],
+            b'Received status code 401 from server': ['http_auth'],
+            b'Received status code 403 from server': ['http_auth'],
+            b'> Read timed out': ['timeout'],
+            b'java.net.SocketTimeoutException: secret': ['timeout'],
+            b'> Connection reset': ['connection_reset'],
+            b'> Remote host terminated the handshake': ['tls_handshake'],
+            b'> repo.maven.apache.org: Temporary failure in name resolution': ['dns'],
+            b'java.net.UnknownHostException: secret': ['dns'],
+        }
+        for content, expected in fixtures.items():
+            result, encoded = self.classify(content)
+            self.assertEqual(result['transferErrors'], expected, content)
+            self.assertNotIn(b'secret', encoded)
+
+    def test_labels_only_on_complete_failure(self):
+        result, _ = self.classify(GRADLE_502, code=0)
+        self.assertEqual((result['transferRepositories'], result['transferErrors']), ([], []))
+        with patch.object(diagnostic, 'MAX_CAPTURE_BYTES', 8):
+            process = MockProcess(GRADLE_502, 1)
+            result = diagnostic.run_compiler(Path('/fixture'), 'debug', Mock(return_value=process))
+        self.assertEqual((result['transferRepositories'], result['transferErrors']), ([], []))
+
+    def test_schema_rejects_open_transfer_labels_and_stays_bounded(self):
+        clean, _ = self.classify(GRADLE_502)
+        for mutation in [{'transferRepositories': ['dl.google.com']}, {'transferErrors': ['502']},
+                         {'transferErrors': ['http_5xx', 'http_5xx']}, {'transferRepositories': 'google_maven'}]:
+            with self.assertRaises(ValueError):
+                diagnostic.encode_closed({**clean, **mutation})
+        for variant in diagnostic.COMMANDS:
+            value = diagnostic.closed_document(variant, True, 255, 'complete', diagnostic.CATEGORIES,
+                                               diagnostic.TASKS[variant], True,
+                                               diagnostic.REPOSITORIES, diagnostic.TRANSFER_ERRORS)
+            self.assertLessEqual(len(diagnostic.encode_closed(value)), diagnostic.MAX_JSON_BYTES)
+
+    def test_summary_and_annotation_carry_the_labels(self):
+        launcher = SequenceLauncher((GRADLE_502, 1), (GRADLE_502, 1))
+        result = diagnostic.run_assembly(Path('/fixture'), 'optimized', launcher, lambda _s: None)
+        summary = diagnostic.summary_text(result, 1, True)
+        self.assertIn('- Dépôts nommés par une erreur de téléchargement : `google_maven`', summary)
+        self.assertIn('- Erreurs de transfert observées : `http_5xx`', summary)
+        annotation = diagnostic.annotation_text(result, 1, True)
+        self.assertIn('dépôts : google_maven ; erreurs de transfert : http_5xx', annotation)
+        self.assertNotIn('dl.google.com', summary + annotation)
 
 
 if __name__ == '__main__':

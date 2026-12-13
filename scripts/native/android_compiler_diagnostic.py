@@ -21,7 +21,7 @@ MAX_CAPTURE_BYTES = 8 * 1024 * 1024
 READ_BYTES = 64 * 1024
 MAX_JSON_BYTES = 8192
 OUTPUT_PARTS = ('test-results', 'android-compiler-diagnostic', 'diagnostic.json')
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 # The only retried signal; the second attempt is the last one, whatever it says.
 RETRY_CATEGORY = 'dependency_resolution'
 RETRY_DELAY_SECONDS = 30
@@ -111,13 +111,42 @@ for label, paths in LINT_FILES.items():
         r'[1-9][0-9]*(?::[1-9][0-9]*)?: (?:Error|Fatal): [^\r\n]+ '
         r'\[[A-Za-z][A-Za-z0-9_]{0,79}\]$')
 CATEGORIES = frozenset(SIGNALS) | {'unclassified_failure'}
+# Which declared repository a failed download named, as a fixed label. The host
+# is read from Gradle's own transfer error lines and mapped; it is never output.
+# Declared: google() and mavenCentral() (android/, every plugin), the Gradle
+# plugin portal (Capacitor plugin buildscripts), the wrapper distribution.
+REPOSITORY_HOSTS = {
+    'dl.google.com': 'google_maven', 'maven.google.com': 'google_maven',
+    'repo.maven.apache.org': 'maven_central', 'repo1.maven.org': 'maven_central',
+    'plugins.gradle.org': 'gradle_plugin_portal', 'plugins-artifacts.gradle.org': 'gradle_plugin_portal',
+    'services.gradle.org': 'gradle_distribution', 'downloads.gradle.org': 'gradle_distribution',
+}
+REPOSITORIES = frozenset(REPOSITORY_HOSTS.values()) | {'other_host'}
+TRANSFER_HOST = re.compile(
+    r"^(?:> )?(?:Could not (?:GET|HEAD|get resource|download)\b[^']*'https?://([A-Za-z0-9.-]+)(?::[0-9]+)?/"
+    r"|Connect to ([A-Za-z0-9.-]+):[0-9]+ \[)")
+STATUS_CODE = re.compile(r'Received status code ([1-5][0-9]{2}) from server')
+NETWORK_ERRORS = {
+    'timeout': r'\b(?:Read|Connect|connect) timed out\b|SocketTimeoutException',
+    'connection_reset': r'\bConnection reset\b',
+    'tls_handshake': r'Remote host terminated the handshake|SSLHandshakeException',
+    'dns': r'Temporary failure in name resolution|Name or service not known|UnknownHostException',
+}
+TRANSFER_ERRORS = frozenset(NETWORK_ERRORS) | {'http_5xx', 'http_429', 'http_404', 'http_auth', 'http_other'}
+
+
+def status_label(code):
+    code = int(code)
+    if 500 <= code <= 599:
+        return 'http_5xx'
+    return {429: 'http_429', 404: 'http_404', 401: 'http_auth', 403: 'http_auth'}.get(code, 'http_other')
 STATUSES = frozenset({'complete', 'output_limit_refused', 'text_format_refused',
                       'collection_failed', 'launch_failed', 'context_refused'})
 FAILED_TASK = re.compile(r"^(?:Execution failed for task '([^']+)'\.|> Task (\S+) FAILED)$")
 KEYS = frozenset({'schemaVersion', 'variant', 'compilerStarted', 'gradleExitCode',
                   'wrapperExitCode', 'diagnosticStatus', 'assemblyResult',
                   'failureCategories', 'failedTasks', 'unrecognizedFailedTask',
-                  'attempts', 'retryReason'})
+                  'attempts', 'retryReason', 'transferRepositories', 'transferErrors'})
 
 
 def exit_code(returncode):
@@ -127,7 +156,8 @@ def exit_code(returncode):
     return 128 - returncode if returncode < 0 else returncode
 
 
-def closed_document(variant, started, code, status, signals=(), tasks=(), unknown=False):
+def closed_document(variant, started, code, status, signals=(), tasks=(), unknown=False,
+                    repositories=(), errors=()):
     complete = status == 'complete'
     failed = code is not None and code != 0
     return {
@@ -143,6 +173,9 @@ def closed_document(variant, started, code, status, signals=(), tasks=(), unknow
         'unrecognizedFailedTask': bool(unknown) if complete and failed else False,
         'attempts': 1,
         'retryReason': None,
+        # Observations only (a 5xx label is not proof the outage caused failure).
+        'transferRepositories': sorted(repositories) if complete and failed else [],
+        'transferErrors': sorted(errors) if complete and failed else [],
     }
 
 
@@ -177,12 +210,22 @@ def classify(capture, variant, code):
     if re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', content):
         return closed_document(variant, True, code, 'text_format_refused')
     signals, tasks, unknown = set(), set(), False
+    repositories, errors = set(), set()
     if code != 0:
         for line in content.splitlines():
             line = line.strip()
             for category, pattern in SIGNALS.items():
                 if re.search(pattern, line):
                     signals.add(category)
+            host = TRANSFER_HOST.search(line)
+            if host:
+                repositories.add(REPOSITORY_HOSTS.get((host.group(1) or host.group(2)).lower(), 'other_host'))
+            status = STATUS_CODE.search(line)
+            if status:
+                errors.add(status_label(status.group(1)))
+            for label, pattern in NETWORK_ERRORS.items():
+                if re.search(pattern, line):
+                    errors.add(label)
             match = FAILED_TASK.fullmatch(line)
             if match:
                 candidate = match.group(1) or match.group(2)
@@ -190,7 +233,8 @@ def classify(capture, variant, code):
                     tasks.add(candidate)
                 else:
                     unknown = True
-    return closed_document(variant, True, code, 'complete', signals, tasks, unknown)
+    return closed_document(variant, True, code, 'complete', signals, tasks, unknown,
+                           repositories, errors)
 
 
 def run_compiler(root, variant, launcher=subprocess.Popen):
@@ -267,7 +311,8 @@ def encode_closed(document):
     valid = valid and type(document['attempts']) is int and 1 <= document['attempts'] <= MAX_ATTEMPTS
     valid = valid and (document['retryReason'] is None if document['attempts'] == 1
                        else document['retryReason'] == RETRY_CATEGORY)
-    for key, allowed in (('failureCategories', CATEGORIES),
+    for key, allowed in (('transferRepositories', REPOSITORIES), ('transferErrors', TRANSFER_ERRORS),
+                         ('failureCategories', CATEGORIES),
                          ('failedTasks', TASKS.get(document.get('variant'), frozenset()))):
         values = document.get(key)
         valid = valid and isinstance(values, list) and len(values) <= len(allowed)
@@ -299,6 +344,10 @@ def write_closed(root, document):
 RESULT_LABELS = {'succeeded': 'réussi', 'failed': 'échec', 'unknown': 'inconnu'}
 
 
+def labels(values):
+    return ', '.join('`' + value + '`' for value in values) or 'aucun'
+
+
 def summary_text(document, exit_status, artifact_written):
     """Markdown for the job summary, built only from a schema-checked document
     and the step's final exit status (what is announced is what the step does)."""
@@ -317,6 +366,8 @@ def summary_text(document, exit_status, artifact_written):
         '- Catégories observées (signaux, pas une cause établie) : ' + categories,
         '- Tâches en échec reconnues : ' + tasks,
         '- Tâche en échec hors liste : ' + ('oui' if document['unrecognizedFailedTask'] else 'non'),
+        '- Dépôts nommés par une erreur de téléchargement : ' + labels(document['transferRepositories']),
+        '- Erreurs de transfert observées : ' + labels(document['transferErrors']),
         '- Tentatives : ' + str(document['attempts']),
         '- Diagnostic fermé écrit pour l’artefact : ' + ('oui' if artifact_written else 'non'),
         '- Code de sortie de l’étape : ' + str(exit_status) + (' (vert)' if exit_status == 0 else ' (rouge)'),
@@ -353,7 +404,10 @@ def annotation_text(document, exit_status, artifact_written):
             + ' ; résultat ' + document['assemblyResult']
             + ' ; code Gradle ' + ('inconnu' if code is None else str(code))
             + ' ; statut ' + document['diagnosticStatus']
-            + ' ; catégories observées : ' + categories + artifact
+            + ' ; catégories observées : ' + categories
+            + ' ; dépôts : ' + (','.join(document['transferRepositories']) or 'aucun')
+            + ' ; erreurs de transfert : ' + (','.join(document['transferErrors']) or 'aucune')
+            + artifact
             + ' ; code de sortie ' + str(exit_status) + '\n')
 
 

@@ -147,6 +147,16 @@ réussi et que l'étape sort en 0. Une seconde tentative sans code Gradle
 (`launch_failed`, `collection_failed`) ou un artefact non écrit est annoncé en
 erreur, avec le statut du diagnostic.
 
+Schéma v3 : en cas d'échec, le document ajoute deux listes fermées, lues sur les
+lignes d'erreur de transfert de Gradle. `transferRepositories` indique quel dépôt
+déclaré une erreur de téléchargement a nommé : `google_maven`, `maven_central`,
+`gradle_plugin_portal` (déclaré par les scripts de build des plugins Capacitor),
+`gradle_distribution` ou `other_host`. `transferErrors` donne le type d'erreur :
+`http_5xx`, `http_429`, `http_404`, `http_auth`, `http_other`, `timeout`,
+`connection_reset`, `tls_handshake` ou `dns`. L'hôte, l'URL et les coordonnées
+Maven ne sont jamais écrits, seule l'étiquette l'est. Ce sont des observations,
+pas une cause établie, et elles ne changent pas la règle de reprise.
+
 Les tests structurels ne doivent écrire aucune commande de workflow (`::error`,
 `::warning`, `##[…]`) sur la sortie du job : chacune devenait une annotation sur
 tous les runs. `test_no_workflow_commands.py` relance chaque module Python et
