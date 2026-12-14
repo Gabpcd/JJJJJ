@@ -170,6 +170,53 @@ jobs:
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_SECRET_KEY: ${{ steps.cle.outputs.cle_secrete }}
 
+      - name: Vérifier avant toute migration que les Edge Functions reconnaissent la clé
+        # La santé Stripe du job suivant est le seul appel à une Edge Function fait
+        # avec la clé secrète, et il arrive après la mise en pause des crons : un
+        # refus à ce point les laisserait en pause. La même fonction est donc appelée
+        # ici, avec exactement les mêmes en-têtes, sur la version déjà déployée,
+        # avant `db push`. Elle ne fait que lire (Stripe en GET, base en lecture), et
+        # ses seuls 401 et 403 viennent du contrôle d'accès.
+        #
+        # Seule l'authentification est jugée : 401 ou 403 après deux tentatives arrête
+        # le déploiement, rien n'ayant été touché. Tout autre code (200, 503 d'une
+        # configuration Stripe incomplète ou de Connect fermé, 5xx, absence de
+        # réponse) laisse continuer : la vraie vérification Stripe reste celle d'après
+        # le déploiement. Le corps de la réponse n'est jamais affiché.
+        run: |
+          set -euo pipefail
+          code=000
+
+          for attempt in 1 2; do
+            if ! code=$(curl -sS --connect-timeout 10 --max-time 45 \
+              -o /tmp/edge-key-check.json -w '%{http_code}' \
+              -X POST "$SUPABASE_URL/functions/v1/stripe-config-health" \
+              -H "Authorization: Bearer $SUPABASE_SECRET_KEY" \
+              -H "apikey: $SUPABASE_SECRET_KEY" \
+              -H 'Content-Type: application/json' \
+              --data '{}'); then
+              code=000
+            fi
+
+            case "$code" in
+              401|403) [ "$attempt" = '2' ] || sleep 10 ;;
+              *) break ;;
+            esac
+          done
+
+          case "$code" in
+            401|403)
+              echo "::error::Déploiement arrêté avant toute migration : l'Edge Function stripe-config-health refuse la clé secrète du projet (HTTP $code, deux tentatives). Rien n'a été touché : ni migration, ni fonction, ni cron."
+              exit 1
+              ;;
+            *)
+              echo "::notice::Voie Edge avant migration : aucun refus d'authentification de stripe-config-health (HTTP $code). Seule l'authentification est jugée ici ; la configuration Stripe est vérifiée après le déploiement."
+              ;;
+          esac
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SECRET_KEY: ${{ steps.cle.outputs.cle_secrete }}
+
       - name: Push pending migrations
         # --include-all est requis lorsqu'une PR ajoute une migration dont le
         # timestamp est antérieur à la dernière version déjà appliquée (par

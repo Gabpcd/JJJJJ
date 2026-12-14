@@ -417,7 +417,7 @@ variable du dépôt n'est ajouté.
 |---|---|---|
 | PostgREST, RPC `fn_ops_*` (`deploy-supabase` : contrôle avant migration, pause, sondes, activation) | `apikey` seul | Forme documentée par Supabase, déjà exercée par les jobs du staging (`e2e/staging/comptes.spec.ts`). |
 | Auth, `/auth/v1/admin/users` (préflight Playwright) | `apikey` seul | Idem (`scripts/ci/auth-test-frontend.mjs` sur le staging). |
-| Edge Functions `stripe-config-health` (`deploy-supabase`) et `apns-probe` | `apikey` **et** `Authorization: Bearer`, même clé secrète | Transition, comme `BEARER_DE_SERVICE_EN_TRANSITION` (§ 3.1) : c'est la forme que les fonctions s'envoient entre elles en production ; aucun run du dépôt n'a encore appelé une Edge Function avec la clé en `apikey` seul ; un retour arrière des lots A et B ne lirait que le Bearer ; un refus de la santé Stripe laisserait les crons en pause. Passage à `apikey` seul : une ligne par workflow, à prouver d'abord sur `apns-probe` (manuel, sans effet). |
+| Edge Functions `stripe-config-health` (`deploy-supabase`) et `apns-probe` | `apikey` **et** `Authorization: Bearer`, même clé secrète | Transition, comme `BEARER_DE_SERVICE_EN_TRANSITION` (§ 3.1) : c'est la forme que les fonctions s'envoient entre elles en production ; aucun run du dépôt n'a encore appelé une Edge Function avec la clé en `apikey` seul ; un retour arrière des lots A et B ne lirait que le Bearer ; un refus de la santé Stripe laisserait les crons en pause (d'où le contrôle de la voie Edge avant toute migration, précision 3). Passage à `apikey` seul : la ligne du Bearer de chaque étape, à prouver d'abord sur `apns-probe` (manuel, sans effet). |
 | Clients supabase-js des tests Playwright | défaut de la bibliothèque (`apikey` et Bearer identiques) | Inchangé : c'est ce qu'envoie la bibliothèque, et ce que les Edge Functions envoient déjà en production avec cette même clé (§ 2.2). Le run Playwright de la PR l'exerce sur toute la suite. |
 
 Trois précisions par rapport à l'énoncé du tableau :
@@ -431,20 +431,28 @@ Trois précisions par rapport à l'énoncé du tableau :
 2. **`E2E_ANON_KEY` est retirée dès ce lot**, sans attendre le lot G. Les tests reçoivent la clé
    publishable déjà écrite dans le workflow, égale au repli de `client.ts` (égalité tenue par la
    garde) : une valeur publique, pas de seconde source, pas de résolution de plus.
-3. **Mode d'échec de `deploy-supabase`.** La clé est résolue puis contrôlée en lecture seule (RPC
-   `fn_ops_etat_activation_crons_edge_critiques`, STABLE, `apikey` seul) **avant `db push`** : API de
-   gestion indisponible, clé `default` absente ou clé refusée par PostgREST, le déploiement
-   s'arrête sans migration ni fonction touchée. Elle est redemandée au début du job des fonctions
-   (une valeur masquée ne passe pas d'un job à l'autre) : un échec à ce point laisse les migrations
-   appliquées, les fonctions et les crons intacts, et il suffit de relancer le job. Après la mise
-   en pause des crons, les modes d'échec sont ceux d'avant : crons en pause jusqu'à un run vert.
+3. **Mode d'échec de `deploy-supabase`.** **Avant `db push`**, la clé est résolue puis contrôlée
+   deux fois sans rien écrire : sur PostgREST (RPC `fn_ops_etat_activation_crons_edge_critiques`,
+   STABLE, `apikey` seul) et sur la voie Edge (`stripe-config-health`, avec les en-têtes de la santé
+   Stripe d'après déploiement). Ce second contrôle ne juge que l'authentification : 401 ou 403
+   après deux tentatives arrête le déploiement, tout autre code le laisse continuer, et le corps de
+   la réponse n'est jamais affiché. API de gestion indisponible, clé `default` absente, clé
+   refusée par PostgREST ou par la fonction : le déploiement s'arrête sans migration, fonction ni
+   cron touchés. La clé est redemandée au début du job des fonctions (une valeur masquée ne passe
+   pas d'un job à l'autre) : un échec à ce point laisse les migrations appliquées, les fonctions
+   et les crons intacts, et il suffit de relancer le job. Après la mise en pause des crons, les
+   modes d'échec sont ceux d'avant : crons en pause jusqu'à un run vert. Risque résiduel : la
+   version Edge déployée par ce même run pourrait refuser la clé alors que la précédente
+   l'acceptait ; ce cas relève des tests du code des fonctions, pas de ce contrôle.
 
 **Ce qui est prouvé, ce qui ne l'est pas.** Hors ligne : tests du script (choix, refus, tentatives,
-masque, rien d'imprimé) et gardes des workflows, avec témoins fautifs et légitimes. Sur la PR : le
-run Playwright résout la clé par le script, passe le préflight (administration Auth et RPC
-`fn_ops_etat_activation_crons_edge_critiques` en `apikey` seul) et exécute la suite avec la clé
-secrète. **Non prouvé avant le merge** : `deploy-supabase`, qui ne tourne que sur `main` (en
-particulier `stripe-config-health` appelée avec la clé secrète), et `apns-probe`, manuel.
+masque, rien d'imprimé) et gardes des workflows, avec témoins fautifs et légitimes ; les scripts
+du contrôle de la voie Edge et du préflight Playwright y sont exécutés pour de bon, transport
+remplacé. Sur la PR : le run Playwright résout la clé par le script, passe le préflight
+(administration Auth et RPC `fn_ops_etat_activation_crons_edge_critiques` en `apikey` seul) et
+exécute la suite avec la clé secrète. **Non prouvé avant le merge** : `deploy-supabase`, qui ne
+tourne que sur `main` — `stripe-config-health` y reçoit la clé secrète pour la première fois, par
+le contrôle d'avant migration, donc avant que rien ne soit touché — et `apns-probe`, manuel.
 
 ## 4. Retour arrière
 

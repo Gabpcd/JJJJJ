@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
@@ -421,6 +421,273 @@ const LOT_D = ['deploy-supabase.yml', 'playwright-e2e.yml', 'apns-probe.yml'].ma
 const workflow = nom => LOT_D.find(w => w.nom === nom);
 const run = etape => String(etape.run ?? '');
 
+// ───────────── Bancs d'exécution : vrai shell, transport remplacé ─────────────
+
+const VALEUR_BANC = 'cle-du-banc';
+const AUTRE_VALEUR_BANC = 'valeur-publique-du-banc';
+const CORPS_CANARI = 'CANARI-CORPS-DE-REPONSE';
+const HOTE_BANC = 'https://exemple.invalid';
+
+// Faux `curl` (sh, sans réseau) : note les arguments de chaque appel, écrit un corps canari dans le
+// fichier de `-o`, imprime le code prévu pour l'URL (le dernier se répète) et sort en erreur sur
+// 000, comme curl sans réponse. Une URL sans route prévue reçoit 599.
+const FAUX_CURL = String.raw`#!/bin/sh
+url=''; sortie=''; precedent=''
+for a in "$@"; do
+  if [ "$precedent" = '-o' ]; then sortie=$a; fi
+  case "$a" in http://*|https://*) url=$a ;; esac
+  precedent=$a
+done
+n=$(($(cat "$BANC_DOSSIER/compteur") + 1))
+echo "$n" > "$BANC_DOSSIER/compteur"
+printf '%s\n' "$@" > "$BANC_DOSSIER/appel-$n"
+code=599
+i=0
+while read -r fragment codes; do
+  i=$((i + 1))
+  case "$url" in
+    *"$fragment"*)
+      rang=$(cat "$BANC_DOSSIER/route-$i" 2>/dev/null || echo 0)
+      echo $((rang + 1)) > "$BANC_DOSSIER/route-$i"
+      for c in $codes; do
+        code=$c
+        if [ "$rang" -le 0 ]; then break; fi
+        rang=$((rang - 1))
+      done
+      break
+      ;;
+  esac
+done < "$BANC_DOSSIER/routes"
+if [ -n "$sortie" ] && [ "$sortie" != '/dev/null' ]; then printf '%s' "$BANC_CORPS" > "$sortie"; fi
+printf '%s' "$code"
+[ "$code" != '000' ] || exit 7
+`;
+
+// Les deux faux outils sont écrits une seule fois par exécution du fichier, puis retirés.
+let outilsDuBanc = null;
+function dossierDesOutils() {
+  if (!outilsDuBanc) {
+    outilsDuBanc = mkdtempSync(join(tmpdir(), 'jolene-outils-ci-'));
+    writeFileSync(join(outilsDuBanc, 'curl'), FAUX_CURL, { mode: 0o700 });
+    writeFileSync(join(outilsDuBanc, 'sleep'), '#!/bin/sh\nexit 0\n', { mode: 0o700 });
+    process.on('exit', () => rmSync(outilsDuBanc, { recursive: true, force: true }));
+  }
+  return outilsDuBanc;
+}
+
+/**
+ * Exécute le script d'une étape comme le runner (`bash -e`), sans réseau : `curl` et `sleep` sont
+ * remplacés, l'environnement ne contient que ce que le banc fournit. `routes` associe un fragment
+ * d'URL à la suite des codes HTTP à rendre.
+ */
+function executerEtape(script, { routes, env = {}, fichierReponse } = {}) {
+  const outils = dossierDesOutils();
+  const dossier = mkdtempSync(join(tmpdir(), 'jolene-etape-ci-'));
+  try {
+    writeFileSync(join(dossier, 'compteur'), '0\n');
+    writeFileSync(join(dossier, 'routes'), routes.map(([fragment, codes]) => `${fragment} ${codes.join(' ')}\n`).join(''));
+    const texte = fichierReponse ? script.replaceAll(fichierReponse, join(dossier, 'reponse.json')) : script;
+    const r = spawnSync('bash', ['--noprofile', '--norc', '-e', '-c', texte], {
+      encoding: 'utf8', timeout: 30_000,
+      env: {
+        PATH: `${outils}:${dirname(process.execPath)}:${process.env.PATH}`, TMPDIR: dossier,
+        BANC_DOSSIER: dossier, BANC_CORPS: CORPS_CANARI, ...env,
+      },
+    });
+    const rangDe = nom => Number(nom.slice('appel-'.length));
+    const appels = readdirSync(dossier).filter(nom => /^appel-\d+$/.test(nom)).sort((a, b) => rangDe(a) - rangDe(b))
+      .map((nom) => {
+        const args = readFileSync(join(dossier, nom), 'utf8').split('\n').slice(0, -1);
+        return { url: args.find(arg => /^https?:\/\//.test(arg)) ?? '', args };
+      });
+    return { code: r.status, sortie: `${r.stdout}${r.stderr}`, appels };
+  } finally { rmSync(dossier, { recursive: true, force: true }); }
+}
+
+const enTetesDe = script => [...script.matchAll(/-H (?:"([^"]+)"|'([^']+)')/g)].map(m => m[1] ?? m[2]).sort();
+const enTetesEnvoyes = args => args.filter((_, rang) => args[rang - 1] === '-H').sort();
+
+const ETAPE_CONTROLE_EDGE = 'Vérifier avant toute migration que les Edge Functions reconnaissent la clé';
+const FICHIER_CONTROLE_EDGE = '/tmp/edge-key-check.json';
+const ROUTE_SANTE_STRIPE = '/functions/v1/stripe-config-health';
+// Tout ce qui n'est ni 401 ni 403 : succès, redirection, autres refus du client, pannes, absence de réponse.
+const AUTRES_CODES_DU_CONTROLE_EDGE = ['200', '204', '302', '400', '404', '405', '408', '429', '500', '502', '503', '504', '000'];
+const etapeControleEdge = () => workflow('deploy-supabase.yml').yaml.jobs['deploy-migrations'].steps
+  .find(etape => etape.name === ETAPE_CONTROLE_EDGE);
+const etapeSanteStripe = () => workflow('deploy-supabase.yml').yaml.jobs['deploy-functions'].steps
+  .find(etape => etape.name === 'Vérifier la configuration Stripe production');
+
+/**
+ * Défauts du contrôle de la voie Edge d'avant migration (liste vide : le script tient sa promesse).
+ * Il appelle la fonction de la santé Stripe avec les mêmes en-têtes, n'affiche jamais le corps de
+ * la réponse, n'arrête le déploiement que sur 401 ou 403 confirmés, et laisse passer tout autre code.
+ */
+function defautsDuControleEdge(script, enTetesDeLaSanteStripe) {
+  const defauts = [];
+  if (!/^set -euo pipefail$/m.test(script)) defauts.push('sans set -euo pipefail');
+  if (!script.includes(`-X POST "$SUPABASE_URL${ROUTE_SANTE_STRIPE}"`)) defauts.push('cible inattendue');
+  if (JSON.stringify(enTetesDe(script)) !== JSON.stringify(enTetesDeLaSanteStripe)) {
+    defauts.push('en-têtes différents de ceux de la santé Stripe');
+  }
+  if (script.split(FICHIER_CONTROLE_EDGE).length !== 2 || !script.includes(`-o ${FICHIER_CONTROLE_EDGE} `)) {
+    defauts.push('corps de la réponse relu');
+  }
+  const lancer = codes => executerEtape(script, {
+    routes: [[ROUTE_SANTE_STRIPE, codes]], fichierReponse: FICHIER_CONTROLE_EDGE,
+    env: { SUPABASE_URL: HOTE_BANC, SUPABASE_SECRET_KEY: VALEUR_BANC },
+  });
+  const executions = [];
+  for (const code of ['401', '403']) {
+    const r = lancer([code]);
+    executions.push(r);
+    if (r.code !== 1) defauts.push(`HTTP ${code} : le déploiement n'est pas arrêté`);
+    if (r.appels.length !== 2) defauts.push(`HTTP ${code} : ${r.appels.length} tentative(s) au lieu de deux`);
+    if (!new RegExp(`^::error::.*HTTP ${code}\\b.*Rien n'a été touché`, 'm').test(r.sortie)) {
+      defauts.push(`HTTP ${code} : pas d'erreur nette disant que rien n'a été touché`);
+    }
+  }
+  for (const code of AUTRES_CODES_DU_CONTROLE_EDGE) {
+    const r = lancer([code]);
+    executions.push(r);
+    if (r.code !== 0) defauts.push(`HTTP ${code} : arrêt alors que seule l'authentification est jugée`);
+    if (r.appels.length !== 1) defauts.push(`HTTP ${code} : ${r.appels.length} appels au lieu d'un`);
+    if (!new RegExp(`^::notice::.*HTTP ${code}\\b`, 'm').test(r.sortie)) defauts.push(`HTTP ${code} : pas de notice portant le code`);
+    if (/^::error::/m.test(r.sortie)) defauts.push(`HTTP ${code} : erreur annoncée`);
+  }
+  const passager = lancer(['401', '503']);
+  executions.push(passager);
+  if (passager.code !== 0 || passager.appels.length !== 2) defauts.push('refus passager : la seconde tentative ne décide pas');
+  for (const { sortie, appels } of executions) {
+    if (sortie.includes(CORPS_CANARI)) defauts.push('corps de la réponse affiché');
+    if (sortie.includes(VALEUR_BANC)) defauts.push('clé affichée');
+    for (const { url, args } of appels) {
+      if (url !== `${HOTE_BANC}${ROUTE_SANTE_STRIPE}` || args[args.indexOf('-X') + 1] !== 'POST'
+        || args[args.indexOf('--data') + 1] !== '{}') defauts.push('requête inattendue');
+      const attendus = [`Authorization: Bearer ${VALEUR_BANC}`, 'Content-Type: application/json', `apikey: ${VALEUR_BANC}`];
+      if (JSON.stringify(enTetesEnvoyes(args)) !== JSON.stringify(attendus)) defauts.push('en-têtes envoyés inattendus');
+    }
+  }
+  return [...new Set(defauts)];
+}
+
+const ROUTE_ADMIN_AUTH = '/auth/v1/admin/users';
+const ROUTE_RPC_SERVICE = '/rest/v1/rpc/fn_ops_etat_activation_crons_edge_critiques';
+const ROUTE_CONNEXION = '/auth/v1/token';
+const etapePreflight = () => workflow('playwright-e2e.yml').yaml.jobs['e2e-pr'].steps
+  .find(etape => String(etape.name ?? '').startsWith('Préflight credentials'));
+
+/**
+ * Défauts du préflight Playwright (liste vide : il échoue réellement sur une clé refusée).
+ * Chacun de ses blocs doit arrêter l'étape en erreur, sans appeler la suite, dès que la cible
+ * refuse la clé ou reste indisponible ; rien ne doit rattraper un test du code HTTP.
+ */
+function defautsDuPreflight(script) {
+  const defauts = [];
+  const branches = [...script.matchAll(/^if \[ "\$code" != "200" \]; then\n((?: +.*\n)+)fi(.*)$/gm)];
+  if (branches.length !== 3) defauts.push(`${branches.length} branche(s) d'erreur au lieu de trois`);
+  for (const [, corps, suite] of branches) {
+    if (!/^ +exit 1$/m.test(corps)) defauts.push('branche d\'erreur sans « exit 1 »');
+    if (suite.trim() !== '') defauts.push('branche d\'erreur suivie d\'une commande');
+  }
+  for (const ligne of script.split('\n')) {
+    if (/\|\|\s*(?:true|:)(?:\s|\)|$)/.test(ligne) && !/^\s*(?:-H|-d|--data) /.test(ligne)) {
+      defauts.push('échec rattrapé ailleurs que sur un appel curl');
+    }
+  }
+  const lancer = (admin, rpc, connexion = ['401']) => executerEtape(script, {
+    routes: [[ROUTE_ADMIN_AUTH, admin], [ROUTE_RPC_SERVICE, rpc], [ROUTE_CONNEXION, connexion]],
+    env: {
+      E2E_SUPABASE_URL: HOTE_BANC, SUPABASE_SERVICE_ROLE_KEY: VALEUR_BANC,
+      E2E_PUBLISHABLE_KEY: AUTRE_VALEUR_BANC, E2E_TEST_PASSWORD: AUTRE_VALEUR_BANC,
+    },
+  });
+  const appelsVers = (r, route) => r.appels.filter(appel => appel.url.includes(route)).length;
+  const refus = [
+    ['administration Auth refusée (401)', ['401'], ['200'], 1, 0],
+    ['administration Auth refusée (403)', ['403'], ['200'], 1, 0],
+    ['administration Auth indisponible', ['503'], ['200'], 3, 0],
+    ['RPC de service refusée (401)', ['200'], ['401'], 1, 1],
+    ['RPC de service refusée (403)', ['200'], ['403'], 1, 1],
+    ['RPC de service indisponible', ['200'], ['500'], 1, 3],
+  ];
+  for (const [nom, admin, rpc, appelsAdmin, appelsRpc] of refus) {
+    const r = lancer(admin, rpc);
+    if (r.code !== 1) defauts.push(`${nom} : l'étape ne sort pas en erreur`);
+    if (appelsVers(r, ROUTE_ADMIN_AUTH) !== appelsAdmin || appelsVers(r, ROUTE_RPC_SERVICE) !== appelsRpc
+      || r.appels.length !== appelsAdmin + appelsRpc) defauts.push(`${nom} : le préflight continue après le refus`);
+    if (!/^::error::/m.test(r.sortie)) defauts.push(`${nom} : pas de message d'erreur`);
+    if (r.sortie.includes(VALEUR_BANC)) defauts.push('clé affichée');
+    for (const { url, args } of r.appels) {
+      if (!url.startsWith(HOTE_BANC) || JSON.stringify(enTetesEnvoyes(args).filter(valeur => !/^content-type:/i.test(valeur)))
+        !== JSON.stringify([`apikey: ${VALEUR_BANC}`])) defauts.push('clé envoyée ailleurs que dans apikey seul');
+    }
+  }
+  // Témoin du banc : une clé acceptée par les deux cibles mène bien à la connexion du compte de test.
+  const acceptee = lancer(['200'], ['200'], ['401']);
+  if (appelsVers(acceptee, ROUTE_CONNEXION) !== 1) defauts.push('clé acceptée : la connexion du compte de test n\'est pas tentée');
+  if (acceptee.code !== 1) defauts.push('connexion du compte de test refusée : l\'étape ne sort pas en erreur');
+  return [...new Set(defauts)];
+}
+
+/** Remplace une occurrence unique ; échoue si le témoin ne s'applique plus au script réel. */
+function mutation(texte, avant, apres) {
+  assert.equal(texte.split(avant).length, 2, `témoin : fragment absent ou répété (${JSON.stringify(avant.slice(0, 40))})`);
+  return texte.replace(avant, () => apres);
+}
+
+test('contrôle de la voie Edge avant migration : témoins fautifs reconnus, témoins légitimes admis', () => {
+  const script = run(etapeControleEdge());
+  const enTetes = enTetesDe(run(etapeSanteStripe()));
+  assert.deepEqual(enTetes, ['Authorization: Bearer $SUPABASE_SECRET_KEY', 'Content-Type: application/json', 'apikey: $SUPABASE_SECRET_KEY']);
+  const fautifs = {
+    'échec sur tout code qui ne commence pas par 2': [
+      mutation(script, '401|403)\n    echo "::error::', '[!2]*)\n    echo "::error::'), /HTTP 503 : arrêt/],
+    'succès annoncé sur un refus (exit 0)': [mutation(script, '    exit 1\n', '    exit 0\n'), /HTTP 401 : le déploiement n'est pas arrêté/],
+    'refus toléré (true à la place de exit 1)': [mutation(script, '    exit 1\n', '    true\n'), /HTTP 403 : le déploiement n'est pas arrêté/],
+    'échec étendu à un autre code (429)': [mutation(script, '401|403)\n    echo "::error::', '401|403|429)\n    echo "::error::'), /HTTP 429 : arrêt/],
+    'refus jugé sur une seule tentative': [
+      mutation(script, `401|403) [ "$attempt" = '2' ] || sleep 10 ;;`, '401|403) break ;;'), /tentative\(s\) au lieu de deux/],
+    'corps de la réponse affiché': [`${script}\ncat ${FICHIER_CONTROLE_EDGE}\n`, /corps de la réponse (?:relu|affiché)/],
+    'Bearer de transition oublié': [
+      mutation(script, '  -H "Authorization: Bearer $SUPABASE_SECRET_KEY" \\\n', ''), /en-têtes différents de ceux de la santé Stripe/],
+    'clé affichée': [mutation(script, 'code=000\n\nfor', 'code=000\necho "clé : $SUPABASE_SECRET_KEY"\n\nfor'), /clé affichée/],
+  };
+  for (const [nom, [fautif, motif]] of Object.entries(fautifs)) {
+    assert.ok(defautsDuControleEdge(fautif, enTetes).some(defaut => motif.test(defaut)), nom);
+  }
+  // Légitimes : le script réel, et une variante qui ne change que l'attente et un libellé.
+  assert.deepEqual(defautsDuControleEdge(script, enTetes), []);
+  const variante = mutation(mutation(script, 'sleep 10', 'sleep 20'), 'Voie Edge avant migration : ', 'Voie Edge : ');
+  assert.deepEqual(defautsDuControleEdge(variante, enTetes), []);
+});
+
+test('préflight Playwright : témoins fautifs reconnus (échec neutralisé, toléré ou partiel), témoins légitimes admis', () => {
+  const script = run(etapePreflight());
+  const apresAuth = 'fi\necho "clé secrète OK (admin GoTrue';
+  const apresRpc = 'fi\necho "clé secrète OK (RPC PostgREST';
+  const fautifs = {
+    'bloc Auth neutralisé (true à la place de exit 1)': [
+      mutation(script, `  exit 1\n${apresAuth}`, `  true\n${apresAuth}`), /administration Auth refusée \(401\) : le préflight continue/],
+    'bloc RPC neutralisé (true à la place de exit 1)': [
+      mutation(script, `  exit 1\n${apresRpc}`, `  true\n${apresRpc}`), /RPC de service refusée \(401\) : le préflight continue/],
+    'bloc Auth : succès annoncé sur un refus (exit 0)': [
+      mutation(script, `  exit 1\n${apresAuth}`, `  exit 0\n${apresAuth}`), /administration Auth refusée \(403\) : l'étape ne sort pas en erreur/],
+    'bloc RPC : seul le 401 arrête': [
+      mutation(script, `if [ "$code" != "200" ]; then\n  echo "::error::La clé secrète résolue n'ouvre pas le rôle de service`,
+        `if [ "$code" = "401" ]; then\n  echo "::error::La clé secrète résolue n'ouvre pas le rôle de service`),
+      /RPC de service refusée \(403\) : le préflight continue/],
+    'branche d’erreur suivie de || true': [mutation(script, apresRpc, `fi || true\necho "clé secrète OK (RPC PostgREST`), /branche d'erreur suivie d'une commande/],
+    'test du code rattrapé par || true': [
+      mutation(script, `${apresAuth}`, `fi\n[ "$code" = "200" ] || true\necho "clé secrète OK (admin GoTrue`), /échec rattrapé ailleurs que sur un appel curl/],
+  };
+  for (const [nom, [fautif, motif]] of Object.entries(fautifs)) {
+    assert.ok(defautsDuPreflight(fautif).some(defaut => motif.test(defaut)), nom);
+  }
+  // Légitimes : le script réel, et une variante qui ne change qu'un libellé de succès.
+  assert.deepEqual(defautsDuPreflight(script), []);
+  assert.deepEqual(defautsDuPreflight(mutation(script, 'clé secrète OK (admin GoTrue 200, apikey seul)', 'administration Auth ouverte')), []);
+});
+
 test('dans les trois workflows, la clé résolue ne sert qu’en en-tête de curl, sans trace du shell ni autre sortie', () => {
   for (const { nom, texte, etapes } of LOT_D) {
     assert.deepEqual(transmissionsHorsVariable(texte), [], nom);
@@ -463,8 +730,8 @@ test('forme des en-têtes par cible : apikey seul pour PostgREST et Auth, apikey
   }
   // deploy-supabase : contrôle avant migration, pause, sondes et activation ; Playwright : préflight.
   assert.equal(rest, 4);
-  // deploy-supabase : santé Stripe ; apns-probe : sonde.
-  assert.equal(edge, 2);
+  // deploy-supabase : contrôle de la voie Edge avant migration et santé Stripe ; apns-probe : sonde.
+  assert.equal(edge, 3);
 });
 
 test('deploy-supabase : la clé est résolue et contrôlée avant toute migration, puis redemandée avant la pause des crons', () => {
@@ -486,13 +753,23 @@ test('deploy-supabase : la clé est résolue et contrôlée avant toute migratio
   const rang = nom => migrations.findIndex(etape => etape.name === nom);
   const cle = migrations.findIndex(etape => etape.id === 'cle');
   const controle = rang('Vérifier avant toute migration que la clé ouvre le rôle de service');
+  const controleEdge = rang(ETAPE_CONTROLE_EDGE);
   const push = migrations.findIndex(etape => run(etape).includes('supabase db push'));
-  assert.ok(cle >= 0 && cle < controle && controle < push, 'résolution, contrôle, puis seulement les migrations');
+  assert.ok(cle >= 0 && cle < controle && controle < controleEdge && controleEdge < push,
+    'résolution, contrôle PostgREST, contrôle de la voie Edge, puis seulement les migrations');
   assert.equal(migrations.filter(etape => run(etape).includes('supabase db push')).length, 1);
+  assert.equal(yaml.jobs['deploy-migrations']['continue-on-error'], undefined);
   for (const etape of migrations.slice(0, push)) {
     assert.equal(etape['continue-on-error'], undefined, 'aucun échec toléré avant les migrations');
     assert.equal(etape.if, undefined);
+    assert.equal(etape.shell, undefined);
   }
+  // Voie Edge : la fonction de la santé Stripe, avec ses en-têtes, avant toute migration et avant
+  // la mise en pause des crons ; seule l'authentification y est jugée (banc d'exécution plus bas).
+  assert.deepEqual(migrations[controleEdge].env, {
+    SUPABASE_URL: '${{ secrets.SUPABASE_URL }}', SUPABASE_SECRET_KEY: '${{ steps.cle.outputs.cle_secrete }}',
+  });
+  assert.deepEqual(defautsDuControleEdge(run(migrations[controleEdge]), enTetesDe(run(etapeSanteStripe()))), []);
   const script = run(migrations[controle]);
   assert.match(script, /^set -euo pipefail$/m);
   assert.ok(script.includes('"$SUPABASE_URL/rest/v1/rpc/fn_ops_etat_activation_crons_edge_critiques"'));
@@ -541,9 +818,15 @@ test('playwright-e2e : clé secrète résolue avant les tests, clé publishable 
   }
   assert.equal(variablesAnon, 7);
   // Le préflight de la PR exerce, avant le merge, la forme que deploy-supabase n'exercera qu'après.
-  const preflight = yaml.jobs['e2e-pr'].steps.find(etape => String(etape.name ?? '').startsWith('Préflight credentials'));
+  const preflight = etapePreflight();
   assert.ok(run(preflight).includes('"$E2E_SUPABASE_URL/auth/v1/admin/users?per_page=1"'));
   assert.ok(run(preflight).includes('"$E2E_SUPABASE_URL/rest/v1/rpc/fn_ops_etat_activation_crons_edge_critiques"'));
+  // Il échoue réellement sur une clé refusée, et rien ne tolère cet échec (banc d'exécution plus bas).
+  const etapesPr = yaml.jobs['e2e-pr'].steps;
+  assert.ok(etapesPr.indexOf(preflight) < etapesPr.findIndex(etape => /run-playwright-public\.mjs|playwright test/.test(run(etape))));
+  assert.equal(yaml.jobs['e2e-pr']['continue-on-error'], undefined);
+  for (const cleInterdite of ['if', 'continue-on-error', 'shell']) assert.equal(preflight[cleInterdite], undefined, cleInterdite);
+  assert.deepEqual(defautsDuPreflight(run(preflight)), []);
 });
 
 test('apns-probe : le dépôt est extrait avant la résolution, et la clé ne va qu’à l’étape de sonde', () => {
