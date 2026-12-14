@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import { writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { FIXTURES, preflightAllFixtures, requireFixturePassword } from '../lib/playwright-fixtures.mjs';
+import { choisirClesSupabase } from './cles-api-supabase.mjs';
 
 const PROJECT = 'flripxtsyegjshnhzjkz';
 const CONFIRMATION = 'ROTATE_ONLY_PLAYWRIGHT_FIXTURES';
@@ -87,13 +88,13 @@ async function main() {
     if (!response.ok) throw new Error('MANAGEMENT_FAILED');
     return response.json();
   };
-  const keys = await management('api-keys?reveal=true');
-  const key = Array.isArray(keys) && (keys.find((k) => k.name === 'service_role' && k.api_key)
-    || keys.find((k) => k.type === 'secret' && !k.disabled && k.api_key));
-  if (!key) throw new Error('MAINTENANCE_KEY_UNAVAILABLE');
+  // Project secret key named `default` only (active, unique, sb_secret_ format): a
+  // legacy `service_role` key is never selected (docs/MIGRATION_CLES_API_SUPABASE.md, lot D).
+  const secretKey = choisirClesSupabase(await management('api-keys?reveal=true')).secret;
+  if (!secretKey) throw new Error('MAINTENANCE_KEY_UNAVAILABLE');
   // Value exists only in memory; never exported to GITHUB_ENV or artifacts.
   const { createClient } = await import('@supabase/supabase-js');
-  const admin = createClient(`https://${PROJECT}.supabase.co`, key.api_key, {
+  const admin = createClient(`https://${PROJECT}.supabase.co`, secretKey, {
     auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
     global: { fetch: closedTransport(fetch) },
   });

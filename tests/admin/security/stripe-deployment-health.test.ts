@@ -36,7 +36,7 @@ process.stdout.write(process.env.FAKE_CODE);
     const result = spawnSync('bash', ['-c', step.run!.replaceAll('/tmp/stripe-health.json', join(dir, 'response.json'))], {
       encoding: 'utf8', timeout: 5_000,
       env: { ...process.env, PATH: `${dir}:${process.env.PATH}`, SUPABASE_URL: 'https://example.invalid',
-        SUPABASE_SERVICE_ROLE_KEY: 'service-fixture', FAKE_CAPTURE: capture, FAKE_CODE: code,
+        SUPABASE_SECRET_KEY: 'service-fixture', FAKE_CAPTURE: capture, FAKE_CODE: code,
         FAKE_BODY: raw ? String(body) : JSON.stringify(body) },
     });
     return { status: result.status, output: result.stdout + result.stderr,
@@ -59,6 +59,21 @@ describe('déploiement Stripe sans ouverture implicite de Connect', () => {
     const args = r.requests[0]; expect(args).toContain('https://example.invalid/functions/v1/stripe-config-health');
     expect(args[args.indexOf('--data') + 1]).toBe('{}');
     expect(args[args.indexOf('-X') + 1]).toBe('POST');
+    // Lot D des clés d'API : la clé secrète résolue par le job part dans `apikey` ; un
+    // Bearer, s'il est envoyé, répète cette clé et rien d'autre.
+    const enTetes = args.filter((_, index) => args[index - 1] === '-H');
+    expect(enTetes).toContain('apikey: service-fixture');
+    expect(enTetes.filter(valeur => /^authorization:/i.test(valeur))
+      .every(valeur => valeur === 'Authorization: Bearer service-fixture')).toBe(true);
+  });
+  it('reçoit la clé de l’étape de résolution du job, jamais d’un secret GitHub', () => {
+    const etape = step as Step & { env?: Record<string, string> };
+    expect(etape.env?.SUPABASE_SECRET_KEY).toBe('${{ steps.cle.outputs.cle_secrete }}');
+    expect(Object.keys(etape.env ?? {}).sort()).toEqual(['SUPABASE_SECRET_KEY', 'SUPABASE_URL']);
+    const resolution = steps.findIndex(candidate => (candidate as { id?: string }).id === 'cle');
+    expect(resolution).toBeGreaterThanOrEqual(0);
+    expect(resolution).toBeLessThan(steps.indexOf(step));
+    expect(steps[resolution].run).toBe('node scripts/ci/resoudre-cle-secrete-supabase.mjs --output cle_secrete');
   });
   it('accepte 200 uniquement lorsque Connect est effectivement ouvert', () => {
     const r = runHealth({ ...complete, connect_release_open: true, production_ready: true }, '200');

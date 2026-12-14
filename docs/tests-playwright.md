@@ -138,9 +138,10 @@ npx playwright show-report
 # URL cible des tests (par défaut http://localhost:5173 = Vite dev)
 PLAYWRIGHT_BASE_URL=http://localhost:5173
 
-# Pour tests qui appellent la DB (cleanup, seed) — service_role key
+# Pour tests qui appellent la DB (cleanup, seed) — clé secrète du projet (sb_secret_…),
+# sous le nom historique de la variable ; plus de clé legacy (docs/MIGRATION_CLES_API_SUPABASE.md)
 SUPABASE_URL=https://flripxtsyegjshnhzjkz.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=eyJ...
+SUPABASE_SERVICE_ROLE_KEY=sb_secret_...
 
 # Pour login compte test fixe (playwright-soignant@jolene.app)
 PLAYWRIGHT_TEST_PASSWORD=<secret privé PLAYWRIGHT_FIXTURE_PASSWORD, 64 caractères hexadécimaux>
@@ -322,7 +323,8 @@ Settings → Secrets and variables → Actions :
 - `VITE_SUPABASE_URL`
 - `VITE_SUPABASE_PUBLISHABLE_KEY`
 - `SUPABASE_URL`
-- `SUPABASE_SERVICE_ROLE_KEY`
+- `SUPABASE_ACCESS_TOKEN` (la clé secrète du projet est résolue par l'API de gestion à chaque
+  run ; aucun secret GitHub ne porte plus de clé de service)
 - `PLAYWRIGHT_TEST_PASSWORD`
 
 ### Artifacts

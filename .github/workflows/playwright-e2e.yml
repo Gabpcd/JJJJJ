@@ -37,12 +37,15 @@ permissions:
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
   # URL et clés client publiques ; les identifiants des fixtures restent privés.
-  # La clé service_role est résolue via SUPABASE_ACCESS_TOKEN.
+  # La clé secrète du projet (rôle de service) est résolue par l'API de gestion avec
+  # SUPABASE_ACCESS_TOKEN (scripts/ci/resoudre-cle-secrete-supabase.mjs) : plus de
+  # clé legacy, plus de secret GitHub de service (docs/MIGRATION_CLES_API_SUPABASE.md, lot D).
   E2E_SUPABASE_URL: 'https://flripxtsyegjshnhzjkz.supabase.co'
+  # Clé publishable de production : publique par construction, la même que le repli de
+  # src/integrations/supabase/client.ts (égalité tenue par tests/node/cle-secrete-ci.node.mjs).
+  # Elle sert aussi de SUPABASE_ANON_KEY aux tests : verify-rpps reconnaît l'appel public
+  # à cette clé, et le JWT `anon` legacy n'est plus écrit ici.
   E2E_PUBLISHABLE_KEY: 'sb_publishable_wrR-KGZqiovTPBym6mjXPw_V8l4ae-C'
-  # Clé anon legacy (publique, présente dans tout bundle client historique) :
-  # verify-rpps compare le Bearer à SUPABASE_ANON_KEY pour exempter de captcha.
-  E2E_ANON_KEY: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImZscmlweHRzeWVnanNobmh6amt6Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzMyMTk2OTYsImV4cCI6MjA4ODc5NTY5Nn0.ywor0oGht7aYi8J1YwNRo_rfmJtQ6GBodmCp1kAB3UY'
   SUPABASE_PROJECT_REF: 'flripxtsyegjshnhzjkz'
 
 jobs:
@@ -252,51 +255,55 @@ jobs:
         run: npm ci
       - name: Vérifier le secret privé des fixtures
         run: node scripts/ci/check-playwright-fixture-secret.mjs
-      - name: Résoudre la clé service_role (Management API — autonome)
-        # Le secret GitHub SUPABASE_SERVICE_ROLE_KEY contenait la clé anon
-        # (79 tests backend en échec, « permission denied for table … »).
-        # Plutôt que de dépendre d'un secret manuel désynchronisable, on
-        # demande la vraie clé à l'API Management avec SUPABASE_ACCESS_TOKEN
-        # (token déjà utilisé par deploy-supabase, donc valide). La clé est
-        # masquée des logs puis injectée via GITHUB_ENV pour les steps suivants.
+      - name: Résoudre la clé secrète du projet (API de gestion)
+        # Clé secrète « default » du projet, jamais une clé legacy et jamais un secret
+        # GitHub : la règle de choix est celle de scripts/ci/cles-api-supabase.mjs. Le
+        # script la masque puis l'écrit dans GITHUB_ENV sous le nom que lisent les
+        # tests (SUPABASE_SERVICE_ROLE_KEY). Sans clé établie (API de gestion
+        # indisponible après quatre tentatives, clé « default » absente), le job
+        # s'arrête ici : il n'existe plus de repli.
         env:
-          SB_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          FALLBACK_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: |
-          set -e
-          RESP=$(curl -s --max-time 20 \
-            "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/api-keys?reveal=true" \
-            -H "Authorization: Bearer $SB_ACCESS_TOKEN" || true)
-          KEY=$(printf '%s' "$RESP" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const a=JSON.parse(d);const k=a.find(x=>x.name==="service_role"&&x.api_key)||a.find(x=>x.type==="secret"&&!x.disabled&&x.api_key);process.stdout.write(k&&k.api_key?k.api_key:"")}catch(e){}})')
-          if [ -n "$KEY" ]; then
-            echo "::add-mask::$KEY"
-            echo "SUPABASE_SERVICE_ROLE_KEY=$KEY" >> "$GITHUB_ENV"
-            echo "Clé service_role résolue via Management API ✓"
-          else
-            echo "::warning::Management API injoignable — fallback sur le secret GitHub SUPABASE_SERVICE_ROLE_KEY"
-            echo "SUPABASE_SERVICE_ROLE_KEY=$FALLBACK_KEY" >> "$GITHUB_ENV"
-          fi
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/ci/resoudre-cle-secrete-supabase.mjs --env SUPABASE_SERVICE_ROLE_KEY
       - name: Préflight credentials (échec immédiat si credential invalide)
         run: |
           set -e
           echo "::add-mask::$E2E_TEST_PASSWORD"
-          # 1) La clé résolue doit être un VRAI service_role : seul lui passe
-          # l'endpoint admin GoTrue (une clé anon répond 401/403 ici alors
-          # qu'elle répond 200 sur le REST public).
+          # 1) La clé résolue doit ouvrir le rôle de service : seul lui passe
+          # l'endpoint admin GoTrue (une clé publique répond 401/403 ici alors
+          # qu'elle répond 200 sur le REST public). Clé secrète (sb_secret_, pas
+          # un JWT) : elle va dans `apikey` seul.
           code=000
           for tentative in 1 2 3; do
             code=$(curl -s --max-time 45 -o /dev/null -w '%{http_code}' \
               "$E2E_SUPABASE_URL/auth/v1/admin/users?per_page=1" \
-              -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
-              -H "Authorization: Bearer $SUPABASE_SERVICE_ROLE_KEY" || true)
+              -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" || true)
             [ "$code" = "200" ] && break
             case "$code" in 429|5??|000) sleep $((tentative * 3));; *) break;; esac
           done
           if [ "$code" != "200" ]; then
-            echo "::error::La clé service_role résolue est invalide (admin GoTrue → HTTP $code). Vérifier SUPABASE_ACCESS_TOKEN (Dashboard → Account → Access Tokens) ou le secret SUPABASE_SERVICE_ROLE_KEY de fallback."
+            echo "::error::La clé secrète résolue n'ouvre pas l'administration Auth (admin GoTrue → HTTP $code). Vérifier la clé secrète « default » du projet (Settings → API Keys) et SUPABASE_ACCESS_TOKEN (Dashboard → Account → Access Tokens)."
             exit 1
           fi
-          echo "service_role OK (admin GoTrue 200)"
+          echo "clé secrète OK (admin GoTrue 200, apikey seul)"
+          # 1 bis) Même cible et même forme que deploy-supabase.yml, qui ne tourne
+          # qu'après le merge : RPC PostgREST réservée à service_role, clé secrète
+          # dans `apikey` seul. Fonction STABLE, lecture seule : seul le droit
+          # d'appel est contrôlé, pas l'état des crons.
+          code=000
+          for tentative in 1 2 3; do
+            code=$(curl -s --max-time 45 -o /dev/null -w '%{http_code}' \
+              -X POST "$E2E_SUPABASE_URL/rest/v1/rpc/fn_ops_etat_activation_crons_edge_critiques" \
+              -H "apikey: $SUPABASE_SERVICE_ROLE_KEY" \
+              -H "Content-Type: application/json" --data '{}' || true)
+            [ "$code" = "200" ] && break
+            case "$code" in 429|5??|000) sleep $((tentative * 3));; *) break;; esac
+          done
+          if [ "$code" != "200" ]; then
+            echo "::error::La clé secrète résolue n'ouvre pas le rôle de service sur PostgREST par l'en-tête apikey (RPC réservée à service_role → HTTP $code)."
+            exit 1
+          fi
+          echo "clé secrète OK (RPC PostgREST réservée à service_role 200, apikey seul)"
           # 2) Login compte test (publishable key + secret privé dédié)
           auth_response=$(mktemp)
           trap 'rm -f "$auth_response"' EXIT
@@ -349,13 +356,13 @@ jobs:
           PLAYWRIGHT_BASE_URL: http://localhost:8080
           SUPABASE_URL: ${{ env.E2E_SUPABASE_URL }}
           SUPABASE_PUBLISHABLE_KEY: ${{ env.E2E_PUBLISHABLE_KEY }}
-          SUPABASE_ANON_KEY: ${{ env.E2E_ANON_KEY }}
+          SUPABASE_ANON_KEY: ${{ env.E2E_PUBLISHABLE_KEY }}
           PLAYWRIGHT_TEST_PASSWORD: ${{ env.E2E_TEST_PASSWORD }}
           CI: 'true'
       - name: Run Playwright tests (chromium)
         id: playwright-tests
-        # SUPABASE_SERVICE_ROLE_KEY arrive via GITHUB_ENV (step « Résoudre la
-        # clé ») — ne PAS la remapper ici depuis secrets (valeur fausse).
+        # SUPABASE_SERVICE_ROLE_KEY arrive par GITHUB_ENV (étape « Résoudre la clé
+        # secrète du projet ») : ne pas la redéfinir ici, aucun secret GitHub ne la porte.
         # Déjà exécuté ci-dessus avec le moteur/viewport réellement utilisés
         # sur iPad ; ne pas le rejouer en fin de suite sous Chromium.
         run: node scripts/ci/run-playwright-public.mjs --phase chromium -- test --project=chromium --grep-invert='release review — reprise de session iPad'
@@ -363,7 +370,7 @@ jobs:
           PLAYWRIGHT_BASE_URL: http://localhost:8080
           SUPABASE_URL: ${{ env.E2E_SUPABASE_URL }}
           SUPABASE_PUBLISHABLE_KEY: ${{ env.E2E_PUBLISHABLE_KEY }}
-          SUPABASE_ANON_KEY: ${{ env.E2E_ANON_KEY }}
+          SUPABASE_ANON_KEY: ${{ env.E2E_PUBLISHABLE_KEY }}
           PLAYWRIGHT_TEST_PASSWORD: ${{ env.E2E_TEST_PASSWORD }}
           CI: 'true'
       - name: Gate mobile Série C (iPhone WebKit + Pixel Android)
@@ -384,7 +391,7 @@ jobs:
           PLAYWRIGHT_BASE_URL: http://localhost:8080
           SUPABASE_URL: ${{ env.E2E_SUPABASE_URL }}
           SUPABASE_PUBLISHABLE_KEY: ${{ env.E2E_PUBLISHABLE_KEY }}
-          SUPABASE_ANON_KEY: ${{ env.E2E_ANON_KEY }}
+          SUPABASE_ANON_KEY: ${{ env.E2E_PUBLISHABLE_KEY }}
           PLAYWRIGHT_TEST_PASSWORD: ${{ env.E2E_TEST_PASSWORD }}
           CI: 'true'
       - name: Diagnostic a11y si échec (résumé sans données de page)
@@ -394,7 +401,7 @@ jobs:
           PLAYWRIGHT_BASE_URL: http://localhost:8080
           SUPABASE_URL: ${{ env.E2E_SUPABASE_URL }}
           SUPABASE_PUBLISHABLE_KEY: ${{ env.E2E_PUBLISHABLE_KEY }}
-          SUPABASE_ANON_KEY: ${{ env.E2E_ANON_KEY }}
+          SUPABASE_ANON_KEY: ${{ env.E2E_PUBLISHABLE_KEY }}
           PLAYWRIGHT_TEST_PASSWORD: ${{ env.E2E_TEST_PASSWORD }}
           CI: 'true'
       - name: Résumé public sans sessions ni contenu de page
@@ -458,26 +465,16 @@ jobs:
         run: npm ci
       - name: Vérifier le secret privé des fixtures
         run: node scripts/ci/check-playwright-fixture-secret.mjs
-      - name: Résoudre la clé service_role (Management API — autonome)
-        # Même mécanique que le job PR : la vraie clé service_role est
-        # récupérée via l'API Management (le secret GitHub homonyme est faux).
+      - name: Résoudre la clé secrète du projet (API de gestion)
+        # Clé secrète « default » du projet, jamais une clé legacy et jamais un secret
+        # GitHub : la règle de choix est celle de scripts/ci/cles-api-supabase.mjs. Le
+        # script la masque puis l'écrit dans GITHUB_ENV sous le nom que lisent les
+        # tests (SUPABASE_SERVICE_ROLE_KEY). Sans clé établie (API de gestion
+        # indisponible après quatre tentatives, clé « default » absente), le job
+        # s'arrête ici : il n'existe plus de repli.
         env:
-          SB_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          FALLBACK_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: |
-          set -e
-          RESP=$(curl -s --max-time 20 \
-            "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/api-keys?reveal=true" \
-            -H "Authorization: Bearer $SB_ACCESS_TOKEN" || true)
-          KEY=$(printf '%s' "$RESP" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const a=JSON.parse(d);const k=a.find(x=>x.name==="service_role"&&x.api_key)||a.find(x=>x.type==="secret"&&!x.disabled&&x.api_key);process.stdout.write(k&&k.api_key?k.api_key:"")}catch(e){}})')
-          if [ -n "$KEY" ]; then
-            echo "::add-mask::$KEY"
-            echo "SUPABASE_SERVICE_ROLE_KEY=$KEY" >> "$GITHUB_ENV"
-            echo "Clé service_role résolue via Management API ✓"
-          else
-            echo "::warning::Management API injoignable — fallback sur le secret GitHub SUPABASE_SERVICE_ROLE_KEY"
-            echo "SUPABASE_SERVICE_ROLE_KEY=$FALLBACK_KEY" >> "$GITHUB_ENV"
-          fi
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/ci/resoudre-cle-secrete-supabase.mjs --env SUPABASE_SERVICE_ROLE_KEY
       - name: Résoudre le secret admin E2E valide
         env:
           PLAYWRIGHT_ADMIN_EMAIL_PRIMARY: ${{ secrets.PLAYWRIGHT_ADMIN_EMAIL }}
@@ -499,19 +496,19 @@ jobs:
           PLAYWRIGHT_BASE_URL: http://localhost:8080
           SUPABASE_URL: ${{ env.E2E_SUPABASE_URL }}
           SUPABASE_PUBLISHABLE_KEY: ${{ env.E2E_PUBLISHABLE_KEY }}
-          SUPABASE_ANON_KEY: ${{ env.E2E_ANON_KEY }}
+          SUPABASE_ANON_KEY: ${{ env.E2E_PUBLISHABLE_KEY }}
           PLAYWRIGHT_TEST_PASSWORD: ${{ env.E2E_TEST_PASSWORD }}
           CI: 'true'
       - name: Run Playwright tests (${{ matrix.project }})
-        # SUPABASE_SERVICE_ROLE_KEY arrive via GITHUB_ENV (step « Résoudre la
-        # clé ») — ne PAS la remapper ici depuis secrets (valeur fausse).
+        # SUPABASE_SERVICE_ROLE_KEY arrive par GITHUB_ENV (étape « Résoudre la clé
+        # secrète du projet ») : ne pas la redéfinir ici, aucun secret GitHub ne la porte.
         # Le contrôle iPad ci-dessus est volontairement isolé et prioritaire.
         run: node scripts/ci/run-playwright-public.mjs --phase chromium -- test --project=${{ matrix.project }} --grep-invert='release review — reprise de session iPad'
         env:
           PLAYWRIGHT_BASE_URL: http://localhost:8080
           SUPABASE_URL: ${{ env.E2E_SUPABASE_URL }}
           SUPABASE_PUBLISHABLE_KEY: ${{ env.E2E_PUBLISHABLE_KEY }}
-          SUPABASE_ANON_KEY: ${{ env.E2E_ANON_KEY }}
+          SUPABASE_ANON_KEY: ${{ env.E2E_PUBLISHABLE_KEY }}
           PLAYWRIGHT_TEST_PASSWORD: ${{ env.E2E_TEST_PASSWORD }}
           CI: 'true'
       - name: Gate mobile Série C (iPhone WebKit + Pixel Android)
@@ -528,7 +525,7 @@ jobs:
           PLAYWRIGHT_BASE_URL: http://localhost:8080
           SUPABASE_URL: ${{ env.E2E_SUPABASE_URL }}
           SUPABASE_PUBLISHABLE_KEY: ${{ env.E2E_PUBLISHABLE_KEY }}
-          SUPABASE_ANON_KEY: ${{ env.E2E_ANON_KEY }}
+          SUPABASE_ANON_KEY: ${{ env.E2E_PUBLISHABLE_KEY }}
           PLAYWRIGHT_TEST_PASSWORD: ${{ env.E2E_TEST_PASSWORD }}
           CI: 'true'
       - name: Résumé public sans sessions ni contenu de page
