@@ -118,6 +118,9 @@ jobs:
       - name: Clés du runtime Edge — helper, appel de service et gardes (lots A et B), sans réseau
         run: node --test tests/node/cles-supabase-edge.node.mjs
 
+      - name: Clés d'API, lot C — appels Base → Edge avec apikey et Bearer, inventaire et définitions d'avant, sans base
+        run: node --test tests/node/cles-api-lot-c.node.mjs
+
       - name: Gardes du témoin seed Connect sans réseau
         run: node --test tests/node/connect-test-fixture-rollback.node.mjs
 
@@ -1138,6 +1141,19 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE rupture_contrat_signe_banc'
           PGDATABASE=rupture_contrat_signe_banc node --test tests/postgres/rupture-contrat-signe.pg17.mjs
+      - name: Dump de schéma épinglé, antérieur au lot C des clés API
+        # Re-baseline du 13/12/2026 (#1243), dump de main au 14/12/2026, avant 20261214090000
+        # (tests/postgres/schema-avant-migration.mjs, DUMP_AVANT_LOT_C_CLES_API).
+        run: git fetch --no-tags --depth=1 origin ebba277b595eb13d3acc616fee996220cbdd3ede
+      - name: Clés d'API, lot C — en-têtes des appels Base → Edge relus avant puis après la migration (base dédiée)
+        # Simulés par le banc : net.http_post (enregistre les en-têtes), le Vault (valeur factice) et pg_cron. Avant :
+        # Authorization seul. Puis 20261214090000 telle quelle : 24 corps attendus, attributs, droits et déclencheurs
+        # inchangés, inventaire SECURITY DEFINER à jour, rejeu sans effet ; jobs intacts sans pg_cron, sinon seule la
+        # commande change (planification et état actif ou inactif conservés) ; 40 expressions d'en-têtes évaluées et
+        # 11 appels de bout en bout avec apikey et Bearer ; recalage de la suite canvas ; retour arrière.
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE cles_api_lot_c_banc'
+          PGDATABASE=cles_api_lot_c_banc node --test tests/postgres/cles-api-lot-c.pg17.mjs
       - name: Alignement staging — résolution des alias du catalogue
         run: node --test tests/postgres/align-staging-catalogue.pg17.mjs
       - name: Factures — émission atomique et reprise email PostgreSQL 17 isolé
