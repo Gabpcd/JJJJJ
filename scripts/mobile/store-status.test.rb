@@ -103,6 +103,8 @@ module StoreStatusTest
         end
         assert(version.call('ACTIVE', 2) == '| iOS | 1.0.6 | aucun | READY_FOR_SALE | ACTIVE, jour 2 sur 7 |', 'active rollout shows its day')
         assert(version.call('PAUSED', 3) == '| iOS | 1.0.6 | aucun | READY_FOR_SALE | PAUSED, jour 3 sur 7 |', 'paused rollout shows its day')
+        assert(version.call('ACTIVE', 0) == '| iOS | 1.0.6 | aucun | READY_FOR_SALE | ACTIVE, jour 0 sur 7 |', 'lower bound is printed as Apple returns it')
+        assert(version.call('ACTIVE', 7) == '| iOS | 1.0.6 | aucun | READY_FOR_SALE | ACTIVE, jour 7 sur 7 |', 'upper bound is printed as Apple returns it')
         assert(version.call('COMPLETE', 7) == '| iOS | 1.0.6 | aucun | READY_FOR_SALE | COMPLETE |', 'complete rollout needs no day')
         assert(version.call('INACTIVE', nil) == '| iOS | 1.0.6 | aucun | READY_FOR_SALE | INACTIVE |', 'inactive rollout is not a publication')
         assert(version.call(nil, nil) == '| iOS | 1.0.6 | aucun | READY_FOR_SALE | aucune |', 'absent rollout is stated')
