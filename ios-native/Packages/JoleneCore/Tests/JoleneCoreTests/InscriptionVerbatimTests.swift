@@ -62,8 +62,8 @@ final class InscriptionVerbatimTests: XCTestCase {
             (T.reprendreInscription, parcours, 97, 97), (T.choisirEspace, parcours, 100, 100),
             (T.jeSuisSoignant, parcours, 115, 115), (T.jeRepresenteEtablissement, parcours, 121, 121),
             (T.espaceIndisponible, parcours, 80, 80), (T.reessayer, parcours, 107, 107), (T.seDeconnecter, parcours, 126, 126),
-            (DemoInscriptionGateway.refusTypeOuConditions, schema, 30959, 30959),
-            (DemoInscriptionGateway.refusProfession, schema, 30963, 30963),
+            (DemoInscriptionGateway.refusTypeOuConditions, schema, 31011, 31011),
+            (DemoInscriptionGateway.refusProfession, schema, 31015, 31015),
         ]
     }
 

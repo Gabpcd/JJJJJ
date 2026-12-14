@@ -1884,6 +1884,12 @@ BEGIN
       url := 'https://flripxtsyegjshnhzjkz.supabase.co/functions/v1/send-email',
       headers := jsonb_build_object(
         'Content-Type', 'application/json',
+        'apikey', (
+          SELECT decrypted_secret
+          FROM vault.decrypted_secrets
+          WHERE name = 'service_role_key'
+          LIMIT 1
+        ),
         'Authorization', 'Bearer ' || (
           SELECT decrypted_secret
           FROM vault.decrypted_secrets
@@ -1939,6 +1945,12 @@ BEGIN
       url := 'https://flripxtsyegjshnhzjkz.supabase.co/functions/v1/send-email',
       headers := jsonb_build_object(
         'Content-Type', 'application/json',
+        'apikey', (
+          SELECT decrypted_secret
+          FROM vault.decrypted_secrets
+          WHERE name = 'service_role_key'
+          LIMIT 1
+        ),
         'Authorization', 'Bearer ' || (
           SELECT decrypted_secret
           FROM vault.decrypted_secrets
@@ -1963,6 +1975,12 @@ BEGIN
       url := 'https://flripxtsyegjshnhzjkz.supabase.co/functions/v1/send-email',
       headers := jsonb_build_object(
         'Content-Type', 'application/json',
+        'apikey', (
+          SELECT decrypted_secret
+          FROM vault.decrypted_secrets
+          WHERE name = 'service_role_key'
+          LIMIT 1
+        ),
         'Authorization', 'Bearer ' || (
           SELECT decrypted_secret
           FROM vault.decrypted_secrets
@@ -2036,6 +2054,10 @@ BEGIN
       url := 'https://flripxtsyegjshnhzjkz.supabase.co/functions/v1/send-email',
       headers := jsonb_build_object(
         'Content-Type', 'application/json',
+        'apikey', (
+          SELECT decrypted_secret FROM vault.decrypted_secrets
+           WHERE name = 'service_role_key' LIMIT 1
+        ),
         'Authorization', 'Bearer ' || (
           SELECT decrypted_secret FROM vault.decrypted_secrets
            WHERE name = 'service_role_key' LIMIT 1
@@ -2665,6 +2687,12 @@ BEGIN
       url := 'https://flripxtsyegjshnhzjkz.supabase.co/functions/v1/send-email',
       headers := jsonb_build_object(
         'Content-Type', 'application/json',
+        'apikey', (
+          SELECT decrypted_secret
+          FROM vault.decrypted_secrets
+          WHERE name = 'service_role_key'
+          LIMIT 1
+        ),
         'Authorization', 'Bearer ' || (
           SELECT decrypted_secret
           FROM vault.decrypted_secrets
@@ -2689,6 +2717,12 @@ BEGIN
       url := 'https://flripxtsyegjshnhzjkz.supabase.co/functions/v1/send-push',
       headers := jsonb_build_object(
         'Content-Type', 'application/json',
+        'apikey', (
+          SELECT decrypted_secret
+          FROM vault.decrypted_secrets
+          WHERE name = 'service_role_key'
+          LIMIT 1
+        ),
         'Authorization', 'Bearer ' || (
           SELECT decrypted_secret
           FROM vault.decrypted_secrets
@@ -3586,6 +3620,12 @@ BEGIN
       url := 'https://flripxtsyegjshnhzjkz.supabase.co/functions/v1/send-push',
       headers := jsonb_build_object(
         'Content-Type', 'application/json',
+        'apikey', (
+          SELECT decrypted_secret
+          FROM vault.decrypted_secrets
+          WHERE name = 'service_role_key'
+          LIMIT 1
+        ),
         'Authorization', 'Bearer ' || (
           SELECT decrypted_secret
           FROM vault.decrypted_secrets
@@ -3632,6 +3672,12 @@ BEGIN
       url := 'https://flripxtsyegjshnhzjkz.supabase.co/functions/v1/send-push',
       headers := jsonb_build_object(
         'Content-Type', 'application/json',
+        'apikey', (
+          SELECT decrypted_secret
+          FROM vault.decrypted_secrets
+          WHERE name = 'service_role_key'
+          LIMIT 1
+        ),
         'Authorization', 'Bearer ' || (
           SELECT decrypted_secret
           FROM vault.decrypted_secrets
@@ -3656,6 +3702,12 @@ BEGIN
       url := 'https://flripxtsyegjshnhzjkz.supabase.co/functions/v1/send-push',
       headers := jsonb_build_object(
         'Content-Type', 'application/json',
+        'apikey', (
+          SELECT decrypted_secret
+          FROM vault.decrypted_secrets
+          WHERE name = 'service_role_key'
+          LIMIT 1
+        ),
         'Authorization', 'Bearer ' || (
           SELECT decrypted_secret
           FROM vault.decrypted_secrets
@@ -10730,7 +10782,7 @@ BEGIN
     IF v_url IS NOT NULL AND v_token IS NOT NULL THEN
       PERFORM net.http_post(
         url := v_url || '/functions/v1/send-email',
-        headers := jsonb_build_object('Content-Type','application/json','Authorization','Bearer '||v_token),
+        headers := jsonb_build_object('Content-Type','application/json','apikey',v_token,'Authorization','Bearer '||v_token),
         body := jsonb_build_object(
           'type', 'COMPTE_REACTIVE', 'destinataire_id', p_soignant_id,
           'data', jsonb_build_object('prenom', v_soignant.prenom, 'raison', p_raison)
@@ -30773,7 +30825,7 @@ BEGIN
       BEGIN
         PERFORM net.http_post(
           url := v_url || '/functions/v1/send-push',
-          headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || v_token),
+          headers := jsonb_build_object('Content-Type', 'application/json', 'apikey', v_token, 'Authorization', 'Bearer ' || v_token),
           body := jsonb_build_object(
             'destinataire_id', v_m.soignant_assigne_id, 'type_evenement', 'RAPPEL_MISSION',
             'titre', 'Ta mission demain — Je serai là ✓', 'corps', v_corps,
@@ -30812,7 +30864,7 @@ BEGIN
       BEGIN
         PERFORM net.http_post(
           url := v_url || '/functions/v1/send-push',
-          headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || v_token),
+          headers := jsonb_build_object('Content-Type', 'application/json', 'apikey', v_token, 'Authorization', 'Bearer ' || v_token),
           body := jsonb_build_object(
             'destinataire_id', v_m.soignant_assigne_id, 'type_evenement', 'RAPPEL_MISSION',
             'titre', '⏰ Dernière ligne droite — confirme ta mission', 'corps', v_corps,
@@ -31690,7 +31742,7 @@ BEGIN
             PERFORM net.http_post(
               url := v_url || '/functions/v1/send-push',
               headers := jsonb_build_object(
-                'Content-Type', 'application/json', 'Authorization', 'Bearer ' || v_token
+                'Content-Type', 'application/json', 'apikey', v_token, 'Authorization', 'Bearer ' || v_token
               ),
               body := jsonb_build_object(
                 'destinataire_id', v_s, 'type_evenement', 'MISSION_URGENTE',
@@ -31741,7 +31793,7 @@ BEGIN
             PERFORM net.http_post(
               url := v_url || '/functions/v1/send-push',
               headers := jsonb_build_object(
-                'Content-Type', 'application/json', 'Authorization', 'Bearer ' || v_token
+                'Content-Type', 'application/json', 'apikey', v_token, 'Authorization', 'Bearer ' || v_token
               ),
               body := jsonb_build_object(
                 'destinataire_id', v_s, 'type_evenement', 'MISSION_URGENTE',
@@ -33234,6 +33286,7 @@ BEGIN
         url := 'https://flripxtsyegjshnhzjkz.supabase.co/functions/v1/send-email',
         headers := jsonb_build_object(
           'Content-Type', 'application/json',
+          'apikey', (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'service_role_key' LIMIT 1),
           'Authorization', 'Bearer ' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'service_role_key' LIMIT 1)
         ),
         body := jsonb_build_object(
@@ -33892,6 +33945,7 @@ BEGIN
         url := v_url || '/functions/v1/notify-support',
         headers := pg_catalog.jsonb_build_object(
           'Content-Type', 'application/json',
+          'apikey', v_token,
           'Authorization', 'Bearer ' || v_token
         ),
         body := pg_catalog.jsonb_build_object(
@@ -34525,6 +34579,7 @@ BEGIN
         url := v_url || '/functions/v1/send-email',
         headers := jsonb_build_object(
           'Content-Type', 'application/json',
+          'apikey', v_token,
           'Authorization', 'Bearer ' || v_token
         ),
         body := jsonb_build_object(
@@ -34698,7 +34753,7 @@ BEGIN
           PERFORM net.http_post(
             url := v_url || '/functions/v1/send-push',
             headers := jsonb_build_object(
-              'Content-Type', 'application/json', 'Authorization', 'Bearer ' || v_token
+              'Content-Type', 'application/json', 'apikey', v_token, 'Authorization', 'Bearer ' || v_token
             ),
             body := jsonb_build_object(
               'destinataire_id', v_s, 'type_evenement', 'MISSION_URGENTE',
@@ -42381,7 +42436,7 @@ BEGIN
         BEGIN
           PERFORM net.http_post(
             url := v_url || '/functions/v1/send-push',
-            headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || v_token),
+            headers := jsonb_build_object('Content-Type', 'application/json', 'apikey', v_token, 'Authorization', 'Bearer ' || v_token),
             body := jsonb_build_object(
               'destinataire_id', v_soignant.id,
               'type_evenement', 'MISSION_A_POURVOIR',
@@ -52479,6 +52534,7 @@ BEGIN
       PERFORM net.http_post(
         url := 'https://flripxtsyegjshnhzjkz.supabase.co/functions/v1/send-push',
         headers := jsonb_build_object('Content-Type', 'application/json',
+          'apikey', (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'service_role_key' LIMIT 1),
           'Authorization', 'Bearer ' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'service_role_key' LIMIT 1)),
         body := jsonb_build_object('destinataire_id', v_contrat.etablissement_id,
           'type_evenement', 'DPAE_RAPPEL', 'titre', 'Rappel DPAE',
@@ -52520,6 +52576,7 @@ BEGIN
       PERFORM net.http_post(
         url := 'https://flripxtsyegjshnhzjkz.supabase.co/functions/v1/send-push',
         headers := jsonb_build_object('Content-Type', 'application/json',
+          'apikey', (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'service_role_key' LIMIT 1),
           'Authorization', 'Bearer ' || (SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'service_role_key' LIMIT 1)),
         body := jsonb_build_object('destinataire_id', v_mission.soignant_assigne_id,
           'type_evenement', 'POINTAGE_MANQUANT',
@@ -58464,6 +58521,7 @@ BEGIN
     url := rtrim(v_url, '/') || '/functions/v1/' || v_fonction,
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
+      'apikey', v_token,
       'Authorization', 'Bearer ' || v_token
     ),
     body := jsonb_build_object('offset', 0),
@@ -63506,6 +63564,7 @@ BEGIN
           url := v_url || '/functions/v1/send-push',
           headers := jsonb_build_object(
             'Content-Type', 'application/json',
+            'apikey', v_token,
             'Authorization', 'Bearer ' || v_token
           ),
           body := jsonb_build_object(
@@ -63531,6 +63590,7 @@ BEGIN
           url := v_url || '/functions/v1/send-email',
           headers := jsonb_build_object(
             'Content-Type', 'application/json',
+            'apikey', v_token,
             'Authorization', 'Bearer ' || v_token
           ),
           body := jsonb_build_object(
@@ -63562,6 +63622,7 @@ BEGIN
             url := v_url || '/functions/v1/send-sms',
             headers := jsonb_build_object(
               'Content-Type', 'application/json',
+              'apikey', v_token,
               'Authorization', 'Bearer ' || v_token
             ),
             body := jsonb_build_object(
@@ -63785,7 +63846,7 @@ BEGIN
         IF v_url IS NOT NULL AND v_token IS NOT NULL THEN
           PERFORM net.http_post(
             url := v_url || '/functions/v1/send-email',
-            headers := jsonb_build_object('Content-Type','application/json','Authorization','Bearer '||v_token),
+            headers := jsonb_build_object('Content-Type','application/json','apikey',v_token,'Authorization','Bearer '||v_token),
             body := jsonb_build_object(
               'type', 'COMPTE_SUSPENDU',
               'destinataire_id', NEW.soignant_assigne_id,
@@ -64336,6 +64397,7 @@ BEGIN
           url := v_url || '/functions/v1/send-email',
           headers := jsonb_build_object(
             'Content-Type', 'application/json',
+            'apikey', v_token,
             'Authorization', 'Bearer ' || v_token
           ),
           body := jsonb_build_object(
@@ -64555,6 +64617,7 @@ BEGIN
         url := v_url || '/functions/v1/notify-support',
         headers := jsonb_build_object(
           'Content-Type', 'application/json',
+          'apikey', v_token,
           'Authorization', 'Bearer ' || v_token
         ),
         body := jsonb_build_object(
@@ -65290,6 +65353,7 @@ BEGIN
     url := v_url,
     headers := jsonb_build_object(
       'Content-Type', 'application/json',
+      'apikey', v_key,
       'Authorization', 'Bearer ' || v_key
     ),
     body := jsonb_build_object(
@@ -65365,6 +65429,7 @@ BEGIN
         url := v_url || '/functions/v1/notify-support',
         headers := jsonb_build_object(
           'Content-Type', 'application/json',
+          'apikey', v_token,
           'Authorization', 'Bearer ' || v_token
         ),
         body := jsonb_build_object(
@@ -65947,7 +66012,7 @@ BEGIN
         BEGIN
           PERFORM net.http_post(
             url := v_url || '/functions/v1/send-push',
-            headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || v_token),
+            headers := jsonb_build_object('Content-Type', 'application/json', 'apikey', v_token, 'Authorization', 'Bearer ' || v_token),
             body := jsonb_build_object(
               'destinataire_id', v_s.soignant_id,
               'type_evenement', 'MISSION_URGENTE',
@@ -66012,7 +66077,7 @@ BEGIN
         BEGIN
           PERFORM net.http_post(
             url := v_url || '/functions/v1/send-push',
-            headers := jsonb_build_object('Content-Type', 'application/json', 'Authorization', 'Bearer ' || v_token),
+            headers := jsonb_build_object('Content-Type', 'application/json', 'apikey', v_token, 'Authorization', 'Bearer ' || v_token),
             body := jsonb_build_object(
               'destinataire_id', v_s.soignant_id,
               'type_evenement', 'MISSION_A_POURVOIR',

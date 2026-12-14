@@ -41,7 +41,7 @@ public actor DemoCandidatureGateway: CandidaturePort {
         public static let propositionPlusEnAttente = "Cette proposition n’est plus en attente"
         /// `fn_enregistrer_swipe` (LIKE) et `fn_retirer_candidature` (T3a).
         public static let dejaCandidate = "Vous avez déjà candidaté à cette mission"
-        /// `fn_accepter_mission_urgence` (T11, `public.sql` l.5482).
+        /// `fn_accepter_mission_urgence` (T11, `public.sql` l.5534).
         public static let urgenceNonDisponible = "Mission urgente non disponible"
         public static let retraitIntrouvable = "Candidature introuvable"
         public static let retraitDejaTraitee = "La candidature a déjà été traitée et ne peut plus être retirée ici."
@@ -322,7 +322,7 @@ public actor DemoCandidatureGateway: CandidaturePort {
         return .confirmed(candidatureId: id, contratId: nil)
     }
 
-    /// URGENCE (T11) dans l'ordre de `fn_accepter_mission_urgence` (l.5465-5531) : mission urgente, contrat résolu SANS
+    /// URGENCE (T11) dans l'ordre de `fn_accepter_mission_urgence` (l.5517-5583) : mission urgente, contrat résolu SANS
     /// choix (`p_choix_contrat` ignoré : `choix_requis` jamais rejouable ici), doublon, puis candidature
     /// `EN_ATTENTE_VALIDATION_ETAB` relue dans l'acteur.
     private func accepterUrgence(_ mission: MissionRecord, context: MissionReadContext) throws -> CandidatureOutcome {

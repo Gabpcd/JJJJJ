@@ -365,6 +365,49 @@ const CORRECTIFS = [
     '  IF NOT COALESCE(v_m.etablissement_id = mon_etablissement_id(), false) AND NOT est_admin() THEN'],
 ].map(([signature, garde, correctif]) => ({ signature, name: signature.split('(')[0], garde, correctif }));
 
+// Redéfinitions des 20 fonctions par une migration postérieure à celle-ci. Chacune est déclarée ici avec ses seuls
+// écarts depuis le corps précédent (texte à texte, chacun présent une fois) : une redéfinition non déclarée échoue, et
+// le dump re-baseliné après son déploiement porte son corps au lieu de celui de cette migration.
+const CLE_VAULT = "(SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'service_role_key' LIMIT 1)";
+const REDEFINITIONS = {
+  // Lot C des clés API (#1254) : paire 'apikey' devant 'Authorization' de l'appel à send-email, même clé.
+  fn_enregistrer_numero_dpae: [{
+    migration: '20261214090000_cles_api_lot_c_apikey_appels_base_edge.sql',
+    ecarts: [[
+      `          'Authorization', 'Bearer ' || ${CLE_VAULT}\n`,
+      `          'apikey', ${CLE_VAULT},\n          'Authorization', 'Bearer ' || ${CLE_VAULT}\n`,
+    ]],
+  }],
+};
+
+// Corps admis dans le dump pour une fonction du lot : celui de cette migration (dump pas encore re-baseliné après une
+// redéfinition), puis celui de chaque redéfinition ultérieure. Les redéfinitions du dépôt sont exactement celles
+// déclarées ; chacune garde l'en-tête, porte la garde corrigée une fois, jamais la garde LIVE, et ne diffère du corps
+// précédent que par ses écarts déclarés.
+export function corpsAdmisDansLeDump(c, propose, { migrations = migrationsDuDepot(), lire = name => read(`supabase/migrations/${name}`), declarees = REDEFINITIONS } = {}) {
+  const definitionsDe = name => functions(lire(name)).filter(f => f.schema === 'public' && f.name === c.name);
+  const trouvees = migrations.filter(name => name > MIGRATION && definitionsDe(name).length > 0);
+  const attendues = declarees[c.name] ?? [];
+  assert.deepEqual(trouvees, attendues.map(r => r.migration), `${c.name} : redéfinitions ultérieures du dépôt différentes de REDEFINITIONS`);
+  const admis = [propose.body];
+  for (const r of attendues) {
+    const definitions = definitionsDe(r.migration);
+    assert.equal(definitions.length, 1, `${r.migration} : une seule définition de ${c.name}`);
+    const [{ header, body }] = definitions;
+    assert.equal(header, propose.header, `${r.migration} : en-tête de ${c.name} modifié`);
+    assert.equal(body.split(c.correctif).length, 2, `${r.migration} : garde corrigée unique (${c.name})`);
+    assert.equal(body.split(c.garde).length, 1, `${r.migration} : garde LIVE revenue (${c.name})`);
+    let derive = admis.at(-1);
+    for (const [avant, apres] of r.ecarts) {
+      assert.equal(derive.split(avant).length, 2, `${r.migration} : écart déclaré absent ou répété (${c.name})`);
+      derive = derive.replace(avant, () => apres);
+    }
+    assert.equal(body, derive, `${r.migration} : autre différence que les écarts déclarés (${c.name})`);
+    admis.push(body);
+  }
+  return admis;
+}
+
 // Règle auth.uid : appliquée à toutes les migrations à partir de celle-ci mais,
 // dans le dump, seulement aux fonctions de ce lot et de REVUES (verrou de
 // régression). Le reste du dump (34 occurrences dans 31 fonctions SECURITY
@@ -510,7 +553,10 @@ test('migration : une seule différence (la garde) depuis chaque corps LIVE, dum
     assert.equal(propose.body.replace(c.correctif, c.garde), avant.body);
     const enDump = dump.filter(f => f.schema === 'public' && f.name === c.name);
     assert.equal(enDump.length, 1, `${c.name} : surcharge inattendue dans le dump`);
-    assert.equal(enDump[0].body, propose.body, `${c.name} : dump non aligné`);
+    // Corps de cette migration, ou celui d'une redéfinition ultérieure déclarée (dump re-baseliné après elle).
+    const admis = corpsAdmisDansLeDump(c, propose);
+    assert.equal(admis.length, 1 + (REDEFINITIONS[c.name]?.length ?? 0));
+    if (!admis.includes(enDump[0].body)) assert.equal(enDump[0].body, admis.at(-1), `${c.name} : dump non aligné`);
     // Manifeste du préflight : ordre, signature, garde LIVE et correctif en littéraux SQL.
     assert.ok(migration.includes(`      (${i + 1}, '${c.signature}',\n`), `${c.name} : ligne ${i + 1} du manifeste`);
     assert.ok(migration.includes(`       ${litteralSql(c.garde)},\n       ${litteralSql(c.correctif)})`), `${c.name} : garde et correctif du manifeste`);
@@ -540,6 +586,32 @@ test('migration : une seule différence (la garde) depuis chaque corps LIVE, dum
   // Hors périmètre volontaire : fin rétroactive (B9 scanner), état de pointage
   // (B5b), helpers d'identité, volet 2 du helper et fonctions de #1124.
   assert.doesNotMatch(squelette, /FUNCTION\s+public\.(?:fn_declarer_fin_retroactive|fn_etat_pointage_mission|est_admin_etablissement|mon_etablissement_id|dec_proteger_\w+|fn_protect_\w+|fn_mes_dpae|fn_rappel_dpae_quotidien|fn_pointer_arrivee|fn_annuler_candidature_soignant|dec_email_contrat_signe_complet)\(/);
+});
+
+test('dump aligné : une redéfinition ultérieure est déclarée, garde le correctif et ne diffère que par ses écarts', () => {
+  const c = { name: 'f', garde: 'IF a != b THEN', correctif: 'IF NOT COALESCE(a = b, false) THEN' };
+  const def = (corps, entete = 'RETURNS void LANGUAGE plpgsql SECURITY DEFINER') => `CREATE OR REPLACE FUNCTION public.f() ${entete} AS $x$${corps}$x$;`;
+  const corrige = ' BEGIN IF NOT COALESCE(a = b, false) THEN RETURN; END IF; PERFORM g(1); END; ';
+  const suite = corrige.replace('g(1)', 'g(1, 2)');
+  const propose = functions(def(corrige))[0];
+  const ulterieure = '20261214090000_suite.sql';
+  const declarees = { f: [{ migration: ulterieure, ecarts: [['g(1)', 'g(1, 2)']] }] };
+  const cas = (fichiers, declarations = declarees) => corpsAdmisDansLeDump(c, propose,
+    { migrations: Object.keys(fichiers).sort(), lire: name => fichiers[name], declarees: declarations });
+  // Aucune redéfinition : seul le corps de la migration est admis ; une définition antérieure ne compte pas.
+  assert.deepEqual(cas({ [MIGRATION]: def(corrige) }, {}), [corrige]);
+  assert.deepEqual(cas({ '20261102210943_avant.sql': def('x'), [MIGRATION]: def(corrige) }, {}), [corrige]);
+  // Redéfinition déclarée, dérivée par son seul écart : dump d'avant ou dump re-baseliné, rien d'autre.
+  assert.deepEqual(cas({ [MIGRATION]: def(corrige), [ulterieure]: def(suite) }), [corrige, suite]);
+  // Redéfinition non déclarée, ou déclaration sans migration : refus.
+  assert.throws(() => cas({ [MIGRATION]: def(corrige), [ulterieure]: def(suite) }, {}), /différentes de REDEFINITIONS/);
+  assert.throws(() => cas({ [MIGRATION]: def(corrige) }), /différentes de REDEFINITIONS/);
+  // Correctif perdu, garde LIVE revenue, en-tête modifié, autre différence, écart déclaré introuvable : refus.
+  assert.throws(() => cas({ [ulterieure]: def(suite.replace(c.correctif, c.garde)) }), /garde corrigée unique/);
+  assert.throws(() => cas({ [ulterieure]: def(suite + c.garde) }), /garde LIVE revenue/);
+  assert.throws(() => cas({ [ulterieure]: def(suite, 'RETURNS void LANGUAGE plpgsql') }), /en-tête de f modifié/);
+  assert.throws(() => cas({ [ulterieure]: def(suite.replace('RETURN;', 'RETURN ;')) }), /autre différence que les écarts déclarés/);
+  assert.throws(() => cas({ [ulterieure]: def(corrige) }, { f: [{ migration: ulterieure, ecarts: [['g(9)', 'g(1)']] }] }), /écart déclaré absent ou répété/);
 });
 
 test('recette SQL sous ROLLBACK branchée dans validate-pr, documentation et ordre de merge présents', () => {
