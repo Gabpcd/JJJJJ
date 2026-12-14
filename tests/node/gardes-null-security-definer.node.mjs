@@ -410,6 +410,11 @@ export function corpsAdmisDansLeDump(c, propose, { migrations = migrationsDuDepo
     assert.equal(body, derive, `${r.migration} : autre différence que les écarts déclarés (${c.name})`);
     corps.push(body);
   }
+  // Une clé mal orthographiée (`rebaseLine`) laisserait l'entrée sans marqueur, sans rien dire : seules ces clés existent.
+  for (const r of attendues) {
+    const inconnues = Object.keys(r).filter(cle => !['migration', 'ecarts', 'rebaseline'].includes(cle));
+    assert.deepEqual(inconnues, [], `${r.migration} : clé inconnue dans REDEFINITIONS (${c.name}) — clés admises : migration, ecarts, rebaseline`);
+  }
   // Une re-baseline porte l'état de la production : elle couvre aussi les redéfinitions antérieures de la fonction.
   const derniere = attendues.findLastIndex(r => r.rebaseline !== undefined);
   for (const r of attendues.slice(0, derniere + 1)) {
@@ -428,11 +433,24 @@ export function corpsAdmisDansLeDump(c, propose, { migrations = migrationsDuDepo
 // des 20 fonctions n'en retourne, et la liste est fermée (toute redéfinition garde l'en-tête de cette migration).
 const OPTION_ENTETE = /\b(?:LANGUAGE|TRANSFORM|WINDOW|IMMUTABLE|STABLE|VOLATILE|NOT|LEAKPROOF|CALLED|RETURNS|STRICT|EXTERNAL|SECURITY|PARALLEL|COST|ROWS|SUPPORT|SET)\b/i;
 export function attributsEntete(header) {
-  // Masque de même longueur : littéraux, identifiants cités et groupes entre parenthèses (arguments, TABLE(…)) à blanc.
+  // Masque de même longueur : littéraux, identifiants cités, commentaires et groupes entre parenthèses (arguments,
+  // TABLE(…)) à blanc. Un attribut déplacé dans un commentaire (`/* SECURITY DEFINER */`) ne compte donc pas.
   let masque = '';
   for (let i = 0, profondeur = 0; i < header.length; i++) {
     const ch = header[i];
-    if (ch === "'" || ch === '"') {
+    let finCommentaire = -1;
+    if (ch === '-' && header[i + 1] === '-') {
+      const finLigne = header.indexOf('\n', i);
+      finCommentaire = finLigne === -1 ? header.length : finLigne;
+    } else if (ch === '/' && header[i + 1] === '*') {
+      const fermeture = header.indexOf('*/', i + 2);
+      assert.notEqual(fermeture, -1, `commentaire non fermé dans l’en-tête : ${squash(header)}`);
+      finCommentaire = fermeture + 2;
+    }
+    if (finCommentaire !== -1) {
+      masque += ' '.repeat(finCommentaire - i);
+      i = finCommentaire - 1;
+    } else if (ch === "'" || ch === '"') {
       let j = i + 1;
       while (j < header.length && !(header[j] === ch && header[j + 1] !== ch)) j += header[j] === ch ? 2 : 1;
       j = Math.min(j, header.length - 1);
@@ -490,7 +508,7 @@ export function controlerDansLeDump(c, propose, fonctionsDuDump, options) {
   assert.deepEqual(recu, attendu, `${c.name} : en-tête du dump ${JSON.stringify(recu)}, attendu ${JSON.stringify(attendu)}`);
   const { admis, ecartes, rebaseline } = corpsAdmisDansLeDump(c, propose, options);
   if (admis.includes(body)) return;
-  assert.ok(!ecartes.includes(body), `${c.name} : le dump porte un corps antérieur à la re-baseline ${rebaseline} (retour en arrière)`);
+  assert.ok(!ecartes.includes(body), `${c.name} : le dump porte un corps antérieur à la re-baseline ${rebaseline} (retour en arrière, ou marqueur posé avant que le dump soit re-baseliné : il se pose dans la PR de re-baseline)`);
   assert.equal(body, admis.at(-1), `${c.name} : dump non aligné`);
 }
 
@@ -719,6 +737,10 @@ test('dump aligné : une redéfinition ultérieure est déclarée, garde le corr
   for (const malForme of [1256, '1256', '#', true, null, '']) {
     assert.throws(() => etat(deux, marquees({ rebaseline: malForme }, {})), /marqueur rebaseline mal formé/, String(malForme));
   }
+  // Clé mal orthographiée : l'entrée serait lue comme sans marqueur et le corps d'avant resterait admis sans rien dire.
+  for (const faute of ['rebaseLine', 'rebase', 'ecart']) {
+    assert.throws(() => etat(deux, marquees({ [faute]: '#7' }, {})), /clé inconnue dans REDEFINITIONS/, faute);
+  }
   // Redéfinition non déclarée, ou déclaration sans migration : refus.
   assert.throws(() => cas({ [MIGRATION]: def(corrige), [ulterieure]: def(suite) }, {}), /différentes de REDEFINITIONS/);
   assert.throws(() => cas({ [MIGRATION]: def(corrige) }), /différentes de REDEFINITIONS/);
@@ -759,11 +781,17 @@ test('en-tête : mêmes attributs lus dans la forme pg_get_functiondef et la for
     assert.equal(dump.split(avant).length, 2, avant);
     assert.deepEqual(attributsEntete(dump.replace(avant, () => apres)), { ...attendu, ...ecart }, `${avant} → ${apres}`);
   }
+  // Un attribut déplacé dans un commentaire n'est pas un attribut ; un commentaire ne masque rien d'autre.
+  for (const commentaire of [' /* SECURITY DEFINER */', ' -- SECURITY DEFINER\n   ']) {
+    assert.deepEqual(attributsEntete(dump.replace(' SECURITY DEFINER', () => commentaire)), { ...attendu, securityDefiner: false }, commentaire);
+  }
+  assert.deepEqual(attributsEntete(dump.replace(' STABLE', () => ' /* IMMUTABLE */ STABLE -- VOLATILE\n   ')), attendu);
   // Formes non lues : refus explicite, jamais un attribut ignoré.
   assert.throws(() => attributsEntete('CREATE OR REPLACE FUNCTION public.g() RETURNS void LANGUAGE sql SET search_path FROM CURRENT '), /clause SET non lue/);
   assert.throws(() => attributsEntete("CREATE OR REPLACE FUNCTION public.g() RETURNS void LANGUAGE sql SET search_path TO 'a' SET search_path TO 'b' "), /réglage search_path posé deux fois/);
   assert.throws(() => attributsEntete('CREATE OR REPLACE FUNCTION public.g() RETURNS void LANGUAGE sql STABLE IMMUTABLE '), /volatilité posée deux fois/);
   assert.throws(() => attributsEntete('CREATE OR REPLACE FUNCTION public.g() LANGUAGE sql '), /en-tête sans RETURNS/);
+  assert.throws(() => attributsEntete(dump.replace(' SECURITY DEFINER', () => ' /* SECURITY DEFINER')), /commentaire non fermé dans l’en-tête/);
 });
 
 test('dump muté en mémoire : en-tête sans SECURITY DEFINER ou au search_path modifié et retour au corps d’avant une re-baseline échouent, dump intact accepté', () => {

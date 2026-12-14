@@ -328,8 +328,11 @@ verrouillée par cette PR, la fin rétroactive depuis le 08/11.
     marqueur `rebaseline`, le dump peut porter le corps précédent ou le
     nouveau : c'est la fenêtre entre le merge de la migration et la
     re-baseline. **La PR de re-baseline pose le marqueur**
-    (`rebaseline: '#<numéro de la PR>'`) : seul le dernier corps déclaré reste
-    alors admis, et un retour du dump au corps d'avant échoue. Ces refus sont
+    (`rebaseline: '#<numéro de la PR>'`) : seul le corps de cette redéfinition
+    reste alors admis (avec ceux des redéfinitions suivantes, tant qu'elles
+    ne sont pas marquées à leur tour), et un retour du dump au corps d'avant
+    échoue. Posé trop tôt, dans la PR de la migration, le marqueur fait
+    échouer le test : le dump porte encore le corps d'avant. Ces refus sont
     éprouvés par mutation du dump en mémoire, dans le test lui-même. Le lot C
     des clés API (`20261214090000`, #1254) porte le marqueur de #1256.
 * Migrations : préflight et postflight **calculés** (aucune empreinte écrite en
