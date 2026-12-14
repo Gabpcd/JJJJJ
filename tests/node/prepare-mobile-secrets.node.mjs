@@ -18,7 +18,9 @@ function jwt(payload) {
   return `${encode({ alg: 'HS256', typ: 'JWT' })}.${encode(payload)}.signature`;
 }
 
-const publicSupabaseKey = jwt({
+// Forme de la clé anon legacy du projet de production (signature factice) : admise jusqu'au
+// lot E des clés d'API, refusée depuis (docs/MIGRATION_CLES_API_SUPABASE.md § 3.4).
+const legacyAnonKey = jwt({
   iss: 'supabase',
   role: 'anon',
   ref: EXPECTED_SUPABASE_PROJECT_REF,
@@ -43,13 +45,13 @@ const validEnvironment = {
   VITE_ENV: 'production',
   VITE_STRIPE_PUBLISHABLE_KEY: `pk_live_${'a'.repeat(24)}`,
   VITE_SUPABASE_URL: EXPECTED_SUPABASE_URL,
-  VITE_SUPABASE_PUBLISHABLE_KEY: publicSupabaseKey,
+  VITE_SUPABASE_PUBLISHABLE_KEY: productionModernKey,
   VITE_SENTRY_DSN: 'https://public@o123.ingest.sentry.io/456',
 };
 
 const validRuntimeClient = `
   const SUPABASE_URL = "${EXPECTED_SUPABASE_URL}";
-  const SUPABASE_PUBLISHABLE_KEY = "${publicSupabaseKey}";
+  const SUPABASE_PUBLISHABLE_KEY = "${productionModernKey}";
 `;
 
 const validGoogleServices = {
@@ -116,31 +118,20 @@ test('refuse une URL, une clé ou un client Supabase d’un autre projet', () =>
   assert.throws(
     () => validateSupabaseConfiguration({
       VITE_SUPABASE_URL: 'https://example.supabase.co',
-      VITE_SUPABASE_PUBLISHABLE_KEY: publicSupabaseKey,
+      VITE_SUPABASE_PUBLISHABLE_KEY: productionModernKey,
     }, validRuntimeClient),
     /projet Supabase de production/,
   );
 
-  const wrongProjectKey = jwt({
-    iss: 'supabase',
-    role: 'anon',
-    ref: 'anotherprojectref1234',
-    exp: 4_000_000_000,
-  });
+  const wrongProjectModernKey = `sb_publishable_${'other_project'.padEnd(32, '_')}`;
   assert.throws(
-    () => validateSupabaseConfiguration({
-      VITE_SUPABASE_URL: EXPECTED_SUPABASE_URL,
-      VITE_SUPABASE_PUBLISHABLE_KEY: wrongProjectKey,
-    }, validRuntimeClient),
-    /clé publique anon du projet de production/,
-  );
-
-  assert.throws(
-    () => validateSupabaseConfiguration(validEnvironment, validRuntimeClient.replace(publicSupabaseKey, wrongProjectKey)),
+    () => validateSupabaseConfiguration(
+      validEnvironment,
+      validRuntimeClient.replace(productionModernKey, wrongProjectModernKey),
+    ),
     /configuration Supabase embarquée/,
   );
 
-  const wrongProjectModernKey = `sb_publishable_${'other_project'.padEnd(32, '_')}`;
   assert.throws(
     () => validateSupabaseConfiguration({
       VITE_SUPABASE_URL: EXPECTED_SUPABASE_URL,
@@ -165,20 +156,82 @@ test('accepte uniquement la clé sb_publishable exacte de production', () => {
   }, publicRuntimeClientWithModernKey), true);
 });
 
-test('refuse une ancienne clé anon dont l’issuer est falsifié', () => {
-  const malformedIssuerKey = jwt({
-    iss: 'supaabase',
-    role: 'anon',
-    ref: EXPECTED_SUPABASE_PROJECT_REF,
-    exp: 4_000_000_000,
-  });
+test('refuse la clé anon legacy, même celle du projet de production', () => {
+  const autreProjet = jwt({ iss: 'supabase', role: 'anon', ref: 'anotherprojectref1234', exp: 4_000_000_000 });
+  const issuerFalsifie = jwt({ iss: 'supaabase', role: 'anon', ref: EXPECTED_SUPABASE_PROJECT_REF, exp: 4_000_000_000 });
+  const expiree = jwt({ iss: 'supabase', role: 'anon', ref: EXPECTED_SUPABASE_PROJECT_REF, exp: 1 });
+
+  for (const key of [legacyAnonKey, autreProjet, issuerFalsifie, expiree]) {
+    for (const runtimeClient of [
+      validRuntimeClient.replace(productionModernKey, key),
+      runtimeClientWithModernKey,
+      publicRuntimeClientWithModernKey,
+    ]) {
+      assert.throws(
+        () => validateSupabaseConfiguration({
+          VITE_SUPABASE_URL: EXPECTED_SUPABASE_URL,
+          VITE_SUPABASE_PUBLISHABLE_KEY: key,
+        }, runtimeClient),
+        (error) => {
+          assert.match(error.message, /clé anon legacy, refusée dans une archive mobile/);
+          assert.match(error.message, /docs\/MIGRATION_CLES_API_SUPABASE\.md § 3\.4/);
+          assert.match(error.message, /sb_publishable_…/);
+          assert.equal(error.message.includes(key), false);
+          return true;
+        },
+      );
+    }
+  }
+
+  // Le refus vaut pour le build complet, pas seulement pour la fonction isolée.
+  assert.throws(
+    () => validatePublicMobileConfiguration(
+      { ...validEnvironment, VITE_SUPABASE_PUBLISHABLE_KEY: legacyAnonKey },
+      validRuntimeClient.replace(productionModernKey, legacyAnonKey),
+    ),
+    /clé anon legacy/,
+  );
+});
+
+test('refuse toute clé qui n’est pas une clé publishable', () => {
+  const autresFormes = [
+    jwt({ iss: 'supabase', role: 'authenticated', ref: EXPECTED_SUPABASE_PROJECT_REF, exp: 4_000_000_000 }),
+    'pas-une-cle-supabase',
+    `SB_PUBLISHABLE_${'x'.repeat(24)}`,
+    ` sb_publishable${'x'.repeat(24)}`,
+    'eyJ.pas.un-jeton',
+  ];
+
+  for (const key of autresFormes) {
+    assert.throws(
+      () => validateSupabaseConfiguration({
+        VITE_SUPABASE_URL: EXPECTED_SUPABASE_URL,
+        VITE_SUPABASE_PUBLISHABLE_KEY: key,
+      }, runtimeClientWithModernKey),
+      (error) => {
+        assert.match(error.message, /doit être la clé publishable de production/);
+        assert.match(error.message, /docs\/MIGRATION_CLES_API_SUPABASE\.md § 3\.4/);
+        assert.equal(error.message.includes(key.trim()), false);
+        return true;
+      },
+    );
+  }
 
   assert.throws(
     () => validateSupabaseConfiguration({
       VITE_SUPABASE_URL: EXPECTED_SUPABASE_URL,
-      VITE_SUPABASE_PUBLISHABLE_KEY: malformedIssuerKey,
-    }, validRuntimeClient),
-    /clé publique anon du projet de production/,
+      VITE_SUPABASE_PUBLISHABLE_KEY: 'sb_publishable_trop-court',
+    }, runtimeClientWithModernKey),
+    /format invalide/,
+  );
+});
+
+test('le document cité par le refus décrit bien le lot E', () => {
+  const document = readFileSync(new URL('../../docs/MIGRATION_CLES_API_SUPABASE.md', import.meta.url), 'utf8');
+  assert.equal(
+    /^### 3\.4 Lot E tel que livré/m.test(document),
+    true,
+    'le § 3.4 cité par le refus du préflight mobile doit exister dans docs/MIGRATION_CLES_API_SUPABASE.md',
   );
 });
 
@@ -187,6 +240,15 @@ test('refuse une clé Supabase serveur dans le bundle mobile', () => {
     () => validateSupabaseConfiguration({
       VITE_SUPABASE_URL: EXPECTED_SUPABASE_URL,
       VITE_SUPABASE_PUBLISHABLE_KEY: `sb_secret_${'x'.repeat(24)}`,
+    }, validRuntimeClient),
+    /clé serveur interdite/,
+  );
+  // Une clé de service legacy (JWT) ne contient pas « service_role » en clair : son rôle est lu
+  // dans la charge utile, et le refus la nomme clé serveur plutôt que clé de mauvais format.
+  assert.throws(
+    () => validateSupabaseConfiguration({
+      VITE_SUPABASE_URL: EXPECTED_SUPABASE_URL,
+      VITE_SUPABASE_PUBLISHABLE_KEY: jwt({ iss: 'supabase', role: 'service_role', ref: EXPECTED_SUPABASE_PROJECT_REF }),
     }, validRuntimeClient),
     /clé serveur interdite/,
   );

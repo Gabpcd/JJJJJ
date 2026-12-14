@@ -11,6 +11,8 @@
 >
 > **Mise à jour du 14/12/2026.** Lots A et B contrôlés en production (§ 3.2, contrôle préalable).
 > Lot C livré tel que décrit au § 3.2 : `apikey` ajouté à côté du Bearer, qui reste envoyé.
+> Lot D livré le même jour (§ 3.3), puis lot E (§ 3.4) : aucun client relevé n'envoie la clé
+> `anon`, et le préflight mobile la refuse désormais.
 
 Source : guide Supabase « Migrating to publishable and secret API keys »
 (<https://supabase.com/docs/guides/getting-started/migrating-to-new-api-keys>) et « Securing Edge
@@ -165,9 +167,9 @@ Secrets Vault (noms et format seulement) : `service_role_key` = `sb_secret_`,
 
 | Client | Clé embarquée | Statut |
 |---|---|---|
-| Web (`src/integrations/supabase/*.ts`, Vercel) | `VITE_SUPABASE_PUBLISHABLE_KEY`, avec la clé publishable de production en repli dans `client.ts` et `public-client.ts` | Publishable ; confirmer sur le bundle servi que la variable Vercel n'impose pas la clé `anon` (§ 3, lot E). |
+| Web (`src/integrations/supabase/*.ts`, Vercel) | `VITE_SUPABASE_PUBLISHABLE_KEY`, avec la clé publishable de production en repli dans `client.ts` et `public-client.ts` | **Confirmé le 14/12 (§ 3.4)** : le bundle servi ne contient que la clé publishable de production, aucun jeton JWT en dur. |
 | iOS natif (`ios-native/`) | `JOLENE_SUPABASE_PUBLISHABLE_KEY` (`Production.xcconfig`) | **Prêt** : le code refuse toute clé non `sb_publishable_` et n'envoie en Bearer que le jeton de session. |
-| Android (Capacitor, bundle web + mises à jour OTA signées) | `secrets.VITE_SUPABASE_PUBLISHABLE_KEY` au build (`mobile-delivery.yml`) | **À vérifier** : `scripts/prepare-mobile-secrets.mjs` accepte encore la clé `anon` legacy. Les versions installées (1.0.8, 1.0.9) gardent la clé de leur build jusqu'à mise à jour. |
+| Android (Capacitor, bundle web + mises à jour OTA signées) | `secrets.VITE_SUPABASE_PUBLISHABLE_KEY` au build (`mobile-delivery.yml`) | **Relevé le 14/12 (§ 3.4)** : la coquille Android n'a envoyé que la clé publishable de production sur sept jours de journaux, et `scripts/prepare-mobile-secrets.mjs` refuse désormais la clé `anon`. L'archive elle-même n'a pas été ouverte. |
 
 ### 2.5 CI et outils
 
@@ -194,8 +196,8 @@ réaligné par `deploy-supabase-staging.yml` (clé secret dans `service_role_key
 | 14/12 | A + B en production | Merge après go. | Journaux Edge 1 h puis 24 h : aucun 401/403 nouveau ; les 9 crons critiques ont répondu (`fn_controler_crons_edge_critiques`). |
 | 14–15/12 | C — Base | Migration (définitions relues **en live**, garde-fous 9.0) : les 8 jobs en ligne et 24 des 26 fonctions SQL envoient `apikey` (secret Vault) **en plus** de `Authorization: Bearer`, conservé comme aux lots A et B. Aucun appel basculé vers `fn_appeler_edge_critique`. Deux fonctions restent à traiter. **Livré le 14/12, § 3.2.** | Prochain passage de chaque job ; journal `net._http_response` borné par `created` (§ 3.2). |
 | 15/12 | D — CI | `deploy-supabase`, `playwright-e2e`, `apns-probe` : résolution `type = secret` / `default` via `scripts/ci/cles-api-supabase.mjs`, `apikey` seul ; remplacer la valeur du secret GitHub `SUPABASE_SERVICE_ROLE_KEY` par la clé secret, puis le supprimer au lot G. | Un déploiement complet vert. |
-| 16/12 | E — Clients | Confirmer que le bundle web servi contient une clé `sb_publishable_` ; extraire la clé de l'archive Android publiée (APK/AAB et archive OTA) ; durcir `prepare-mobile-secrets.mjs` pour refuser la clé `anon`. Si une version Android en circulation embarque `anon` : publier une mise à jour OTA avant le lot F, ou reporter le lot F. | Clé de chaque client relevée et notée dans la PR (préfixe seulement). |
-| 16–21/12 | Observation | Journaux API : plus aucune requête avec une clé legacy (requête de journaux mise au point sur le staging). | Zéro usage legacy sur 5 jours. |
+| 16/12 | E — Clients | Confirmer que le bundle web servi contient une clé `sb_publishable_` ; extraire la clé de l'archive Android publiée (APK/AAB et archive OTA) ; durcir `prepare-mobile-secrets.mjs` pour refuser la clé `anon`. Si une version Android en circulation embarque `anon` : publier une mise à jour OTA avant le lot F, ou reporter le lot F. | Clé de chaque client relevée et notée dans la PR (préfixe seulement). **Livré le 14/12, § 3.4.** |
+| 16–21/12 | Observation | Journaux API : plus aucune requête avec une clé legacy (requête de journaux du § 3.4, mise au point sur la production : la lecture du staging n'est pas ouverte). | Zéro usage legacy sur 5 jours. |
 | **22/12 (mardi, matin)** | F — Désactivation | Après go : Dashboard → Settings → API Keys → désactiver `anon` et `service_role` legacy. | Parcours soignant et établissement (connexion, recherche, candidature, pointage), un cron de chaque famille, un webhook Stripe de test, iOS et Android ; journaux 1 h puis 24 h. |
 | 29/12 | Date de repli | Si le lot F a été reporté. Dernière marge avant la fin de 2026. | — |
 | Janvier 2027 | G — Nettoyage | Après 30 jours sans incident : retirer les replis legacy du code, supprimer le secret GitHub `SUPABASE_SERVICE_ROLE_KEY`, retirer `E2E_ANON_KEY`. Étudier ensuite la migration des JWT signing keys (séparée). | — |
@@ -399,6 +401,16 @@ de la base) ; l'exécution de bout en bout des 21 autres fonctions ; l'état du 
 (`scripts/ci/connect-test-fixture-rollback.mjs`, catalogue des routines) est périmé dès que la
 migration atteint le staging ; il se recale à sa prochaine revue.
 
+**Contrôles faits le 14/12/2026 (lecture seule, heures UTC).** Mergé à 10:01, déployé à 10:06.
+Points 1 et 2 à 10:06 : huit jobs sur huit portent `apikey` (six actifs, les deux d'acquisition
+inactifs comme avant), 24 fonctions sur 24 au corps attendu, quatre lignes d'inventaire à jour,
+`statements` de la migration peuplé. Point 3 à 11:04 : `sync-chorus-status-hourly` et
+`avis-parrainage-post-mission` passés à 11:00 en `succeeded` ; 102 réponses `pg_net` depuis le
+déploiement, toutes en 200. Re-baseline du dump faite le même jour (`drift-check` vert). Restent à
+lire, sans action attendue : `weekly-invoicing` et `sepa-auto-charge-daily` le 15/12,
+`digest-hebdo-soignants` le jeudi, `relance-soignants-inactifs` le lundi ; le point 4 sur 24 h ;
+l'état du staging, toujours non lu.
+
 ### 3.3 Lot D tel que livré (14/12/2026)
 
 Numéroté 3.3 : le § 3.2 est laissé au lot C. La ligne « D — CI » du tableau ci-dessus garde
@@ -454,6 +466,80 @@ exécute la suite avec la clé secrète. **Non prouvé avant le merge** : `deplo
 tourne que sur `main` — `stripe-config-health` y reçoit la clé secrète pour la première fois, par
 le contrôle d'avant migration, donc avant que rien ne soit touché — et `apns-probe`, manuel.
 
+**Après le merge (14/12/2026, 11:14 UTC).** Premier `deploy-supabase` par cette voie vert à 11:18 :
+clé `default` résolue dans les deux jobs, acceptée par PostgREST en `apikey` seul, puis par
+`stripe-config-health` (200) avant toute migration ; crons critiques mis en pause, sondés et
+réactivés. Journaux de l'API (§ 3.4) : dernière requête portant la clé legacy `service_role` à
+10:37:30, aucune depuis le merge, contre 8 055 avec la clé secrète jusqu'à 13:45. Toujours non
+prouvés par exécution : l'arrêt sur une clé refusée, `apns-probe` et les deux scripts de
+maintenance des comptes de test.
+
+### 3.4 Lot E tel que livré (14/12/2026)
+
+Avancé du 16 au 14/12 : le lot ne déploie rien et ne fait que lire, sauf le durcissement d'un
+script de build. L'observation prévue ensuite n'en est que plus longue.
+
+**Ce qui change.** `scripts/prepare-mobile-secrets.mjs` (préflight de tout build Android, modes
+`native` et `ota` de `mobile-delivery.yml`) n'admet plus que la clé publishable de production,
+reconnue par son empreinte. La clé `anon` legacy, qu'il acceptait encore si elle portait la
+référence du projet, est refusée avant tout build, avec un message qui la nomme et renvoie ici ;
+une clé legacy `service_role` est refusée comme clé serveur. Raison : une version installée garde
+la clé de son build jusqu'à sa mise à jour, et la clé `anon` cesse de fonctionner au lot F. Le
+message ne recopie jamais la valeur fournie.
+
+**Relevés, tous en lecture seule (14/12/2026, vers 13:40 UTC).**
+
+| Client | Relevé | Résultat |
+|---|---|---|
+| Web | Bundle servi par `https://jolene.app` : la page et 504 fichiers JS, lus sans rien enregistrer. | Une seule clé `sb_publishable_`, dans trois fichiers, d'empreinte égale à celle de la clé de production (`EXPECTED_SUPABASE_PUBLISHABLE_KEY_SHA256`). Aucun jeton JWT en dur, donc aucune clé `anon`. La variable Vercel n'impose pas de clé legacy. |
+| Android (coquille Capacitor) | Journaux de l'API de production, requêtes dont le user-agent est une WebView Android. | Sept jours : 3 099 requêtes, dont 1 570 portant `apikey`. Ces 1 570 ont toutes l'origine `https://localhost` (celle de la coquille), le préfixe de la clé publishable de production et une seule empreinte ; aucune ne porte de clé legacy. Ce trafic arrive par passages de quelques heures après chaque livraison à Google Play (builds 26, 27 et 28, les 08, 10 et 13/12), d'un ou deux modèles d'appareil à chaque fois : vraisemblablement les tests automatiques du store. |
+| iOS natif | Mêmes journaux, user-agent CFNetwork. | 32 requêtes sur 24 h, toutes avec la clé publishable. Le code refuse toute autre forme (§ 2.4). |
+| Tous clients | Mêmes journaux, toute requête portant une clé legacy `anon`, dans `apikey` ou en Bearer. | Sept jours, environ 1,4 million de requêtes : deux, le 10/12, d'un analyseur de clés tiers (son user-agent se présente comme un contrôle de validité de clé), refusées en 401. Aucun client de Jolene. |
+
+Le secret GitHub `VITE_SUPABASE_PUBLISHABLE_KEY` qui alimente les builds Android n'a pas changé
+depuis le 20/09/2026 (date de modification, seule donnée lue), soit avant le build 21 : les
+versions en circulation, de la 1.0.7 (24) à la 1.0.11 (28), ont été construites avec la même
+valeur que les builds observés. Aucune mise à jour OTA n'a jamais été publiée
+(`docs/MOBILE_DELIVERY.md`) : il n'y a pas d'archive OTA à contrôler.
+
+**Ce qui est prouvé, ce qui ne l'est pas.** Prouvé : ce que le site sert ; ce que la coquille
+Android et l'app iOS ont réellement envoyé à l'API ; l'absence de tout client envoyant la clé
+`anon` sur la période lue ; le refus du préflight (`tests/node/prepare-mobile-secrets.node.mjs`).
+**Non prouvé** : le contenu de l'archive Android elle-même (APK ou AAB), qui n'a pas été
+téléchargée ni ouverte ; la nature du secret GitHub, déduite des requêtes et jamais lue ; le
+rattachement de chaque requête à un numéro de build, déduit des heures de livraison (les journaux
+ne portent pas la version de l'app) ; un appareil qui n'aurait rien envoyé depuis le 07/12, début
+de la période lue. Le préflight n'a pas tourné sur un vrai build depuis ce durcissement : il
+tournera au prochain build Android, et refuserait alors un secret qui ne serait pas la clé
+publishable.
+
+**Conséquence pour le § 5, point 2.** Aucune version Android relevée n'embarque la clé `anon` : ni
+mise à jour OTA forcée ni report du lot F ne sont appelés par ces relevés. La décision reste celle
+de la fondatrice, à la lumière de l'observation.
+
+**Requête d'observation (16–21/12, puis avant et après le lot F).** Sur le flux unifié des
+journaux du projet, par tranche de 24 h au plus :
+
+```sql
+select
+  count() as requetes,
+  countIf(log_attributes['request.sb.jwt.apikey.payload.role'] = 'anon') as apikey_legacy_anon,
+  countIf(log_attributes['request.sb.jwt.authorization.payload.issuer'] = 'supabase'
+          and log_attributes['request.sb.jwt.authorization.payload.role'] = 'anon') as bearer_legacy_anon,
+  countIf(log_attributes['request.sb.jwt.apikey.payload.role'] = 'service_role') as apikey_legacy_service_role,
+  countIf(log_attributes['request.headers.user_agent'] ilike '%; wv)%') as coquille_android,
+  countIf(log_attributes['request.headers.user_agent'] ilike '%; wv)%'
+          and mapContains(log_attributes, 'request.sb.jwt.apikey.payload.role')) as coquille_android_legacy
+from logs
+where source = 'edge_logs'
+```
+
+Une clé legacy se reconnaît à `request.sb.jwt.apikey.payload.role` (la passerelle décode le JWT) ;
+une clé nouvelle à `request.sb.apikey.apikey.prefix`, qui commence par `sb_publishable_` ou
+`sb_secret_`. Attendu jusqu'au lot F : zéro partout, hors analyseurs tiers en 401. Une requête
+legacy `service_role` après le 14/12 à 11:14 UTC désignerait un outil oublié par le lot D : la
+détailler par user-agent et par chemin avant de désactiver quoi que ce soit.
+
 ## 4. Retour arrière
 
 | Étape | Levier | Délai |
@@ -474,6 +560,8 @@ analyse ensuite.
    Tranché le 10/12/2026 : ordre et dates acceptés.
 2. Si une version Android en circulation embarque la clé `anon` : mise à jour OTA forcée avant F,
    ou report de F au 29/12.
+   Relevés du 14/12/2026 (§ 3.4) : aucune version relevée n'envoie la clé `anon`. À confirmer par
+   l'observation avant le go du lot F.
 3. Clés secret nommées par composant (`edge`, `crons`, `ci`) pour pouvoir en faire tourner une sans
    toucher aux autres, ou clé `default` unique pour ce premier passage (recommandé : `default`
    d'abord, découpage au lot G).

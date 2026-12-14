@@ -167,6 +167,9 @@ publié en dernier afin de ne pas désigner une archive absente.
 
 - Communs : `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`,
   `VITE_STRIPE_PUBLISHABLE_KEY`, `VITE_SENTRY_DSN`, `GOOGLE_SERVICES_JSON_BASE64`.
+  `VITE_SUPABASE_PUBLISHABLE_KEY` doit être la clé publishable de production (`sb_publishable_…`) :
+  le préflight (`scripts/prepare-mobile-secrets.mjs`) refuse la clé `anon` legacy avant tout build
+  (`docs/MIGRATION_CLES_API_SUPABASE.md`, § 3.4).
 - OTA : `MOBILE_UPDATE_PRIVATE_KEY` (PEM correspondant à la clé publique du dépôt).
 - Android : `ANDROID_UPLOAD_KEYSTORE_BASE64`, `ANDROID_UPLOAD_PASSWORD`,
   `GOOGLE_PLAY_SERVICE_ACCOUNT_BASE64` (autorisé uniquement sur Jolene).
