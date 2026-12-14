@@ -31,7 +31,7 @@ module StoreStatusTest
           '/v1/apps/1234567890/appStoreVersions' => {
             'data' => [{ 'id' => 'v1', 'type' => 'appStoreVersions', 'attributes' => { 'versionString' => '1.0.6', 'appStoreState' => 'IN_REVIEW', 'releaseType' => 'AFTER_APPROVAL', 'createdDate' => '2026-09-28T13:00:00Z', 'reviewNotes' => SECRET },
               'relationships' => { 'build' => { 'data' => { 'id' => 'b23' } }, 'appStoreVersionPhasedRelease' => { 'data' => { 'id' => 'ph1' } } } }],
-            'included' => [{ 'type' => 'appStoreVersionPhasedReleases', 'id' => 'ph1', 'attributes' => { 'phasedReleaseState' => 'ACTIVE', 'secret' => SECRET } }]
+            'included' => [{ 'type' => 'appStoreVersionPhasedReleases', 'id' => 'ph1', 'attributes' => { 'phasedReleaseState' => 'ACTIVE', 'currentDayNumber' => 2, 'startDate' => '2026-09-28T14:00:00Z', 'secret' => SECRET } }]
           },
           '/v1/builds' => { 'data' => [{ 'id' => 'b23', 'type' => 'builds', 'attributes' => { 'version' => '23', 'processingState' => 'VALID', 'uploadedDate' => '2026-09-28T12:00:00Z', 'expired' => false, 'access_token' => SECRET }, 'relationships' => { 'preReleaseVersion' => { 'data' => { 'id' => 'p1' } } } }],
             'included' => [{ 'id' => 'p1', 'type' => 'preReleaseVersions', 'attributes' => { 'version' => '1.0.6' } }] }
@@ -39,6 +39,7 @@ module StoreStatusTest
         calls = []; result = StoreStatus.apple(reader(responses, calls))
         assert(result['status'] == 'ok', 'complete Apple read')
         assert(result['versions'][0].slice('version', 'build', 'state', 'phasedReleaseState') == { 'version' => '1.0.6', 'build' => '23', 'state' => 'IN_REVIEW', 'phasedReleaseState' => 'ACTIVE' }, 'linked version/build/state')
+        assert(result['versions'][0].slice('phasedReleaseDay', 'phasedReleaseStartedAt') == { 'phasedReleaseDay' => 2, 'phasedReleaseStartedAt' => '2026-09-28T14:00:00Z' }, 'rollout day and start')
         assert(result['builds'][0]['version'] == '1.0.6', 'marketing version from pre-release relation')
         assert(!JSON.generate(result).include?(SECRET), 'drop unapproved Apple fields')
         assert(calls.length == 3 && calls.all? { |_, request| request.method == 'GET' }, 'only three GET requests')
@@ -82,6 +83,33 @@ module StoreStatusTest
         rejects('unexpected_response') { StoreStatus.android(reader({ path => { 'releases' => SECRET } })) }
         empty = StoreStatus.android(reader({ path => {} }))
         assert(empty['releases'].empty?, 'valid empty response does not invent a published release')
+      },
+      'Markdown shows the rollout state and day from sanitized values only' => lambda {
+        version = lambda do |state, day|
+          attributes = { 'phasedReleaseState' => state, 'currentDayNumber' => day, 'startDate' => SECRET }.compact
+          row = { 'type' => 'appStoreVersions', 'id' => 'v1', 'attributes' => { 'versionString' => '1.0.6', 'appStoreState' => 'READY_FOR_SALE', 'releaseType' => 'AFTER_APPROVAL' } }
+          row['relationships'] = { 'appStoreVersionPhasedRelease' => { 'data' => { 'id' => 'ph1' } } } if state
+          result = StoreStatus.apple(reader({
+            '/v1/apps' => { 'data' => [{ 'id' => '1234567890', 'attributes' => { 'bundleId' => 'app.jolene' } }] },
+            '/v1/apps/1234567890/appStoreVersions' => { 'data' => [row], 'included' => state ? [{ 'type' => 'appStoreVersionPhasedReleases', 'id' => 'ph1', 'attributes' => attributes }] : [] },
+            '/v1/builds' => { 'data' => [] }
+          }))
+          android = { 'status' => 'ok', 'releases' => [{ 'releaseName' => '1.0.6', 'versionCodes' => ['23'], 'state' => 'RELEASE_LIFECYCLE_STATE_PUBLISHED' }] }
+          text = StoreStatus.markdown({ 'observedAt' => '2026-09-28T13:00:00Z', 'ios' => result, 'android' => android })
+          assert(!text.include?(SECRET) && !JSON.generate(result).include?(SECRET), 'rollout fields sanitized')
+          assert(result['versions'][0]['phasedReleaseStartedAt'].nil?, 'malformed rollout start is dropped')
+          assert(text.include?('| Android production | 1.0.6 | 23 | RELEASE_LIFECYCLE_STATE_PUBLISHED | non distinguée par cette API |'), 'Android rollout is never inferred')
+          text.lines.find { |line| line.start_with?('| iOS |') }.strip
+        end
+        assert(version.call('ACTIVE', 2) == '| iOS | 1.0.6 | aucun | READY_FOR_SALE | ACTIVE, jour 2 sur 7 |', 'active rollout shows its day')
+        assert(version.call('PAUSED', 3) == '| iOS | 1.0.6 | aucun | READY_FOR_SALE | PAUSED, jour 3 sur 7 |', 'paused rollout shows its day')
+        assert(version.call('COMPLETE', 7) == '| iOS | 1.0.6 | aucun | READY_FOR_SALE | COMPLETE |', 'complete rollout needs no day')
+        assert(version.call('INACTIVE', nil) == '| iOS | 1.0.6 | aucun | READY_FOR_SALE | INACTIVE |', 'inactive rollout is not a publication')
+        assert(version.call(nil, nil) == '| iOS | 1.0.6 | aucun | READY_FOR_SALE | aucune |', 'absent rollout is stated')
+        [8, -1, '2', 2.5, SECRET].each do |day|
+          assert(version.call('ACTIVE', day) == '| iOS | 1.0.6 | aucun | READY_FOR_SALE | ACTIVE, jour non lu |', "unexpected rollout day is not printed: #{day.class}")
+        end
+        assert(version.call('NEW_PHASED_STATE', 2) == '| iOS | 1.0.6 | aucun | READY_FOR_SALE | UNKNOWN |', 'unknown rollout state stays unknown')
       },
       'HTTP failure body is never surfaced, including auth details' => lambda {
         r = StoreStatus::Reader.new(SECRET, transport: ->(_uri, _request) { Response.new('401', SECRET) })

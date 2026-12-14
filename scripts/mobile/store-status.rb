@@ -42,6 +42,11 @@ module StoreStatus
     allowed.include?(value) ? value : 'UNKNOWN'
   end
 
+  # Apple's phased release runs over seven days; any other value is not reported.
+  def self.phased_day(value)
+    value.is_a?(Integer) && value.between?(0, 7) ? value : nil
+  end
+
   # Hard allowlist also applies to Apple's pagination links. Never follow redirects.
   def self.allowed_get?(uri)
     return false unless uri.scheme == 'https' && uri.port == 443 && uri.userinfo.nil? && uri.fragment.nil?
@@ -127,6 +132,7 @@ module StoreStatus
         'state' => enum(attrs['appVersionState'] || attrs['appStoreState'], APPLE_STATES),
         'releaseType' => enum(attrs['releaseType'], %w[MANUAL AFTER_APPROVAL SCHEDULED]),
         'phasedReleaseState' => phased.empty? ? nil : enum(phased['phasedReleaseState'], %w[INACTIVE ACTIVE PAUSED COMPLETE]),
+        'phasedReleaseDay' => phased_day(phased['currentDayNumber']), 'phasedReleaseStartedAt' => timestamp(phased['startDate']),
         'createdAt' => timestamp(attrs['createdDate']), 'uploadedAt' => timestamp(build['uploadedDate'])
       }
     end
@@ -199,13 +205,21 @@ module StoreStatus
     report
   end
 
+  # Only sanitized values reach this label: an allowlisted state and a day between 0 and 7.
+  def self.phased_label(row)
+    state = row['phasedReleaseState']
+    return 'aucune' if state.nil?
+    return state unless %w[ACTIVE PAUSED].include?(state)
+    "#{state}, #{row['phasedReleaseDay'] ? "jour #{row['phasedReleaseDay']} sur 7" : 'jour non lu'}"
+  end
+
   def self.markdown(report)
     lines = ['## Statut des stores — lecture seule', '', "Observation UTC : #{report['observedAt']}", '',
-      '| Plateforme | Version / releaseName | Build / versionCode | État API |', '| --- | --- | --- | --- |']
-    report.fetch('ios').fetch('versions', []).each { |r| lines << "| iOS | #{r['version'] || 'inconnue'} | #{r['build'] || 'aucun'} | #{r['state']} |" }
-    report.fetch('android').fetch('releases', []).each { |r| lines << "| Android production | #{r['releaseName'] || 'non numérique'} | #{r['versionCodes'].map { |v| v || 'inconnu' }.join(', ')} | #{r['state']} |" }
+      '| Plateforme | Version / releaseName | Build / versionCode | État API | Publication progressive |', '| --- | --- | --- | --- | --- |']
+    report.fetch('ios').fetch('versions', []).each { |r| lines << "| iOS | #{r['version'] || 'inconnue'} | #{r['build'] || 'aucun'} | #{r['state']} | #{phased_label(r)} |" }
+    report.fetch('android').fetch('releases', []).each { |r| lines << "| Android production | #{r['releaseName'] || 'non numérique'} | #{r['versionCodes'].map { |v| v || 'inconnu' }.join(', ')} | #{r['state']} | non distinguée par cette API |" }
     %w[ios android].each { |p| lines << "\n#{p} : #{report[p]['status']}#{report[p]['reason'] ? " (#{report[p]['reason']})" : ''}." }
-    lines << "\nVoir le JSON pour les builds en traitement, la publication progressive iOS et les limites Android. Une liste vide ne confirme aucune publication."
+    lines << "\nVoir le JSON pour les builds en traitement, le type de sortie iOS, le début de la publication progressive et les limites Android. Une liste vide ne confirme aucune publication."
     lines.join("\n") + "\n"
   end
 end
