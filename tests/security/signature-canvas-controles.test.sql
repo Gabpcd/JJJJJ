@@ -133,6 +133,22 @@ BEGIN
         E'    -- Auto-update du statut\n'
         || E'    IF NEW.signature_soignant = TRUE AND NEW.signature_etablissement = TRUE THEN\n');
     END IF;
+    -- Successeur 20261214090000 (lot C des clés API) : seul l'en-tête apikey est
+    -- ajouté devant Authorization dans chaque appel net.http_post de ces cinq
+    -- déclencheurs (même lecture du Vault, répétée) ; retiré, le corps doit rester
+    -- exactement celui épinglé (aucune autre dérive admise).
+    IF pin.signature IN ('public.dec_email_contrat_a_signer()','public.dec_email_contrat_signe_complet()',
+        'public.dec_notif_signature_soignant_recue()','public.dec_push_contrat_a_signer()',
+        'public.dec_push_contrat_signe_complet()') THEN
+      corps:=replace(corps,
+        E'        ''apikey'', (\n'
+        || E'          SELECT decrypted_secret\n'
+        || E'          FROM vault.decrypted_secrets\n'
+        || E'          WHERE name = ''service_role_key''\n'
+        || E'          LIMIT 1\n'
+        || E'        ),\n',
+        '');
+    END IF;
     IF corps IS NULL OR md5(corps) IS DISTINCT FROM pin.expected_md5 THEN
       RAISE EXCEPTION 'CANVAS_TEST_DEPENDENCY_CHANGED: %',pin.signature;
     END IF;

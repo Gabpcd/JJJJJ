@@ -1,0 +1,461 @@
+{
+  "description": "Lot C de docs/MIGRATION_CLES_API_SUPABASE.md : appels Base -> Edge Functions qui présentent la clé secrète dans apikey, Bearer conservé. Définitions LIVE relues en production le 14/12/2026 (pg_get_functiondef, cron.job.command), conservées dans avant/ pour le retour arrière. Les empreintes sont des md5 de texte (pg_proc.prosrc, commande du job) : aucune valeur de secret.",
+  "migration": "supabase/migrations/20261214090000_cles_api_lot_c_apikey_appels_base_edge.sql",
+  "forme": "'apikey', <clé>, 'Authorization', 'Bearer ' || <clé> : même expression, lue au même endroit qu'avant",
+  "fonctions": [
+    {
+      "signature": "dec_email_contrat_a_signer()",
+      "retour": "trigger",
+      "proconfig": "search_path=\"\"",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "send-email"
+      ],
+      "appels": 1,
+      "md5_avant": "b8fa47fa053ba25fdb81c8940b681bfe",
+      "md5_apres": "214136e11a10f6b84407e4a0dd835257",
+      "md5_definition_avant": "20382db5c7604c8eaffcd5802581115a",
+      "avant": "avant/fonctions/dec_email_contrat_a_signer.sql"
+    },
+    {
+      "signature": "dec_email_contrat_signe_complet()",
+      "retour": "trigger",
+      "proconfig": "search_path=\"\"",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "send-email"
+      ],
+      "appels": 2,
+      "md5_avant": "e82e92b81735c406e35bb5340f28c6a5",
+      "md5_apres": "696d9f335f681c731f070192f9e8a5ee",
+      "md5_definition_avant": "51186606be86b93c6d7f5c79a6318c6e",
+      "avant": "avant/fonctions/dec_email_contrat_signe_complet.sql"
+    },
+    {
+      "signature": "dec_email_invitation_equipe_etab()",
+      "retour": "trigger",
+      "proconfig": "search_path=\"\"",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "send-email"
+      ],
+      "appels": 1,
+      "md5_avant": "5b7341a22bbdd8f31bbae6da0775139f",
+      "md5_apres": "d79e4637db7aa6d0f80b8e3ed38b0691",
+      "md5_definition_avant": "78639a0d69c4df40b900bf3614d94ede",
+      "avant": "avant/fonctions/dec_email_invitation_equipe_etab.sql"
+    },
+    {
+      "signature": "dec_notif_signature_soignant_recue()",
+      "retour": "trigger",
+      "proconfig": "search_path=\"\"",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "send-email",
+        "send-push"
+      ],
+      "appels": 2,
+      "md5_avant": "1c07fc484466358ba0975d2ba2b8a4b9",
+      "md5_apres": "31c270fe4711b4a43dba75774057a876",
+      "md5_definition_avant": "5a062e4e18140a3d80062ebc12f27a4d",
+      "avant": "avant/fonctions/dec_notif_signature_soignant_recue.sql"
+    },
+    {
+      "signature": "dec_push_contrat_a_signer()",
+      "retour": "trigger",
+      "proconfig": "search_path=\"\"",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "send-push"
+      ],
+      "appels": 1,
+      "md5_avant": "3d2227081bec9d55d34d2a232a703b43",
+      "md5_apres": "8d64587b1bdf246402f24f2421060432",
+      "md5_definition_avant": "3243f44f89ed7975df81371d830da77a",
+      "avant": "avant/fonctions/dec_push_contrat_a_signer.sql"
+    },
+    {
+      "signature": "dec_push_contrat_signe_complet()",
+      "retour": "trigger",
+      "proconfig": "search_path=\"\"",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "send-push"
+      ],
+      "appels": 2,
+      "md5_avant": "5900565c77313d0ca019c5b933c1b9d0",
+      "md5_apres": "3197b30f0e3796738594f01ce13892d3",
+      "md5_definition_avant": "a6d2d64bf1bcf4241bbd1074fd5eb489",
+      "avant": "avant/fonctions/dec_push_contrat_signe_complet.sql"
+    },
+    {
+      "signature": "fn_admin_lever_suspension(uuid,text)",
+      "retour": "jsonb",
+      "proconfig": "search_path=public, extensions",
+      "execute_authenticated": true,
+      "categorie_inventaire": "ADMIN_EST_ADMIN_VALIDE",
+      "cibles": [
+        "send-email"
+      ],
+      "appels": 1,
+      "md5_avant": "67b884c7a6458a82481bb584066ae3f5",
+      "md5_apres": "a79c8aa015d5115149c929df4c634c02",
+      "md5_definition_avant": "047293cec48f3ba7d641a262ebfefd26",
+      "avant": "avant/fonctions/fn_admin_lever_suspension.sql"
+    },
+    {
+      "signature": "fn_demander_confirmations_presence()",
+      "retour": "jsonb",
+      "proconfig": "search_path=public",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "send-push"
+      ],
+      "appels": 2,
+      "md5_avant": "bb6a0a999b08c8277b085eff7165d987",
+      "md5_apres": "aefbd374467266fb6d014a9de25f2ae0",
+      "md5_definition_avant": "c62f82f407a08eac10e7940db94229c1",
+      "avant": "avant/fonctions/fn_demander_confirmations_presence.sql"
+    },
+    {
+      "signature": "fn_detecter_noshow_et_remplacer()",
+      "retour": "jsonb",
+      "proconfig": "search_path=public",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "send-push"
+      ],
+      "appels": 2,
+      "md5_avant": "57264c4830f4baedd673ce18be368da1",
+      "md5_apres": "f21390cdc6016b0f53de8a1b6a29e0dc",
+      "md5_definition_avant": "52f1704a13b9860328bfb9ed898bdb64",
+      "avant": "avant/fonctions/fn_detecter_noshow_et_remplacer.sql"
+    },
+    {
+      "signature": "fn_enregistrer_numero_dpae(uuid,text)",
+      "retour": "jsonb",
+      "proconfig": "search_path=public",
+      "execute_authenticated": true,
+      "categorie_inventaire": "MIXTE_TENANT_ADMIN",
+      "cibles": [
+        "send-email"
+      ],
+      "appels": 1,
+      "md5_avant": "0d6fb5c6692759e3972746d8dbc196f9",
+      "md5_apres": "247c0d077bfe6baa6359ee8117efac71",
+      "md5_definition_avant": "d741774bfeb364afa4e251cc68b543ea",
+      "avant": "avant/fonctions/fn_enregistrer_numero_dpae.sql"
+    },
+    {
+      "signature": "fn_envoyer_message_contact(text,text,text)",
+      "retour": "jsonb",
+      "proconfig": "search_path=\"\"",
+      "execute_authenticated": true,
+      "categorie_inventaire": "MIXTE_TENANT_ADMIN",
+      "cibles": [
+        "notify-support"
+      ],
+      "appels": 1,
+      "md5_avant": "56c11d293f6efd76ef40c0c9f9768193",
+      "md5_apres": "cdb0cc05b4cdb5d4076e469c9ba6fc56",
+      "md5_definition_avant": "6cfb4b1b3d09393a44ade82ff7e3e880",
+      "avant": "avant/fonctions/fn_envoyer_message_contact.sql"
+    },
+    {
+      "signature": "fn_envoyer_rappels_notation_j1()",
+      "retour": "jsonb",
+      "proconfig": "search_path=public, extensions",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "send-email"
+      ],
+      "appels": 1,
+      "md5_avant": "e137e0dbd0ecc43278a4cdcd2680bf7b",
+      "md5_apres": "a85d0571382c95cf0987bb3b3afdd620",
+      "md5_definition_avant": "cebe9cb52c58b6751b9d89bb537db9e7",
+      "avant": "avant/fonctions/fn_envoyer_rappels_notation_j1.sql"
+    },
+    {
+      "signature": "fn_escalade_remplacement_non_pourvu()",
+      "retour": "jsonb",
+      "proconfig": "search_path=public",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "send-push"
+      ],
+      "appels": 1,
+      "md5_avant": "fdf0ea8de87c157c005fe8d9e5c2b460",
+      "md5_apres": "42c19511d733c818de7835e1548701d9",
+      "md5_definition_avant": "3b34bd59280a82fed65e42974caebd40",
+      "avant": "avant/fonctions/fn_escalade_remplacement_non_pourvu.sql"
+    },
+    {
+      "signature": "fn_matching_inverse_dispos()",
+      "retour": "jsonb",
+      "proconfig": "search_path=public",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "send-push"
+      ],
+      "appels": 1,
+      "md5_avant": "2a570cb7a14f016dbe9887e4eaf82430",
+      "md5_apres": "87d07251a2df39cf16ebe6eebd86bd3a",
+      "md5_definition_avant": "ffecc6021b39d429bb8268e074ffdad4",
+      "avant": "avant/fonctions/fn_matching_inverse_dispos.sql"
+    },
+    {
+      "signature": "fn_rappel_dpae_quotidien()",
+      "retour": "jsonb",
+      "proconfig": "search_path=public",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "send-push"
+      ],
+      "appels": 1,
+      "md5_avant": "9416fc56d1f28cd3438e4f7bcfc6ed2b",
+      "md5_apres": "4499bde18c3665816e2211ec1c9b90f9",
+      "md5_definition_avant": "6b9f75e5de27b184ea7694816904e615",
+      "avant": "avant/fonctions/fn_rappel_dpae_quotidien.sql"
+    },
+    {
+      "signature": "fn_rappel_pointage_arrivee()",
+      "retour": "jsonb",
+      "proconfig": "search_path=public",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "send-push"
+      ],
+      "appels": 1,
+      "md5_avant": "80ccabf19ec521a231219f8c506e8ccd",
+      "md5_apres": "607a17aeafe87f42ba20fc97fc4b0591",
+      "md5_definition_avant": "0032ba29e1390c62612f9547925de75e",
+      "avant": "avant/fonctions/fn_rappel_pointage_arrivee.sql"
+    },
+    {
+      "signature": "fn_sourcing_lancer_import(text)",
+      "retour": "jsonb",
+      "proconfig": "search_path=pg_catalog, public, auth, vault, extensions",
+      "execute_authenticated": true,
+      "categorie_inventaire": "MIXTE_TENANT_ADMIN",
+      "cibles": [
+        "import-annuaire-rpps",
+        "import-finess"
+      ],
+      "appels": 1,
+      "md5_avant": "f7f64592b048ede63364b9b48fadd4e4",
+      "md5_apres": "d5d91711c77fd1881cf382f571f75662",
+      "md5_definition_avant": "0987418782d20ca8a239da237153981b",
+      "avant": "avant/fonctions/fn_sourcing_lancer_import.sql"
+    },
+    {
+      "signature": "fn_trg_auto_notify_mission_urgente()",
+      "retour": "trigger",
+      "proconfig": "search_path=public, extensions",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "send-push",
+        "send-email",
+        "send-sms"
+      ],
+      "appels": 3,
+      "md5_avant": "9496cc749e6d84434dc3f37af4330515",
+      "md5_apres": "2ef9a8415104258e54bf66f125317dda",
+      "md5_definition_avant": "91aa9abea4b03e6eed7c56eb6aa72890",
+      "avant": "avant/fonctions/fn_trg_auto_notify_mission_urgente.sql"
+    },
+    {
+      "signature": "fn_trg_compteur_absences_sans_prevenir()",
+      "retour": "trigger",
+      "proconfig": "search_path=public, extensions",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "send-email"
+      ],
+      "appels": 1,
+      "md5_avant": "e77de6c3cb7002a000d315793a33a845",
+      "md5_apres": "d40ef473e3a16e00ee4d446f0dc3dc9d",
+      "md5_definition_avant": "2446c8ccc6f4c4c1af673c402d9a137a",
+      "avant": "avant/fonctions/fn_trg_compteur_absences_sans_prevenir.sql"
+    },
+    {
+      "signature": "fn_trg_favori_nouvelle_mission()",
+      "retour": "trigger",
+      "proconfig": "search_path=public, extensions",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "send-email"
+      ],
+      "appels": 1,
+      "md5_avant": "276ed8cd8318a26f95902669c71f509e",
+      "md5_apres": "4083aec7d45624b9305e45b0711675c7",
+      "md5_definition_avant": "425e7557250f92dec018643fbb1b69c1",
+      "avant": "avant/fonctions/fn_trg_favori_nouvelle_mission.sql"
+    },
+    {
+      "signature": "fn_trg_litige_notify_support()",
+      "retour": "trigger",
+      "proconfig": "search_path=public, extensions",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "notify-support"
+      ],
+      "appels": 1,
+      "md5_avant": "2501cc11a1489027084fdbdaed6c8532",
+      "md5_apres": "16a6d8cf800c510818a235e3d5add3c3",
+      "md5_definition_avant": "2fa924dc44370269d53c62e1e1290041",
+      "avant": "avant/fonctions/fn_trg_litige_notify_support.sql"
+    },
+    {
+      "signature": "fn_trigger_regen_pdf_immediate(uuid)",
+      "retour": "bigint",
+      "proconfig": "search_path=public",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "generate-invoice"
+      ],
+      "appels": 1,
+      "md5_avant": "474439c3db1d6ecc4df6cbaf5d952329",
+      "md5_apres": "7bd855e385dcfb580c91d3d2e919d780",
+      "md5_definition_avant": "0142b44a467897bf7de0d84854f62be0",
+      "avant": "avant/fonctions/fn_trigger_regen_pdf_immediate.sql"
+    },
+    {
+      "signature": "fn_tripwire_alerte(text,text)",
+      "retour": "void",
+      "proconfig": "search_path=public",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "notify-support"
+      ],
+      "appels": 1,
+      "md5_avant": "fb5518d1b26e0ceeeac0fe4183092663",
+      "md5_apres": "ae94fcda63d7ec3fb1e1650c529e5745",
+      "md5_definition_avant": "f16ed157503b58fcf72922fe67e2239d",
+      "avant": "avant/fonctions/fn_tripwire_alerte.sql"
+    },
+    {
+      "signature": "fn_vagues_notification_urgentes()",
+      "retour": "jsonb",
+      "proconfig": "search_path=public",
+      "execute_authenticated": false,
+      "categorie_inventaire": null,
+      "cibles": [
+        "send-push"
+      ],
+      "appels": 2,
+      "md5_avant": "5bd6c42b146dcc229448a7af289e4514",
+      "md5_apres": "f130d69e54811bcdac065fc364071204",
+      "md5_definition_avant": "dee6c5b6e98977e7b87895e64b2a159a",
+      "avant": "avant/fonctions/fn_vagues_notification_urgentes.sql"
+    }
+  ],
+  "jobs": [
+    {
+      "jobname": "avis-parrainage-post-mission",
+      "planification": "0 11 * * *",
+      "actif_avant": true,
+      "cible": "avis-parrainage",
+      "md5_avant": "ad81fb9a0f3d13c43c506c93fd7188ae",
+      "md5_apres": "e1348d38445bd7e37814aea3b1c497d1",
+      "avant": "avant/jobs/avis-parrainage-post-mission.sql"
+    },
+    {
+      "jobname": "digest-hebdo-soignants",
+      "planification": "0 9 * * 4",
+      "actif_avant": true,
+      "cible": "digest-hebdo",
+      "md5_avant": "d68a7cb756765f13218be6e537a343c4",
+      "md5_apres": "79bf9d116fefc5d823111be67dcd0d56",
+      "avant": "avant/jobs/digest-hebdo-soignants.sql"
+    },
+    {
+      "jobname": "jolene_acquisition_bmo_mensuel",
+      "planification": "15 2 2 * *",
+      "actif_avant": false,
+      "cible": "import-bmo-acquisition",
+      "md5_avant": "adc3f6f694cdba4347a356d98b2ff240",
+      "md5_apres": "4d955407a4a440cac109952807f458f0",
+      "avant": "avant/jobs/jolene_acquisition_bmo_mensuel.sql"
+    },
+    {
+      "jobname": "jolene_acquisition_boamp_quotidien",
+      "planification": "35 5,15 * * *",
+      "actif_avant": false,
+      "cible": "import-boamp-acquisition",
+      "md5_avant": "3df22cd1f20d950049fe4e618e9e6a36",
+      "md5_apres": "37f382d7d27a26120e09e8f1b0b0df91",
+      "avant": "avant/jobs/jolene_acquisition_boamp_quotidien.sql"
+    },
+    {
+      "jobname": "relance-soignants-inactifs",
+      "planification": "0 10 * * 1",
+      "actif_avant": true,
+      "cible": "relance-inactifs",
+      "md5_avant": "4d334098f99317286d7c6ad9825b62c1",
+      "md5_apres": "93c3453f5fb9e2aeef43a382beefe33a",
+      "avant": "avant/jobs/relance-soignants-inactifs.sql"
+    },
+    {
+      "jobname": "sepa-auto-charge-daily",
+      "planification": "0 6 * * *",
+      "actif_avant": true,
+      "cible": "sepa-auto-charge",
+      "md5_avant": "6bef9654ed693385530332903be69601",
+      "md5_apres": "e8af8ebf3c40da970e4ae38f9ac3b54b",
+      "avant": "avant/jobs/sepa-auto-charge-daily.sql"
+    },
+    {
+      "jobname": "sync-chorus-status-hourly",
+      "planification": "0 7-22/2 * * *",
+      "actif_avant": true,
+      "cible": "sync-chorus-status",
+      "md5_avant": "767ccc7921bc60cd46196a8b6b713e5c",
+      "md5_apres": "f953d7e8a94f8af539c9c287c6062e51",
+      "avant": "avant/jobs/sync-chorus-status-hourly.sql"
+    },
+    {
+      "jobname": "weekly-invoicing",
+      "planification": "0 4 * * *",
+      "actif_avant": true,
+      "cible": "weekly-invoicing-cron",
+      "md5_avant": "9d78dfbdd439a034ce20ccd6e4f87bc4",
+      "md5_apres": "d4aab81cb71bea0eeaeeb94b28ff4326",
+      "avant": "avant/jobs/weekly-invoicing.sql"
+    }
+  ],
+  "exclus": [
+    {
+      "objet": "public.fn_envoyer_otp_signature(uuid)",
+      "cible": "send-sms",
+      "raison": "Épinglée par le circuit SMS du staging (scripts/ci/sms-signature-staging*, install-sms-staging-closed.contract.json, tests/security/otp-signature-routage-projet.test.sql) : revue préalable exigée."
+    },
+    {
+      "objet": "public.fn_pointer_arrivee(uuid,numeric,numeric,numeric,text,text,text)",
+      "cible": "send-push",
+      "raison": "Corps épinglé à deux états (avant ou après #1239) par tests/node/rupture-contrat-signe.node.mjs, tests/postgres/regime-mission-rouverte.pg17.mjs et tests/postgres/rupture-contrat-signe.pg17.mjs, qui relisent le dump courant : un troisième corps les casserait à la re-baseline."
+    }
+  ],
+  "hors_lot": [
+    "private.fn_appeler_edge_critique (x-jolene-cron-secret)",
+    "private.fn_lancer_purge_stockage_rgpd (x-jolene-cron-secret)"
+  ]
+}
