@@ -21,10 +21,11 @@ Le script utilise `Spaceship::ConnectAPI::Token` et `Google::Auth::ServiceAccoun
 ## Résultat
 
 - Rapport JSON expurgé et résumé Markdown disponibles dans les artefacts GitHub et le résumé du job, datés en UTC.
-- iOS : version marketing, build associé, état Apple de la version, type de sortie, état de publication progressive lorsqu'il existe, dates de création/téléversement. Les builds en traitement sont aussi listés avec leur version marketing et leur état de traitement.
+- iOS : version marketing, build associé, état Apple de la version, type de sortie, état de publication progressive lorsqu'il existe, avec son jour (0 à 7) et sa date de début, dates de création/téléversement. Les builds en traitement sont aussi listés avec leur version marketing et leur état de traitement.
 - Android : releases de la piste `production`, nom de release lorsqu'il est numérique, versionCodes actifs et état du cycle de validation/publication.
 - Une lecture refusée devient `unavailable` avec un code générique (`http_401`, `http_403`, etc.), sans corps d'erreur fournisseur. Un état inconnu ou une pagination tronquée devient `partial`. Ces deux situations font échouer le job afin de signaler le diagnostic incomplet, tout en conservant les résultats de l'autre store.
 - Une liste vide n'est jamais décrite comme une version publiée.
+- Le résumé Markdown, repris dans le journal du job, porte pour chaque version iOS la colonne « Publication progressive » : `aucune`, `INACTIVE`, `COMPLETE`, ou `ACTIVE` / `PAUSED` suivi du jour sur sept (« jour non lu » si Apple ne renvoie pas un entier de 0 à 7 ; Apple ne documente pas les bornes de ce champ, l'intervalle est un choix de prudence et la valeur est imprimée telle quelle). Le jour n'est pas une part d'appareils : le barème d'Apple n'est pas repris ici. Limite connue, antérieure à cette colonne : une publication progressive rattachée à la version mais renvoyée sans attributs s'affiche « aucune ». Pour Android, la colonne dit « non distinguée par cette API » : l'état `PUBLISHED` couvre un déploiement complet, partiel ou suspendu.
 
 Les états Apple `IN_REVIEW`, `PENDING_DEVELOPER_RELEASE`, `READY_FOR_SALE`/`READY_FOR_DISTRIBUTION` sont distincts. Un build `VALID` est un build traité, pas une preuve de publication. De même, le statut Google `APPROVED_NOT_PUBLISHED` reste distinct de `PUBLISHED`.
 
@@ -44,7 +45,7 @@ Le workflow est manuel et lit toujours le code de `main`, même lorsqu'il est la
 bundle exec ruby scripts/mobile/store-status.test.rb
 ```
 
-Les huit contrôles fonctionnent sans réseau et sans credentials : liens version/build Apple, séparation approbation/publication Google, états inconnus (dont type de sortie et publication progressive iOS), expurgation JSON/Markdown, réponses malformées, corps d'erreur sensibles, endpoints/redirections/pagination et méthodes GET.
+Les neuf contrôles fonctionnent sans réseau et sans credentials : liens version/build Apple, séparation approbation/publication Google, états inconnus (dont type de sortie et publication progressive iOS), colonne « Publication progressive » du résumé (état, jour, valeurs inattendues jamais imprimées), expurgation JSON/Markdown, réponses malformées, corps d'erreur sensibles, endpoints/redirections/pagination et méthodes GET.
 
 ## Sources officielles consultées le 28 septembre 2026
 

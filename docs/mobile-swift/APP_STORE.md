@@ -22,8 +22,9 @@ non encore servi reste en 2.0.1 (33). Heures UTC.
 
 Restent ouverts :
 
-- relire l'état de la publication progressive (`phasedReleaseState`) de la 2.0.2 dans le JSON de l'artefact de
-  `mobile-store-status.yml` ;
+- relire l'état de la publication progressive (`phasedReleaseState`) de la 2.0.2 : au 14/12/2026 il n'était
+  écrit que dans le JSON de l'artefact de `mobile-store-status.yml` ; depuis #1252, le résumé du relevé le porte
+  dans sa colonne « Publication progressive », avec le jour sur sept ;
 - mesurer le taux de reconnexion (`LOT7.md` §6 et §8) ;
 - recette du build 34 sur iPhone physique (`RECETTE_DEVICE_LOT4.md`, `RECETTE_DEVICE_LOT5.md`) : non faite ;
 - les points ouverts de la section « État au 12/12/2026 » (publication progressive de la 2.0.1 non relue, alerte
