@@ -21,7 +21,7 @@ non relue (run `mobile-store-status.yml` 49226554679 ; `APP_STORE.md`, « État 
 | `mobile-delivery.yml` fonctionne séparément pour iOS Swift et Android Capacitor | **vérifié par lecture et tests, non exécuté** : depuis le lot 6, `mobile-delivery.yml` ne livre qu'Android (`MOBILE_DELIVERY_PLATFORM: android`, job unique `native` ou `ota`) ; iOS passe par `ios-native-testflight.yml` puis `ios-native-app-store.yml`. Le retrait de `ios/` ne change rien au chemin Android : `npx cap sync` (dans `npm run build:mobile`) ne synchronise que les plateformes dont le dossier existe. Aucun run de livraison lancé par ce lot. Seuls des commentaires de ce workflow ont changé |
 | CI web inchangée verte ; aucune référence à `ios/App` dans `scripts/` | `grep -r 'ios/App' scripts/ .github/` vide ; CI à lire sur la PR |
 | Décision Android consignée | `DECISION_ANDROID.md` |
-| Prérequis du plan : « après un cycle de production stable de 2.x » | **non démontré, écart acté** : crash-free non mesuré, réception d'un push de production non vérifiée, aucune ligne `CONNEXION` de l'app Swift en production (§6 ; suivi proposé à part, §8). Le nettoyage est fait quand même parce que les tags d'archive (§4) gardent le retour arrière (§5) : rien de ce qui est retiré n'est perdu |
+| Prérequis du plan : « après un cycle de production stable de 2.x » | **non démontré, écart acté** : crash-free non mesuré, réception d'un push de production non vérifiée, aucune ligne `CONNEXION` de l'app Swift en production au 08/12/2026 (§6 ; suivi proposé à part, §8 ; depuis la 2.0.1, des lignes s'écrivent : `APP_STORE.md`, « État au 12/12/2026 » et « État au 14/12/2026 »). Le nettoyage est fait quand même parce que les tags d'archive (§4) gardent le retour arrière (§5) : rien de ce qui est retiré n'est perdu |
 
 ## 2. Ce qui est retiré de `main`
 
@@ -164,7 +164,7 @@ maintenues dans ce dépôt. Les flows Maestro servent de base de scénarios à u
 | Publication progressive non interrompue | **terminée** (sept jours depuis la mise en vente du 27/11) | consigne du lot 7 ; non relu dans App Store Connect par ce lot |
 | Push de production reçu sur un token enregistré par 2.0.0 | **non vérifié** : 2.0.0 enregistre bien des tokens iOS en production ; la réception d'un push n'est pas vérifiée ici | `tokens_push` en production, lecture agrégée du 08/12/2026 ; chiffres conservés hors du dépôt |
 | Crash-free ≥ 99,5 % | **non mesuré** | pas d'accès Sentry depuis cette session |
-| Taux de reconnexion suivi via `fn_audit_connexion` | **non mesuré, et non mesurable en l'état** | voir ci-dessous |
+| Taux de reconnexion suivi via `fn_audit_connexion` | **non mesuré** ; non mesurable au 08/12/2026, mesurable depuis la 2.0.1 (cause et correctif ci-dessous, premières lignes de production relues les 12/12 et 14/12/2026) | voir ci-dessous |
 
 Taux de reconnexion, lecture agrégée de `journaux_audit` du 08/12/2026 (aucune donnée nominative
 relevée, chiffres conservés hors du dépôt) : depuis la mise en vente, aucune ligne `CONNEXION` ou
@@ -255,7 +255,7 @@ doit réussir (aucune différence).
 - Lecture de production du 14/12/2026 vers 06:30 UTC (résultats agrégés seulement) : sous
   `jolene-ios/2.0.2`, une `CONNEXION` le 13/12/2026 à 12:33 UTC et une `DECONNEXION` le 13/12/2026 à
   12:36 UTC ; ni le binaire d'origine de ces lignes (TestFlight interne, relecteur Apple, App Store) ni
-  leur compte ne sont relevés. Sous `jolene-ios/2.0.1` : toujours une seule `CONNEXION` (11/12/2026 à
+  le compte utilisateur qui les a écrites ne sont relevés. Sous `jolene-ios/2.0.1` : toujours une seule `CONNEXION` (11/12/2026 à
   13:15 UTC) et aucune `DECONNEXION`. C'est la première `DECONNEXION` de production relue pour l'app
   Swift ; le taux de reconnexion n'est toujours pas mesuré (`APP_STORE.md`, « État au 14/12/2026 »).
 
