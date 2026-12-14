@@ -82,7 +82,9 @@ jobs:
         # sur PostgreSQL 17 dans le job « Paiements — verrous PostgreSQL 17 éphémère ».
         # taux-horaire-minimum-salarie.node.mjs (migration 20261125120000) : même plancher du taux salarié dans la
         # migration, le repli du site et l'app iOS ; même texte de refus ; plus aucun 11,65 dans src/ et ios-native/.
-        run: node --test tests/node/mobile-delivery-plan.node.mjs tests/node/check-rpc-contracts.node.mjs tests/node/textes-juridiques-ios.node.mjs tests/node/lecture-notes-ios.node.mjs tests/node/check-rpc-contracts-lot3.node.mjs tests/node/check-rpc-contracts-lot4.node.mjs tests/node/ios-native-testflight.node.mjs tests/node/sources-web-ios-ci.node.mjs tests/node/contrats-etablissement-ios.node.mjs tests/node/staging-lot5-fixture.node.mjs tests/node/staging-lot5-banc-sql.node.mjs tests/node/taux-horaire-minimum-salarie.node.mjs
+        # prepare-mobile-secrets.node.mjs (lot E des clés d'API, docs/MIGRATION_CLES_API_SUPABASE.md § 3.4) : le
+        # préflight des builds Android n'admet que la clé publishable de production ; la clé anon legacy est refusée.
+        run: node --test tests/node/mobile-delivery-plan.node.mjs tests/node/check-rpc-contracts.node.mjs tests/node/textes-juridiques-ios.node.mjs tests/node/lecture-notes-ios.node.mjs tests/node/check-rpc-contracts-lot3.node.mjs tests/node/check-rpc-contracts-lot4.node.mjs tests/node/ios-native-testflight.node.mjs tests/node/sources-web-ios-ci.node.mjs tests/node/contrats-etablissement-ios.node.mjs tests/node/staging-lot5-fixture.node.mjs tests/node/staging-lot5-banc-sql.node.mjs tests/node/taux-horaire-minimum-salarie.node.mjs tests/node/prepare-mobile-secrets.node.mjs
 
       - name: Gardes de la soumission App Store
         # Lot 6 (docs/mobile-swift/APP_STORE.md) : entrées, mode à blanc et confirmation, provenance du build,

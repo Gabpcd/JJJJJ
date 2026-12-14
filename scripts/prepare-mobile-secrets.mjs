@@ -12,6 +12,9 @@ export const EXPECTED_SUPABASE_URL = `https://${EXPECTED_SUPABASE_PROJECT_REF}.s
 // moderne, qui ne contient pas le project ref, au bon projet sans la recopier
 // dans les erreurs ni dans les logs du préflight.
 export const EXPECTED_SUPABASE_PUBLISHABLE_KEY_SHA256 = '97309ec66438497eb5ee1a369a55133f1d0bd449c0ea052787883b5c86c416cc';
+// Cité dans chaque refus d'une clé qui n'est pas publishable : le lecteur du journal de build
+// y trouve pourquoi la clé anon legacy n'est plus admise et quoi fournir à la place.
+const SUPABASE_KEY_MIGRATION_REFERENCE = 'docs/MIGRATION_CLES_API_SUPABASE.md § 3.4';
 
 const PUBLIC_MOBILE_ENV_NAMES = [
   'VITE_STRIPE_PUBLISHABLE_KEY',
@@ -143,27 +146,30 @@ export function validateSupabaseConfiguration(env, runtimeClientSource) {
     fail('VITE_SUPABASE_URL ne cible pas le projet Supabase de production Jolene.');
   }
 
-  if (key.startsWith('sb_secret_') || key.includes('service_role')) {
+  // Rôle d'une clé legacy (JWT) ; `undefined` pour toute autre forme, clé publishable comprise.
+  const legacyRole = decodeJwtPayloadWithoutLeaking(key)?.role;
+
+  if (key.startsWith('sb_secret_') || key.includes('service_role') || legacyRole === 'service_role') {
     fail('VITE_SUPABASE_PUBLISHABLE_KEY contient une clé serveur interdite dans une application mobile.');
   }
 
-  if (key.startsWith('sb_publishable_')) {
-    if (!/^sb_publishable_[A-Za-z0-9_-]{16,}$/.test(key)) {
-      fail('VITE_SUPABASE_PUBLISHABLE_KEY a un format invalide.');
+  if (!key.startsWith('sb_publishable_')) {
+    // Lot E des clés d'API (docs/MIGRATION_CLES_API_SUPABASE.md § 3.4) : la clé `anon` legacy
+    // n'entre plus dans une archive mobile, même celle du projet de production. Elle cesse de
+    // fonctionner à la désactivation des clés legacy (lot F), et une version installée garde
+    // la clé de son build jusqu'à sa mise à jour : le refus tombe ici, avant tout build.
+    if (legacyRole === 'anon') {
+      fail(`VITE_SUPABASE_PUBLISHABLE_KEY contient la clé anon legacy, refusée dans une archive mobile (${SUPABASE_KEY_MIGRATION_REFERENCE}). Fournir la clé publishable de production (sb_publishable_…).`);
     }
-    const fingerprint = createHash('sha256').update(key, 'utf8').digest('hex');
-    if (fingerprint !== EXPECTED_SUPABASE_PUBLISHABLE_KEY_SHA256) {
-      fail('VITE_SUPABASE_PUBLISHABLE_KEY ne correspond pas à la clé publique du projet de production.');
-    }
-  } else {
-    const payload = decodeJwtPayloadWithoutLeaking(key);
-    if (!payload || payload.iss !== 'supabase' || payload.role !== 'anon'
-      || payload.ref !== EXPECTED_SUPABASE_PROJECT_REF) {
-      fail('VITE_SUPABASE_PUBLISHABLE_KEY ne correspond pas à la clé publique anon du projet de production.');
-    }
-    if (typeof payload.exp === 'number' && payload.exp * 1000 <= Date.now()) {
-      fail('VITE_SUPABASE_PUBLISHABLE_KEY est expirée.');
-    }
+    fail(`VITE_SUPABASE_PUBLISHABLE_KEY doit être la clé publishable de production (sb_publishable_…), seule forme admise dans une archive mobile (${SUPABASE_KEY_MIGRATION_REFERENCE}).`);
+  }
+
+  if (!/^sb_publishable_[A-Za-z0-9_-]{16,}$/.test(key)) {
+    fail('VITE_SUPABASE_PUBLISHABLE_KEY a un format invalide.');
+  }
+  const fingerprint = createHash('sha256').update(key, 'utf8').digest('hex');
+  if (fingerprint !== EXPECTED_SUPABASE_PUBLISHABLE_KEY_SHA256) {
+    fail('VITE_SUPABASE_PUBLISHABLE_KEY ne correspond pas à la clé publique du projet de production.');
   }
 
   if (typeof runtimeClientSource !== 'string') {

@@ -366,13 +366,17 @@ const CORRECTIFS = [
 ].map(([signature, garde, correctif]) => ({ signature, name: signature.split('(')[0], garde, correctif }));
 
 // Redéfinitions des 20 fonctions par une migration postérieure à celle-ci. Chacune est déclarée ici avec ses seuls
-// écarts depuis le corps précédent (texte à texte, chacun présent une fois) : une redéfinition non déclarée échoue, et
-// le dump re-baseliné après son déploiement porte son corps au lieu de celui de cette migration.
+// écarts depuis le corps précédent (texte à texte, chacun présent une fois) : une redéfinition non déclarée échoue.
+// `rebaseline` est le marqueur de re-baseline du dump. Absent tant que le dump versionné date d'avant le déploiement
+// de la redéfinition : le dump peut alors porter le corps précédent ou le nouveau, et la PR de la migration passe.
+// Posé par la PR de re-baseline (« #<numéro de la PR> ») : seul le corps de cette redéfinition, ou d'une suivante,
+// reste admis, et un retour du dump au corps d'avant échoue.
 const CLE_VAULT = "(SELECT decrypted_secret FROM vault.decrypted_secrets WHERE name = 'service_role_key' LIMIT 1)";
 const REDEFINITIONS = {
   // Lot C des clés API (#1254) : paire 'apikey' devant 'Authorization' de l'appel à send-email, même clé.
   fn_enregistrer_numero_dpae: [{
     migration: '20261214090000_cles_api_lot_c_apikey_appels_base_edge.sql',
+    rebaseline: '#1256',
     ecarts: [[
       `          'Authorization', 'Bearer ' || ${CLE_VAULT}\n`,
       `          'apikey', ${CLE_VAULT},\n          'Authorization', 'Bearer ' || ${CLE_VAULT}\n`,
@@ -380,16 +384,23 @@ const REDEFINITIONS = {
   }],
 };
 
-// Corps admis dans le dump pour une fonction du lot : celui de cette migration (dump pas encore re-baseliné après une
-// redéfinition), puis celui de chaque redéfinition ultérieure. Les redéfinitions du dépôt sont exactement celles
-// déclarées ; chacune garde l'en-tête, porte la garde corrigée une fois, jamais la garde LIVE, et ne diffère du corps
-// précédent que par ses écarts déclarés.
+// Corps du dump pour une fonction du lot : celui de cette migration, puis celui de chaque redéfinition ultérieure.
+// Les redéfinitions du dépôt sont exactement celles déclarées ; chacune garde l'en-tête, porte la garde corrigée une
+// fois, jamais la garde LIVE, et ne diffère du corps précédent que par ses écarts déclarés. `admis` part du corps de
+// la dernière redéfinition re-baselinée (de celui de cette migration si aucune ne l'est) ; `ecartes` porte les corps
+// qui le précèdent, que le dump ne doit plus porter.
 export function corpsAdmisDansLeDump(c, propose, { migrations = migrationsDuDepot(), lire = name => read(`supabase/migrations/${name}`), declarees = REDEFINITIONS } = {}) {
   const definitionsDe = name => functions(lire(name)).filter(f => f.schema === 'public' && f.name === c.name);
   const trouvees = migrations.filter(name => name > MIGRATION && definitionsDe(name).length > 0);
   const attendues = declarees[c.name] ?? [];
   assert.deepEqual(trouvees, attendues.map(r => r.migration), `${c.name} : redéfinitions ultérieures du dépôt différentes de REDEFINITIONS`);
-  const admis = [propose.body];
+  // Une clé mal orthographiée (`rebaseLine`, `ecart`) laisserait l'entrée sans marqueur ou sans écarts, sans rien dire
+  // d'utile : seules ces clés existent, et le contrôle précède toute lecture de l'entrée.
+  for (const r of attendues) {
+    const inconnues = Object.keys(r).filter(cle => !['migration', 'ecarts', 'rebaseline'].includes(cle));
+    assert.deepEqual(inconnues, [], `${r.migration} : clé inconnue dans REDEFINITIONS (${c.name}) — clés admises : migration, ecarts, rebaseline`);
+  }
+  const corps = [propose.body];
   for (const r of attendues) {
     const definitions = definitionsDe(r.migration);
     assert.equal(definitions.length, 1, `${r.migration} : une seule définition de ${c.name}`);
@@ -397,15 +408,127 @@ export function corpsAdmisDansLeDump(c, propose, { migrations = migrationsDuDepo
     assert.equal(header, propose.header, `${r.migration} : en-tête de ${c.name} modifié`);
     assert.equal(body.split(c.correctif).length, 2, `${r.migration} : garde corrigée unique (${c.name})`);
     assert.equal(body.split(c.garde).length, 1, `${r.migration} : garde LIVE revenue (${c.name})`);
-    let derive = admis.at(-1);
+    let derive = corps.at(-1);
     for (const [avant, apres] of r.ecarts) {
       assert.equal(derive.split(avant).length, 2, `${r.migration} : écart déclaré absent ou répété (${c.name})`);
       derive = derive.replace(avant, () => apres);
     }
     assert.equal(body, derive, `${r.migration} : autre différence que les écarts déclarés (${c.name})`);
-    admis.push(body);
+    corps.push(body);
   }
-  return admis;
+  // Une re-baseline porte l'état de la production : elle couvre aussi les redéfinitions antérieures de la fonction.
+  const derniere = attendues.findLastIndex(r => r.rebaseline !== undefined);
+  for (const r of attendues.slice(0, derniere + 1)) {
+    assert.notEqual(r.rebaseline, undefined, `${r.migration} : marqueur rebaseline absent alors qu’une redéfinition ultérieure de ${c.name} est re-baselinée`);
+    assert.ok(typeof r.rebaseline === 'string' && /^#\d+$/.test(r.rebaseline), `${r.migration} : marqueur rebaseline mal formé (« #<numéro de la PR> » attendu, ${c.name})`);
+  }
+  return { admis: corps.slice(derniere + 1), ecartes: corps.slice(0, derniere + 1), rebaseline: attendues[derniere]?.rebaseline ?? null };
+}
+
+// Attributs d'en-tête comparables entre la forme pg_get_functiondef (cette migration, la fixture LIVE : un attribut
+// par ligne, identifiants nus) et la forme pg_dump (identifiants cités, clauses regroupées et ordonnées autrement) :
+// type de retour, volatilité, SECURITY DEFINER et réglages SET (dont search_path). Les mots-clés ne sont lus que hors
+// arguments, littéraux, identifiants cités et commentaires, sans dépendre de l'ordre des clauses ; une forme non lue échoue au lieu
+// d'être ignorée. Non comparés : arguments et valeurs par défaut, langage, STRICT, LEAKPROOF, PARALLEL, COST, ROWS.
+// Limite du type de retour : le dump qualifie les types hors pg_catalog (« "public"."t" »), la migration non. Aucune
+// des 20 fonctions n'en retourne, et la liste est fermée (toute redéfinition garde l'en-tête de cette migration).
+const OPTION_ENTETE = /\b(?:LANGUAGE|TRANSFORM|WINDOW|IMMUTABLE|STABLE|VOLATILE|NOT|LEAKPROOF|CALLED|RETURNS|STRICT|EXTERNAL|SECURITY|PARALLEL|COST|ROWS|SUPPORT|SET)\b/i;
+export function attributsEntete(header) {
+  // Masque de même longueur : littéraux, identifiants cités, commentaires et groupes entre parenthèses (arguments,
+  // TABLE(…)) à blanc. Un attribut déplacé dans un commentaire (`/* SECURITY DEFINER */`) ne compte donc pas.
+  let masque = '';
+  for (let i = 0, profondeur = 0; i < header.length; i++) {
+    const ch = header[i];
+    let finCommentaire = -1;
+    if (ch === '-' && header[i + 1] === '-') {
+      const finLigne = header.indexOf('\n', i);
+      finCommentaire = finLigne === -1 ? header.length : finLigne;
+    } else if (ch === '/' && header[i + 1] === '*') {
+      // PostgreSQL imbrique les commentaires de bloc : « /* /* */ SECURITY DEFINER */ » est un seul commentaire.
+      let j = i + 2;
+      for (let imbrication = 1; imbrication > 0; j += 2) {
+        const ouverture = header.indexOf('/*', j);
+        const fermeture = header.indexOf('*/', j);
+        assert.notEqual(fermeture, -1, `commentaire non fermé dans l’en-tête : ${squash(header)}`);
+        if (ouverture !== -1 && ouverture < fermeture) { imbrication += 1; j = ouverture; } else { imbrication -= 1; j = fermeture; }
+      }
+      finCommentaire = j;
+    }
+    if (finCommentaire !== -1) {
+      masque += ' '.repeat(finCommentaire - i);
+      i = finCommentaire - 1;
+    } else if (ch === "'" || ch === '"') {
+      let j = i + 1;
+      while (j < header.length && !(header[j] === ch && header[j + 1] !== ch)) j += header[j] === ch ? 2 : 1;
+      j = Math.min(j, header.length - 1);
+      masque += ' '.repeat(j - i + 1);
+      i = j;
+    } else {
+      if (ch === '(') profondeur += 1;
+      masque += profondeur > 0 ? ' ' : ch;
+      if (ch === ')') profondeur -= 1;
+    }
+  }
+  const retourne = /\bRETURNS\b/i.exec(masque);
+  assert.ok(retourne, `en-tête sans RETURNS : ${squash(header)}`);
+  const debutType = retourne.index + retourne[0].length;
+  const debutOptions = debutType + (OPTION_ENTETE.exec(masque.slice(debutType))?.index ?? masque.length - debutType);
+  let options = masque.slice(debutOptions);
+  // Clauses SET : nom et liste de valeurs lus dans le texte, puis mises à blanc avant la lecture des mots-clés.
+  const reglages = {};
+  for (let m; (m = /\bSET\b/i.exec(options));) {
+    const debut = debutOptions + m.index;
+    const clause = /^SET\s+("?)([A-Za-z_][\w.]*)\1\s*(?:TO\b|=)\s*/i.exec(header.slice(debut));
+    assert.ok(clause, `clause SET non lue : ${squash(header)}`);
+    const nom = clause[2].toLowerCase();
+    assert.ok(!(nom in reglages), `réglage ${nom} posé deux fois : ${squash(header)}`);
+    reglages[nom] = [];
+    let fin = debut + clause[0].length;
+    for (let suite = true; suite;) {
+      const valeur = /^(?:'((?:[^']|'')*)'|"((?:[^"]|"")*)"|([A-Za-z_][\w$]*))\s*(,\s*)?/.exec(header.slice(fin));
+      assert.ok(valeur, `valeur de ${nom} non lue : ${squash(header)}`);
+      reglages[nom].push(valeur[1]?.replace(/''/g, "'") ?? valeur[2]?.replace(/""/g, '"') ?? valeur[3]);
+      fin += valeur[0].length;
+      suite = Boolean(valeur[4]);
+    }
+    options = options.slice(0, m.index) + ' '.repeat(fin - debut) + options.slice(fin - debutOptions);
+  }
+  const volatilites = options.match(/\b(?:IMMUTABLE|STABLE|VOLATILE)\b/gi) ?? [];
+  assert.ok(volatilites.length <= 1, `volatilité posée deux fois : ${squash(header)}`);
+  return {
+    retour: squash(header.slice(debutType, debutOptions).replace(/"/g, '')),
+    volatilite: (volatilites[0] ?? 'VOLATILE').toUpperCase(),
+    securityDefiner: /\bSECURITY\s+DEFINER\b/i.test(options),
+    reglages,
+  };
+}
+
+// Fonction du lot dans le dump : une seule définition, les attributs d'en-tête de cette migration (toute redéfinition
+// déclarée les garde à l'identique) et un corps admis.
+export function controlerDansLeDump(c, propose, fonctionsDuDump, options) {
+  const enDump = fonctionsDuDump.filter(f => f.schema === 'public' && f.name === c.name);
+  assert.equal(enDump.length, 1, `${c.name} : définition absente du dump ou surcharge inattendue`);
+  const [{ header, body }] = enDump;
+  const attendu = attributsEntete(propose.header);
+  assert.ok(attendu.securityDefiner && attendu.reglages.search_path?.length > 0, `${c.name} : SECURITY DEFINER et search_path attendus dans l’en-tête de la migration`);
+  const recu = attributsEntete(header);
+  assert.deepEqual(recu, attendu, `${c.name} : en-tête du dump ${JSON.stringify(recu)}, attendu ${JSON.stringify(attendu)}`);
+  const { admis, ecartes, rebaseline } = corpsAdmisDansLeDump(c, propose, options);
+  if (admis.includes(body)) return;
+  assert.ok(!ecartes.includes(body), `${c.name} : le dump porte un corps antérieur à la re-baseline ${rebaseline} (retour en arrière, ou marqueur posé avant que le dump soit re-baseliné : il se pose dans la PR de re-baseline)`);
+  assert.equal(body, admis.at(-1), `${c.name} : dump non aligné`);
+}
+
+// Les 20 fonctions du lot dans un texte de dump : le fichier versionné, ou une copie mutée en mémoire (preuve par
+// mutation, le fichier suivi n'est jamais écrit).
+export function controlerDump(dumpTexte, options) {
+  const fonctionsDuDump = functions(dumpTexte);
+  const proposes = functions(read(`supabase/migrations/${MIGRATION}`));
+  for (const c of CORRECTIFS) {
+    const propose = proposes.find(f => f.schema === 'public' && f.name === c.name);
+    assert.ok(propose, `${c.name} : définition absente de ${MIGRATION}`);
+    controlerDansLeDump(c, propose, fonctionsDuDump, options);
+  }
 }
 
 // Règle auth.uid : appliquée à toutes les migrations à partir de celle-ci mais,
@@ -551,12 +674,9 @@ test('migration : une seule différence (la garde) depuis chaque corps LIVE, dum
     // Seule la garde diffère du LIVE (comparaison texte à texte, empreintes calculées).
     assert.equal(md5(propose.body.replace(c.correctif, c.garde)), md5(avant.body), `${c.name} : autre différence que la garde`);
     assert.equal(propose.body.replace(c.correctif, c.garde), avant.body);
-    const enDump = dump.filter(f => f.schema === 'public' && f.name === c.name);
-    assert.equal(enDump.length, 1, `${c.name} : surcharge inattendue dans le dump`);
-    // Corps de cette migration, ou celui d'une redéfinition ultérieure déclarée (dump re-baseliné après elle).
-    const admis = corpsAdmisDansLeDump(c, propose);
-    assert.equal(admis.length, 1 + (REDEFINITIONS[c.name]?.length ?? 0));
-    if (!admis.includes(enDump[0].body)) assert.equal(enDump[0].body, admis.at(-1), `${c.name} : dump non aligné`);
+    // Dump : attributs d'en-tête de cette migration ; corps de cette migration ou d'une redéfinition ultérieure
+    // déclarée, et seulement le dernier corps déclaré une fois la redéfinition re-baselinée.
+    controlerDansLeDump(c, propose, dump);
     // Manifeste du préflight : ordre, signature, garde LIVE et correctif en littéraux SQL.
     assert.ok(migration.includes(`      (${i + 1}, '${c.signature}',\n`), `${c.name} : ligne ${i + 1} du manifeste`);
     assert.ok(migration.includes(`       ${litteralSql(c.garde)},\n       ${litteralSql(c.correctif)})`), `${c.name} : garde et correctif du manifeste`);
@@ -588,21 +708,49 @@ test('migration : une seule différence (la garde) depuis chaque corps LIVE, dum
   assert.doesNotMatch(squelette, /FUNCTION\s+public\.(?:fn_declarer_fin_retroactive|fn_etat_pointage_mission|est_admin_etablissement|mon_etablissement_id|dec_proteger_\w+|fn_protect_\w+|fn_mes_dpae|fn_rappel_dpae_quotidien|fn_pointer_arrivee|fn_annuler_candidature_soignant|dec_email_contrat_signe_complet)\(/);
 });
 
-test('dump aligné : une redéfinition ultérieure est déclarée, garde le correctif et ne diffère que par ses écarts', () => {
+test('dump aligné : une redéfinition ultérieure est déclarée, garde le correctif, ne diffère que par ses écarts, et son marqueur de re-baseline écarte le corps d’avant', () => {
   const c = { name: 'f', garde: 'IF a != b THEN', correctif: 'IF NOT COALESCE(a = b, false) THEN' };
   const def = (corps, entete = 'RETURNS void LANGUAGE plpgsql SECURITY DEFINER') => `CREATE OR REPLACE FUNCTION public.f() ${entete} AS $x$${corps}$x$;`;
   const corrige = ' BEGIN IF NOT COALESCE(a = b, false) THEN RETURN; END IF; PERFORM g(1); END; ';
   const suite = corrige.replace('g(1)', 'g(1, 2)');
+  const encore = suite.replace('g(1, 2)', 'g(1, 2, 3)');
   const propose = functions(def(corrige))[0];
   const ulterieure = '20261214090000_suite.sql';
+  const seconde = '20261220090000_encore.sql';
   const declarees = { f: [{ migration: ulterieure, ecarts: [['g(1)', 'g(1, 2)']] }] };
-  const cas = (fichiers, declarations = declarees) => corpsAdmisDansLeDump(c, propose,
+  const etat = (fichiers, declarations = declarees) => corpsAdmisDansLeDump(c, propose,
     { migrations: Object.keys(fichiers).sort(), lire: name => fichiers[name], declarees: declarations });
+  const cas = (...args) => etat(...args).admis;
   // Aucune redéfinition : seul le corps de la migration est admis ; une définition antérieure ne compte pas.
   assert.deepEqual(cas({ [MIGRATION]: def(corrige) }, {}), [corrige]);
   assert.deepEqual(cas({ '20261102210943_avant.sql': def('x'), [MIGRATION]: def(corrige) }, {}), [corrige]);
-  // Redéfinition déclarée, dérivée par son seul écart : dump d'avant ou dump re-baseliné, rien d'autre.
-  assert.deepEqual(cas({ [MIGRATION]: def(corrige), [ulterieure]: def(suite) }), [corrige, suite]);
+  // Redéfinition déclarée, dérivée par son seul écart, dump pas encore re-baseliné (marqueur absent) : le corps
+  // d'avant et le nouveau sont admis, rien d'autre.
+  assert.deepEqual(etat({ [MIGRATION]: def(corrige), [ulterieure]: def(suite) }), { admis: [corrige, suite], ecartes: [], rebaseline: null });
+  // Marqueur posé par la re-baseline : seul le dernier corps déclaré reste admis, celui d'avant est écarté.
+  const marquees = (...marqueurs) => ({ f: [
+    { migration: ulterieure, ecarts: [['g(1)', 'g(1, 2)']], ...marqueurs[0] },
+    { migration: seconde, ecarts: [['g(1, 2)', 'g(1, 2, 3)']], ...marqueurs[1] },
+  ].slice(0, marqueurs.length) });
+  assert.deepEqual(etat({ [MIGRATION]: def(corrige), [ulterieure]: def(suite) }, marquees({ rebaseline: '#7' })),
+    { admis: [suite], ecartes: [corrige], rebaseline: '#7' });
+  // Deux redéfinitions : la re-baseline de la première laisse la fenêtre de la seconde ouverte ; celle de la seconde
+  // couvre aussi la première, dont le marqueur est alors exigé ; un marqueur qui n'est pas « #<numéro> » est refusé.
+  const deux = { [MIGRATION]: def(corrige), [ulterieure]: def(suite), [seconde]: def(encore) };
+  assert.deepEqual(etat(deux, marquees({}, {})), { admis: [corrige, suite, encore], ecartes: [], rebaseline: null });
+  assert.deepEqual(etat(deux, marquees({ rebaseline: '#7' }, {})), { admis: [suite, encore], ecartes: [corrige], rebaseline: '#7' });
+  assert.deepEqual(etat(deux, marquees({ rebaseline: '#7' }, { rebaseline: '#9' })), { admis: [encore], ecartes: [corrige, suite], rebaseline: '#9' });
+  assert.throws(() => etat(deux, marquees({}, { rebaseline: '#9' })), /marqueur rebaseline absent alors qu’une redéfinition ultérieure de f est re-baselinée/);
+  for (const malForme of [1256, '1256', '#', true, null, '']) {
+    assert.throws(() => etat(deux, marquees({ rebaseline: malForme }, {})), /marqueur rebaseline mal formé/, String(malForme));
+  }
+  // Clé mal orthographiée : l'entrée serait lue comme sans marqueur et le corps d'avant resterait admis sans rien dire.
+  for (const faute of ['rebaseLine', 'rebase', 'ecart']) {
+    assert.throws(() => etat(deux, marquees({ [faute]: '#7' }, {})), /clé inconnue dans REDEFINITIONS/, faute);
+  }
+  // `ecart` à la place de `ecarts` : même message, pas une erreur de lecture de l'entrée.
+  assert.throws(() => etat(deux, { f: [{ migration: ulterieure, ecart: [['g(1)', 'g(1, 2)']] }, { migration: seconde, ecarts: [['g(1, 2)', 'g(1, 2, 3)']] }] }),
+    /clé inconnue dans REDEFINITIONS/);
   // Redéfinition non déclarée, ou déclaration sans migration : refus.
   assert.throws(() => cas({ [MIGRATION]: def(corrige), [ulterieure]: def(suite) }, {}), /différentes de REDEFINITIONS/);
   assert.throws(() => cas({ [MIGRATION]: def(corrige) }), /différentes de REDEFINITIONS/);
@@ -612,6 +760,104 @@ test('dump aligné : une redéfinition ultérieure est déclarée, garde le corr
   assert.throws(() => cas({ [ulterieure]: def(suite, 'RETURNS void LANGUAGE plpgsql') }), /en-tête de f modifié/);
   assert.throws(() => cas({ [ulterieure]: def(suite.replace('RETURN;', 'RETURN ;')) }), /autre différence que les écarts déclarés/);
   assert.throws(() => cas({ [ulterieure]: def(corrige) }, { f: [{ migration: ulterieure, ecarts: [['g(9)', 'g(1)']] }] }), /écart déclaré absent ou répété/);
+});
+
+test('en-tête : mêmes attributs lus dans la forme pg_get_functiondef et la forme pg_dump, tout écart vu', () => {
+  const attendu = { retour: 'TABLE(id uuid, stable boolean)', volatilite: 'STABLE', securityDefiner: true, reglages: { search_path: ['public', 'extensions'] } };
+  // Mots-clés dans une valeur par défaut et dans un nom de colonne : jamais lus comme attributs.
+  const migration = "CREATE OR REPLACE FUNCTION public.f(p_id uuid, p_type text DEFAULT 'SECURITY DEFINER SET (x'::text)\n RETURNS TABLE(id uuid, stable boolean)\n LANGUAGE plpgsql\n STABLE\n SECURITY DEFINER\n SET search_path TO 'public', 'extensions'\n";
+  const dump = 'CREATE OR REPLACE FUNCTION "public"."f"("p_id" "uuid", "p_type" "text" DEFAULT \'SECURITY DEFINER SET (x\'::"text") RETURNS TABLE("id" "uuid", "stable" boolean)\n    LANGUAGE "plpgsql" STABLE SECURITY DEFINER\n    SET "search_path" TO \'public\', \'extensions\'\n    ';
+  assert.deepEqual(attributsEntete(migration), attendu);
+  assert.deepEqual(attributsEntete(dump), attendu);
+  // Ordre des clauses, casse des mots-clés, « = » et valeurs nues : mêmes attributs.
+  assert.deepEqual(attributsEntete('create or replace function public.f(p_id uuid) returns TABLE(id uuid, stable boolean) set search_path = public, extensions security definer stable language plpgsql '), attendu);
+  // Défauts : VOLATILE sans mot-clé, SECURITY INVOKER sans SECURITY DEFINER, aucun réglage ; liste vide et second réglage lus.
+  assert.deepEqual(attributsEntete('CREATE OR REPLACE FUNCTION public.g() RETURNS timestamp with time zone LANGUAGE sql '),
+    { retour: 'timestamp with time zone', volatilite: 'VOLATILE', securityDefiner: false, reglages: {} });
+  assert.deepEqual(attributsEntete('CREATE OR REPLACE FUNCTION "public"."g"() RETURNS SETOF "record"\n    LANGUAGE "plpgsql" IMMUTABLE STRICT SECURITY DEFINER PARALLEL SAFE\n    SET "search_path" TO \'\'\n    SET "statement_timeout" TO \'5s\'\n    '),
+    { retour: 'SETOF record', volatilite: 'IMMUTABLE', securityDefiner: true, reglages: { search_path: [''], statement_timeout: ['5s'] } });
+  // Chaque écart de la forme pg_dump change l'attribut correspondant, et lui seul.
+  for (const [avant, apres, ecart] of [
+    [' SECURITY DEFINER', '', { securityDefiner: false }],
+    [' SECURITY DEFINER', ' SECURITY INVOKER', { securityDefiner: false }],
+    ["'public', 'extensions'", "'extensions', 'public'", { reglages: { search_path: ['extensions', 'public'] } }],
+    ["'public', 'extensions'", "'public'", { reglages: { search_path: ['public'] } }],
+    ["'public', 'extensions'", "''", { reglages: { search_path: [''] } }],
+    ['    SET "search_path" TO \'public\', \'extensions\'\n', '', { reglages: {} }],
+    [' STABLE', '', { volatilite: 'VOLATILE' }],
+    [' STABLE', ' IMMUTABLE', { volatilite: 'IMMUTABLE' }],
+    ['"stable" boolean', '"stable" "text"', { retour: 'TABLE(id uuid, stable text)' }],
+  ]) {
+    assert.equal(dump.split(avant).length, 2, avant);
+    assert.deepEqual(attributsEntete(dump.replace(avant, () => apres)), { ...attendu, ...ecart }, `${avant} → ${apres}`);
+  }
+  // Un attribut déplacé dans un commentaire n'est pas un attribut ; un commentaire ne masque rien d'autre.
+  for (const commentaire of [' /* SECURITY DEFINER */', ' -- SECURITY DEFINER\n   ', ' /* /* */ SECURITY DEFINER */', ' /* a /* b /* c */ */ SECURITY DEFINER */']) {
+    assert.deepEqual(attributsEntete(dump.replace(' SECURITY DEFINER', () => commentaire)), { ...attendu, securityDefiner: false }, commentaire);
+  }
+  assert.deepEqual(attributsEntete(dump.replace(' STABLE', () => ' /* IMMUTABLE */ STABLE -- VOLATILE\n   ')), attendu);
+  assert.deepEqual(attributsEntete(dump.replace(' STABLE', () => ' /* /* IMMUTABLE */ VOLATILE */ STABLE /**/')), attendu);
+  // Formes non lues : refus explicite, jamais un attribut ignoré.
+  assert.throws(() => attributsEntete('CREATE OR REPLACE FUNCTION public.g() RETURNS void LANGUAGE sql SET search_path FROM CURRENT '), /clause SET non lue/);
+  assert.throws(() => attributsEntete("CREATE OR REPLACE FUNCTION public.g() RETURNS void LANGUAGE sql SET search_path TO 'a' SET search_path TO 'b' "), /réglage search_path posé deux fois/);
+  assert.throws(() => attributsEntete('CREATE OR REPLACE FUNCTION public.g() RETURNS void LANGUAGE sql STABLE IMMUTABLE '), /volatilité posée deux fois/);
+  assert.throws(() => attributsEntete('CREATE OR REPLACE FUNCTION public.g() LANGUAGE sql '), /en-tête sans RETURNS/);
+  for (const nonFerme of [' /* SECURITY DEFINER', ' /* /* */ SECURITY DEFINER', ' /*/ SECURITY DEFINER']) {
+    assert.throws(() => attributsEntete(dump.replace(' SECURITY DEFINER', () => nonFerme)), /commentaire non fermé dans l’en-tête/, nonFerme);
+  }
+});
+
+test('dump muté en mémoire : en-tête sans SECURITY DEFINER ou au search_path modifié et retour au corps d’avant une re-baseline échouent, dump intact accepté', () => {
+  const dump = read('supabase/schema/public.sql');
+  const enDump = functions(dump);
+  const proposes = functions(read(`supabase/migrations/${MIGRATION}`));
+  // Mutation d'un fragment présent une seule fois dans le texte du dump ; le fichier suivi n'est jamais écrit.
+  const muter = (avant, apres) => {
+    assert.notEqual(apres, avant, 'mutation sans effet');
+    assert.equal(dump.split(avant).length, 2, 'fragment à muter absent ou répété dans le dump');
+    return dump.replace(avant, () => apres);
+  };
+  // Le lot C des clés API a été re-baseliné par #1256 : son marqueur reste posé (le retirer rouvrirait le dump au
+  // corps d'avant sans alerte), et la preuve du retour en arrière qui suit n'est pas vide.
+  assert.equal(REDEFINITIONS.fn_enregistrer_numero_dpae[0].rebaseline, '#1256', 'lot C des clés API : marqueur de la re-baseline #1256 à conserver');
+  // Dump intact : accepté.
+  controlerDump(dump);
+  let retours = 0;
+  for (const c of CORRECTIFS) {
+    const propose = proposes.find(f => f.name === c.name);
+    const { header, body } = enDump.find(f => f.schema === 'public' && f.name === c.name);
+    const controler = (texte, options) => controlerDansLeDump(c, propose, functions(texte), options);
+    // En-tête : SECURITY DEFINER retiré, search_path vidé, allongé ou retiré, volatilité ou type de retour changés.
+    for (const [motif, remplacement] of [
+      [/\s+SECURITY\s+DEFINER\b/, ''],
+      [/(\bSET\s+"?search_path"?\s+TO\s+)[^\n]*/, "$1''"],
+      [/(\bSET\s+"?search_path"?\s+TO\s+)/, "$1'pg_temp', "],
+      [/\s+SET\s+"?search_path"?\s+TO\s+[^\n]*/, ''],
+      [/(\bLANGUAGE\s+"?plpgsql"?)/, '$1 STABLE'],
+      [/\bRETURNS\s[^\n]*/, 'RETURNS "text"'],
+    ]) {
+      assert.throws(() => controler(muter(header, header.replace(motif, remplacement))),
+        new RegExp(` ${c.name} : en-tête du dump \\{`), `${c.name} : ${motif}`);
+    }
+    // Corps : chaque corps admis est accepté ; un corps d'avant la dernière re-baseline est refusé, et de nouveau
+    // admis si le marqueur est retiré (fenêtre entre le merge de la migration et la re-baseline).
+    const { admis, ecartes } = corpsAdmisDansLeDump(c, propose);
+    const sansMarqueur = { ...REDEFINITIONS, [c.name]: (REDEFINITIONS[c.name] ?? []).map(({ rebaseline, ...r }) => r) };
+    assert.deepEqual(corpsAdmisDansLeDump(c, propose, { declarees: sansMarqueur }), { admis: [...ecartes, ...admis], ecartes: [], rebaseline: null });
+    controler(dump, { declarees: sansMarqueur });
+    for (const autre of admis.filter(corps => corps !== body)) controler(muter(body, autre));
+    for (const ancien of ecartes.filter(corps => !admis.includes(corps))) {
+      const texte = muter(body, ancien);
+      assert.throws(() => controler(texte), new RegExp(` ${c.name} : le dump porte un corps antérieur à la re-baseline #\\d+ `));
+      controler(texte, { declarees: sansMarqueur });
+      retours += 1;
+    }
+    // Corps qui n'est celui d'aucune définition déclarée : refusé, avec ou sans marqueur.
+    const inconnu = muter(body, `${body}-- dérive\n`);
+    assert.throws(() => controler(inconnu), new RegExp(` ${c.name} : dump non aligné`));
+    assert.throws(() => controler(inconnu, { declarees: sansMarqueur }), new RegExp(` ${c.name} : dump non aligné`));
+  }
+  assert.ok(retours > 0, 'aucun retour en arrière éprouvé : aucune redéfinition re-baselinée');
 });
 
 test('recette SQL sous ROLLBACK branchée dans validate-pr, documentation et ordre de merge présents', () => {

@@ -309,7 +309,7 @@ verrouillée par cette PR, la fin rétroactive depuis le 08/11.
 ## 6. Vérifications
 
 * Garde statique : `node --test tests/node/gardes-null-security-definer.node.mjs`
-  (13 tests) : scanner et ses choix, dump, ordre de merge, migrations à partir
+  (16 tests) : scanner et ses choix, dump, ordre de merge, migrations à partir
   de `20261109010957`, horodatages postérieurs au registre distant et à #1124,
   **aucune chaîne hexadécimale ≥ 32** dans les fichiers du lot, différence
   unique par corps LIVE comparée texte à texte à la fixture
@@ -319,6 +319,22 @@ verrouillée par cette PR, la fin rétroactive depuis le 08/11.
   recette SQL, et **aucun `CASE` nu dans une condition `IF`** des fichiers SQL
   du lot (son `THEN` clôturerait le `IF` : défaut réel trouvé dans la recette
   SQL du 03/11 et corrigé le 09/11).
+  * **Dump aligné et redéfinitions ultérieures.** Pour chacune des 20
+    fonctions, `supabase/schema/public.sql` doit porter les attributs d'en-tête
+    de la migration (type de retour, volatilité, `SECURITY DEFINER`, réglages
+    `SET` dont `search_path`) et un corps admis. Une migration postérieure qui
+    redéfinit l'une d'elles se déclare dans la table `REDEFINITIONS` du test,
+    avec ses seuls écarts de corps. Tant que son entrée ne porte pas le
+    marqueur `rebaseline`, le dump peut porter le corps précédent ou le
+    nouveau : c'est la fenêtre entre le merge de la migration et la
+    re-baseline. **La PR de re-baseline pose le marqueur**
+    (`rebaseline: '#<numéro de la PR>'`) : seul le corps de cette redéfinition
+    reste alors admis (avec ceux des redéfinitions suivantes, tant qu'elles
+    ne sont pas marquées à leur tour), et un retour du dump au corps d'avant
+    échoue. Posé trop tôt, dans la PR de la migration, le marqueur fait
+    échouer le test : le dump porte encore le corps d'avant. Ces refus sont
+    éprouvés par mutation du dump en mémoire, dans le test lui-même. Le lot C
+    des clés API (`20261214090000`, #1254) porte le marqueur de #1256.
 * Migrations : préflight et postflight **calculés** (aucune empreinte écrite en
   dur, GitGuardian refuse les chaînes hexadécimales ou base64 de 32 caractères
   et plus).
