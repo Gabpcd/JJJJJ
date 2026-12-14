@@ -4,10 +4,37 @@ Workflow : `.github/workflows/ios-native-app-store.yml` (« iOS Swift — soumis
 Gardes : `scripts/mobile/ios-native-app-store.mjs`, testées par `tests/node/ios-native-app-store.node.mjs`
 (job `validate-pr`, étape « Gardes de la soumission App Store »). Décisions : `DECISIONS_LOT6.md`.
 
+## État au 14/12/2026 : 2.0.2 (34) approuvée par Apple, `READY_FOR_DISTRIBUTION`
+
+Soumise le 13/12/2026 à 12:28:32, relue en attente de revue à 12:29:52, relue `READY_FOR_DISTRIBUTION` le
+14/12/2026 à 06:23:21. L'heure exacte de l'approbation n'a pas été relue : elle se situe entre ces deux dernières
+observations. La soumission demandait la publication automatique après approbation, progressive sur sept jours ;
+l'état de la publication progressive (`phasedReleaseState`, dans le JSON de l'artefact du workflow de statut) n'a
+pas été relu : la part des appareils servis en 2.0.2 n'est pas connue, et un appareil en mise à jour automatique
+non encore servi reste en 2.0.1 (33). Heures UTC.
+
+| Étape | Constat | Preuve |
+|---|---|---|
+| Revue | 2.0.2 (34) `WAITING_FOR_REVIEW`, observation du 13/12/2026 à 12:29:52 (section « État au 13/12/2026 ») | run `mobile-store-status.yml` 49109652232 |
+| Approbation et distribution | 2.0.2 (34) `READY_FOR_DISTRIBUTION`, observation du 14/12/2026 à 06:23:21 (2.0.1 (33) et 2.0.0 (32) aussi `READY_FOR_DISTRIBUTION`, comme toute version déjà publiée : section « Choix de la source ») ; heure de l'approbation non relue ; publication progressive non relue. Même observation : Android production 1.0.11 (28) `RELEASE_LIFECYCLE_STATE_PUBLISHED` | run `mobile-store-status.yml` 49226554679 (lancé sur `main` `db521299c`) |
+| Journal de production | lecture agrégée du 14/12/2026 vers 06:30, résultats agrégés seulement : sous `jolene-ios/2.0.2`, une `CONNEXION` le 13/12/2026 à 12:33 et une `DECONNEXION` le 13/12/2026 à 12:36 ; ni le binaire d'origine de ces lignes (TestFlight interne, relecteur Apple, App Store) ni leur compte ne sont relevés. Sous `jolene-ios/2.0.1` : toujours une seule `CONNEXION` (11/12/2026 à 13:15) et aucune `DECONNEXION`. C'est la première `DECONNEXION` de production relue pour l'app Swift ; le taux de reconnexion (`LOT7.md` §6 et §8) n'est toujours pas mesuré | `journaux_audit` de production, lecture agrégée |
+| CI de `main` après #1250 | `db521299c` : les sept workflows « push » verts ; « Android native simulation » vert à la tentative 2 (échec passager de l'émulateur en variante R8 à la tentative 1, consigné dans #1250) | run « Android native simulation » 49113969437 ; runs « push » de `db521299c` |
+
+Restent ouverts :
+
+- relire l'état de la publication progressive (`phasedReleaseState`) de la 2.0.2 dans le JSON de l'artefact de
+  `mobile-store-status.yml` ;
+- mesurer le taux de reconnexion (`LOT7.md` §6 et §8) ;
+- recette du build 34 sur iPhone physique (`RECETTE_DEVICE_LOT4.md`, `RECETTE_DEVICE_LOT5.md`) : non faite ;
+- les points ouverts de la section « État au 12/12/2026 » (publication progressive de la 2.0.1 non relue, alerte
+  Sentry) le restent ; la `DECONNEXION` de production y attendue est relue sous `jolene-ios/2.0.2` (ligne
+  « Journal de production » ci-dessus), pas sous `jolene-ios/2.0.1`.
+
 ## État au 13/12/2026 : 2.0.2 (34) soumise à la revue Apple, `WAITING_FOR_REVIEW`
 
-Soumise le 13/12/2026 à 12:28:32, relue en attente de revue à 12:29:52. Rien n'est approuvé ni en vente pour la
-2.0.2 : la 2.0.1 (33) reste la version distribuée (section suivante). La soumission demande la publication
+Soumise le 13/12/2026 à 12:28:32, relue en attente de revue à 12:29:52. À cette date, rien n'était approuvé ni en
+vente pour la 2.0.2 : la 2.0.1 (33) restait la version distribuée (section « État au 12/12/2026 »). Approbation et
+distribution relues le 14/12/2026 (section « État au 14/12/2026 »). La soumission demande la publication
 automatique après approbation, progressive sur sept jours. Heures UTC.
 
 | Étape | Constat | Preuve |
@@ -21,12 +48,15 @@ automatique après approbation, progressive sur sept jours. Heures UTC.
 | Source du build et `main` | entre `db6b9b8cb` (source du build) et `1ff0dc567` (tête de `main` à la soumission, #1249), aucun fichier de `ios-native/` ne change | `git diff --name-only db6b9b8cb 1ff0dc567 -- ios-native` : vide |
 | Preuve de journalisation | run vert le 13/12/2026 à 12:57 sur `1ff0dc567` (sources de l'app identiques à `db6b9b8cb`), lancé à 12:25, donc terminé après la soumission : ce n'est pas une garde du workflow ; « Journal de session d'E1 conforme : 2 CONNEXION et 1 DECONNEXION sous jolene-ios/2.0.2, aucune ligne de session sous un autre agent. » ; nettoyage prouvé, 0 objet marqué. Limite : STAGING, build de simulateur du schéma `Jolene-Staging`, pas le binaire de l'App Store ni la production | run `ios-swift-lot5-staging.yml` 49109261253 |
 
-Restent ouverts :
+Restent ouverts (à cette date) :
 
-- relire l'approbation d'Apple puis la mise en vente de la 2.0.2 par `mobile-store-status.yml` ;
+- relire l'approbation d'Apple puis la mise en vente de la 2.0.2 par `mobile-store-status.yml` — tenu le
+  14/12/2026 pour l'état `READY_FOR_DISTRIBUTION` (run 49226554679, section « État au 14/12/2026 ») ; la
+  publication progressive de la 2.0.2 n'est pas relue ;
 - recette du build 34 sur iPhone (`RECETTE_DEVICE_LOT4.md`, `RECETTE_DEVICE_LOT5.md`) : non faite ;
 - les points ouverts de la section suivante (publication progressive de la 2.0.1 non relue, `DECONNEXION` de
-  production, alerte Sentry) le restent.
+  production, alerte Sentry) le restent. Au 14/12/2026, une `DECONNEXION` de production est relue sous
+  `jolene-ios/2.0.2` (section « État au 14/12/2026 »).
 
 ## État au 12/12/2026 : 2.0.1 (33) approuvée par Apple, `READY_FOR_DISTRIBUTION`
 
@@ -54,7 +84,9 @@ Restent ouverts :
 
 - relire l'état de la publication progressive (`phasedReleaseState`) dans le JSON de `mobile-store-status.yml` ;
 - relire une `DECONNEXION` de production sous `jolene-ios/2.0.1`, puis mesurer le taux de reconnexion
-  (`LOT7.md` §6 et §8) : la première `CONNEXION` de production sous cet agent est relue (ligne ci-dessus) ;
+  (`LOT7.md` §6 et §8) : la première `CONNEXION` de production sous cet agent est relue (ligne ci-dessus). Au
+  14/12/2026, une `DECONNEXION` de production est relue sous `jolene-ios/2.0.2`, pas sous `jolene-ios/2.0.1`
+  (section « État au 14/12/2026 ») ; le taux de reconnexion n'est toujours pas mesuré ;
 - alerte Sentry « App Hang Fully Blocked » (blocage de 3,1 à 3,9 s, environnement de production, 11/12/2026 à
   13:15:10) : cause non établie, pile d'appels non lue. Le suivi des blocages (`enableAppHangTracking`) est actif
   en 2.0.0 comme en 2.0.1. Entre les tags `mobile-native-ios-32` et `mobile-native-ios-33`, aucun fichier sous
@@ -102,7 +134,7 @@ défaut de l'app. Lancement :
 de `ios-swift-staging.yml` puis une relecture manuelle) n'est pas tenable : ce workflow n'a jamais été lancé, ses
 variables de dépôt et le secret de sa cohorte n'existent pas, et il ne relit pas `journaux_audit`.
 
-**Version suivante : 2.0.2, préparée le 13/12/2026, soumise le 13/12/2026 (section « État au 13/12/2026 »).** La 2.0.1 (33) étant en
+**Version suivante : 2.0.2, préparée le 13/12/2026, soumise le 13/12/2026, relue `READY_FOR_DISTRIBUTION` le 14/12/2026 (sections « État au 13/12/2026 » et « État au 14/12/2026 »).** La 2.0.1 (33) étant en
 distribution, `config/mobile-release.json` passe à `ios.marketingVersion` 2.0.2 et `ios.minimumBuildNumber` 34 ;
 `MARKETING_VERSION`, `JoleneCore.version` (donc l'agent `jolene-ios/2.0.2`) et les tests qui l'épinglent suivent.
 Seul changement de comportement de l'app depuis `mobile-native-ios-33` : un contrat `RUPTURE_SOIGNANT` ou

@@ -10,7 +10,9 @@ Capacitor). Contexte : l'app Swift 2.0.0 (32) est en vente sur l'App Store depui
 rompu (`DECISION_ANDROID.md` §2 et §4) : Android 1.0.11 (28) envoyée à Google Play à 06:44, relue publiée sur la
 piste production à 12:29:52 ; iOS 2.0.2 (34) soumise à la revue Apple à 12:28:32, relue `WAITING_FOR_REVIEW` à
 12:29:52, ni approuvée ni en vente à cette heure (run `mobile-store-status.yml` 49109652232 ; `APP_STORE.md`,
-« État au 13/12/2026 »).
+« État au 13/12/2026 »). Mise à jour du 14/12/2026 (heures UTC) : iOS 2.0.2 (34) relue
+`READY_FOR_DISTRIBUTION` le 14/12/2026 à 06:23:21, heure de l'approbation non relue, publication progressive
+non relue (run `mobile-store-status.yml` 49226554679 ; `APP_STORE.md`, « État au 14/12/2026 »).
 
 ## 1. Critères de sortie du lot 7
 
@@ -250,6 +252,12 @@ doit réussir (aucune différence).
   de TestFlight interne, relecteur Apple, App Store ou autre build) n'est pas établi. Elle montre
   qu'une ligne de session s'écrit en production sous cet agent ; une `DECONNEXION` de production
   reste à relire.
+- Lecture de production du 14/12/2026 vers 06:30 UTC (résultats agrégés seulement) : sous
+  `jolene-ios/2.0.2`, une `CONNEXION` le 13/12/2026 à 12:33 UTC et une `DECONNEXION` le 13/12/2026 à
+  12:36 UTC ; ni le binaire d'origine de ces lignes (TestFlight interne, relecteur Apple, App Store) ni
+  leur compte ne sont relevés. Sous `jolene-ios/2.0.1` : toujours une seule `CONNEXION` (11/12/2026 à
+  13:15 UTC) et aucune `DECONNEXION`. C'est la première `DECONNEXION` de production relue pour l'app
+  Swift ; le taux de reconnexion n'est toujours pas mesuré (`APP_STORE.md`, « État au 14/12/2026 »).
 
 Condition d'origine abandonnée : elle demandait un run de `ios-swift-staging.yml` et la relecture
 manuelle de `journaux_audit`. Ce workflow n'est pas exécutable en l'état. Il n'a jamais été lancé,
@@ -289,7 +297,9 @@ procédure du §5.
   production stable » (§1). Avancement au 12/12/2026 : run STAGING vert le 11/12 (§6) ; 2.0.1 (33)
   relue `READY_FOR_DISTRIBUTION` le 12/12 ; une `CONNEXION` de production sous `jolene-ios/2.0.1`
   relue, aucune `DECONNEXION` (§6). Restent la `DECONNEXION` de production, le taux de reconnexion
-  et le crash-free.
+  et le crash-free. Avancement au 14/12/2026 : 2.0.2 (34) relue `READY_FOR_DISTRIBUTION` ; une
+  `CONNEXION` et une `DECONNEXION` de production relues sous `jolene-ios/2.0.2` (§6), binaire
+  d'origine non établi. Restent le taux de reconnexion et le crash-free.
 - **Suites de la revue B8 de #1221, hors de cette PR** :
   - *Agent et numéro de version.* L'agent écrit vient de `JoleneCore.version`
     (`ios-native/Packages/JoleneCore/Sources/JoleneCore/JoleneCore.swift`), que rien ne relie à
