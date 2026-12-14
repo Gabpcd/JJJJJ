@@ -78,6 +78,17 @@ export const DUMP_AVANT_REGIME_ROUVERTE = Object.freeze({
   sha256: '2e5d81250f0dc3984652b5033e5ab3b197d531a91f779d6e1f4dbbad24c48673',
 });
 
+/**
+ * Dump avant la migration 20261214090000 (lot C des clés API : en-tête apikey des appels Base → Edge) : re-baseline du
+ * 13/12/2026 après #1236 et #1239 (#1243), dump de main au 14/12/2026 ; ses corps des 24 fonctions redéfinies sont ceux
+ * relus en production le 14/12/2026 (db/lot-c-cles-api/inventaire.json).
+ */
+export const DUMP_AVANT_LOT_C_CLES_API = Object.freeze({
+  commit: 'ebba277b595eb13d3acc616fee996220cbdd3ede',
+  blob: 'bfd1c7a505013dcdb35abaced7db8179f8684e96',
+  sha256: '288bd9c9b8f019bb21033e9f63ea75a018bbc647d5ca40b22c197e1c9c2136b6',
+});
+
 const git = args => execFileSync('git', args, { cwd: RACINE, encoding: 'utf8', maxBuffer: 1 << 28,
   stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' } });
 
