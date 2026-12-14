@@ -2,7 +2,7 @@ name: Sonde APNs — clé et Team ID (manuel)
 
 # Décision 7 du plan Swift : prouver que les secrets Supabase APNS_* sont
 # acceptés par Apple pour le topic app.jolene, sans toucher un appareil réel.
-# Appelle l'edge function apns-probe (réservée admin / service_role) sur les
+# Appelle l'edge function apns-probe (réservée admin / clé secrète du projet) sur les
 # deux hôtes APNs et échoue si Apple refuse le jeton fournisseur.
 
 on:
@@ -35,23 +35,22 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Résoudre la clé service_role (Management API)
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Résoudre la clé secrète du projet (API de gestion)
+        id: cle
+        # Clé secrète « default » du projet, jamais une clé legacy et jamais un secret
+        # GitHub (docs/MIGRATION_CLES_API_SUPABASE.md, lot D). Le script la masque et ne
+        # la remet qu'à l'étape qui la demande ; sans clé établie, la sonde s'arrête ici.
         env:
-          SB_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
-          FALLBACK_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
-        run: |
-          set -e
-          RESP=$(curl -s --max-time 20 \
-            "https://api.supabase.com/v1/projects/$SUPABASE_PROJECT_REF/api-keys?reveal=true" \
-            -H "Authorization: Bearer $SB_ACCESS_TOKEN" || true)
-          KEY=$(printf '%s' "$RESP" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const a=JSON.parse(d);const k=a.find(x=>x.name==="service_role"&&x.api_key)||a.find(x=>x.type==="secret"&&!x.disabled&&x.api_key);process.stdout.write(k&&k.api_key?k.api_key:"")}catch(e){}})')
-          if [ -z "$KEY" ]; then KEY="$FALLBACK_KEY"; echo "::warning::Management API injoignable, repli sur le secret GitHub"; fi
-          echo "::add-mask::$KEY"
-          echo "SERVICE_KEY=$KEY" >> "$GITHUB_ENV"
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: node scripts/ci/resoudre-cle-secrete-supabase.mjs --output cle_secrete
       - name: Sonder APNs
         env:
           TARGET: ${{ inputs.environment }}
           TEMOIN: ${{ inputs.temoin }}
+          SUPABASE_SECRET_KEY: ${{ steps.cle.outputs.cle_secrete }}
         run: |
           set -e
           mkdir -p sonde
@@ -68,9 +67,11 @@ jobs:
           fail=0
           for env_name in sandbox production; do
             if [ "$TARGET" != "both" ] && [ "$TARGET" != "$env_name" ]; then continue; fi
+            # Edge Function (verify_jwt = false, contrôle par _shared/appel-service.ts) :
+            # clé secrète dans `apikey` et, le temps de la transition, en Bearer aussi.
             HTTP=$(curl -s -o "sonde/$env_name.json" -w '%{http_code}' --max-time 60 \
               -X POST "$SUPABASE_URL/functions/v1/apns-probe" \
-              -H "Authorization: Bearer $SERVICE_KEY" -H "apikey: $SERVICE_KEY" \
+              -H "Authorization: Bearer $SUPABASE_SECRET_KEY" -H "apikey: $SUPABASE_SECRET_KEY" \
               -H "Content-Type: application/json" \
               -d "{\"environment\":\"$env_name\",\"temoin\":$TEMOIN}")
             node -e '

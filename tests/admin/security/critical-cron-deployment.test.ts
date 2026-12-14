@@ -107,9 +107,22 @@ describe("déploiement fail-closed des crons critiques", () => {
     const activateIndex = productionWorkflow.indexOf(
       "fn_ops_activer_crons_edge_critiques",
     );
-    const finalStateIndex = productionWorkflow.indexOf(
+    // Lot D des clés d'API : la RPC d'état (STABLE, lecture seule) sert aussi, avant
+    // `db push`, à contrôler que la clé secrète du projet ouvre le rôle de service.
+    // L'état final reste donc la dernière occurrence ; la première précède toute migration.
+    const keyCheckIndex = productionWorkflow.indexOf(
       "fn_ops_etat_activation_crons_edge_critiques",
     );
+    const pushIndex = productionWorkflow.indexOf("supabase db push");
+    const finalStateIndex = productionWorkflow.lastIndexOf(
+      "fn_ops_etat_activation_crons_edge_critiques",
+    );
+    expect(
+      productionWorkflow.match(/fn_ops_etat_activation_crons_edge_critiques/g),
+    ).toHaveLength(2);
+    expect(keyCheckIndex).toBeGreaterThanOrEqual(0);
+    expect(pushIndex).toBeGreaterThan(keyCheckIndex);
+    expect(disableIndex).toBeGreaterThan(pushIndex);
     expect(disableIndex).toBeGreaterThanOrEqual(0);
     expect(deploymentIndex).toBeGreaterThanOrEqual(0);
     expect(disableIndex).toBeLessThan(deploymentIndex);

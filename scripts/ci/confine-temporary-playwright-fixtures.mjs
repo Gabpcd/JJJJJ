@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { PROJECT, CUTOFF, EXPECTED_COUNT, COHORT_SELECT, projectCohort } from './plan-temporary-playwright-fixtures.mjs';
+import { choisirClesSupabase } from './cles-api-supabase.mjs';
 
 export const COHORT_SHA = 'd49ace5fcdb5e49f33e5a76bd052dc360811cffa5e89c6d286758602aaef4e38';
 export const BAN_EXPIRES_AT = '2027-10-04T12:35:27.000Z';
@@ -215,16 +216,16 @@ async function main() {
     }
   };
   await drain();
-  const keys = await management('api-keys?reveal=true');
-  const key = Array.isArray(keys) && (keys.find((k) => k.name === 'service_role' && k.api_key)
-    || keys.find((k) => k.type === 'secret' && !k.disabled && k.api_key));
-  if (!key) fail();
+  // Project secret key named `default` only (active, unique, sb_secret_ format): a
+  // legacy `service_role` key is never selected (docs/MIGRATION_CLES_API_SUPABASE.md, lot D).
+  const secretKey = choisirClesSupabase(await management('api-keys?reveal=true')).secret;
+  if (!secretKey) fail();
   // Use the Auth REST endpoint directly: no SDK logger can serialize transport
   // exceptions. Request/response bodies, UUIDs and credentials never reach logs.
   const update = async (id, attributes) => {
     if (!UUID.test(id)) fail();
-    const user = await request(`https://${PROJECT}.supabase.co/auth/v1/admin/users/${id}`, key.api_key,
-      { method: 'PUT', headers: { apikey: key.api_key }, body: JSON.stringify(attributes) });
+    const user = await request(`https://${PROJECT}.supabase.co/auth/v1/admin/users/${id}`, secretKey,
+      { method: 'PUT', headers: { apikey: secretKey }, body: JSON.stringify(attributes) });
     return { id: user?.id, banned_until: user?.banned_until };
   };
   const result = await confine({ read: (ids) => query(readQuery(ids)), update,
