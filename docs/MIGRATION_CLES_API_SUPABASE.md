@@ -8,6 +8,9 @@
 > **Mise à jour du 10/12/2026.** Sonde exécutée (§ 2.2). Lots A et B livrés dans une même PR,
 > tels que décrits au § 3.1. Points 1 et 3 du § 5 tranchés : ordre et dates acceptés, clé `default`
 > unique pour ce premier passage.
+>
+> **Mise à jour du 14/12/2026.** Lots A et B contrôlés en production (§ 3.2, contrôle préalable).
+> Lot C livré tel que décrit au § 3.2 : `apikey` ajouté à côté du Bearer, qui reste envoyé.
 
 Source : guide Supabase « Migrating to publishable and secret API keys »
 (<https://supabase.com/docs/guides/getting-started/migrating-to-new-api-keys>) et « Securing Edge
@@ -189,7 +192,7 @@ réaligné par `deploy-supabase-staging.yml` (clé secret dans `service_role_key
 | 10–11/12 | A — Edge, clés | Helper `_shared/cles-supabase.ts` : `cleSecrete()` lit `SUPABASE_SECRET_KEYS.default`, `clePublique()` lit `SUPABASE_PUBLISHABLE_KEYS.default`, repli legacy tant que le levier de retour (§ 4) est posé. Tous les `createClient` admin et utilisateur, et la lecture `fn_lire_secret_cron`, passent par lui. **Livré le 10/12, § 3.1.** | Tests des helpers et gardes dans `validate-pr` ; le staging ne reçoit le code qu'après le merge (§ 3.1). |
 | 10–11/12 | B — Edge, appels et contrôles | Appels entre fonctions en `apikey: <secret>` (plus de Bearer de service) ; contrôles d'appel de service par `apikey` ou `x-jolene-cron-secret` (`_shared/cron-service-auth.ts` sait déjà le faire) ; `verify-rpps` et `generate-contrat-mission-pdf` alignés ; `admin-invoke` refuse explicitement une cible en `verify_jwt = true` qu'il ne peut plus appeler en service. **Livré le 10/12 avec les précisions du § 3.1** (Bearer gardé pendant la transition ; `x-jolene-cron-secret` réservé aux fonctions de cron). | Tests unitaires des helpers ; le staging ne reçoit le code qu'après le merge (§ 3.1). |
 | 14/12 | A + B en production | Merge après go. | Journaux Edge 1 h puis 24 h : aucun 401/403 nouveau ; les 9 crons critiques ont répondu (`fn_controler_crons_edge_critiques`). |
-| 14–15/12 | C — Base | Migration (définitions relues **en live**, garde-fous 9.0) : les 8 jobs en ligne et les 26 fonctions SQL envoient `apikey` (secret Vault) à la place de `Authorization: Bearer`, ou passent par `fn_appeler_edge_critique`. | Prochain passage de chaque job ; journal `net._http_response` borné par `created`. |
+| 14–15/12 | C — Base | Migration (définitions relues **en live**, garde-fous 9.0) : les 8 jobs en ligne et 24 des 26 fonctions SQL envoient `apikey` (secret Vault) **en plus** de `Authorization: Bearer`, conservé comme aux lots A et B. Aucun appel basculé vers `fn_appeler_edge_critique`. Deux fonctions restent à traiter. **Livré le 14/12, § 3.2.** | Prochain passage de chaque job ; journal `net._http_response` borné par `created` (§ 3.2). |
 | 15/12 | D — CI | `deploy-supabase`, `playwright-e2e`, `apns-probe` : résolution `type = secret` / `default` via `scripts/ci/cles-api-supabase.mjs`, `apikey` seul ; remplacer la valeur du secret GitHub `SUPABASE_SERVICE_ROLE_KEY` par la clé secret, puis le supprimer au lot G. | Un déploiement complet vert. |
 | 16/12 | E — Clients | Confirmer que le bundle web servi contient une clé `sb_publishable_` ; extraire la clé de l'archive Android publiée (APK/AAB et archive OTA) ; durcir `prepare-mobile-secrets.mjs` pour refuser la clé `anon`. Si une version Android en circulation embarque `anon` : publier une mise à jour OTA avant le lot F, ou reporter le lot F. | Clé de chaque client relevée et notée dans la PR (préfixe seulement). |
 | 16–21/12 | Observation | Journaux API : plus aucune requête avec une clé legacy (requête de journaux mise au point sur le staging). | Zéro usage legacy sur 5 jours. |
@@ -266,12 +269,142 @@ workflow du dépôt ne déploie une branche sur le staging sans le reconstruire,
 tout déploiement à la main. Le staging et la production reçoivent le code au merge ; le contrôle
 de sortie est celui de la ligne « A + B en production ».
 
+### 3.2 Lot C tel que livré (14/12/2026)
+
+Migration `supabase/migrations/20261214090000_cles_api_lot_c_apikey_appels_base_edge.sql`.
+Inventaire versionné et définitions d'avant : `db/lot-c-cles-api/` (`inventaire.json`, `avant/`).
+
+**Contrôle préalable (lots A et B en production, lecture seule, 14/12 vers 06:30 UTC).** Depuis le
+déploiement du 10/12 à 14:14 UTC : passages `pg_cron` des jobs en ligne tous réussis
+(`avis-parrainage-post-mission` 4 sur 4, `sepa-auto-charge-daily` 5 sur 5,
+`sync-chorus-status-hourly` 32 sur 32, `weekly-invoicing` 5 sur 5 ; un passage réussi dit que
+l'appel est parti, pas que la fonction l'a accepté) ; `net._http_response` borné par `created` sur
+la fenêtre gardée par `pg_net` (6 h) : 562 réponses, aucune en 401 ni en 403, une en 503 ; journal
+des crons critiques : aucun 401 ni 403 ; journaux Edge : aucun 401 ni 403. Deux jobs n'avaient pas
+encore tourné depuis ce déploiement (`digest-hebdo-soignants`, le jeudi ;
+`relance-soignants-inactifs`, le lundi à 10:00 UTC), et aucun appel `pg_net` des fonctions SQL n'a
+été observé sur la fenêtre.
+
+**Forme.** Chaque appel `net.http_post` reçoit la paire `'apikey', <clé>` devant
+`'Authorization', 'Bearer ' || <clé>`. C'est la forme de transition des lots A et B
+(`enTetesAppelService`) : `send-sms`, source figée, ne lit que le Bearer. La clé est celle que
+l'appel lisait déjà, au même endroit : l'expression qui suivait `'Bearer '` est reprise telle
+quelle, soit une variable déjà lue (`fn_lire_secret_cron()` ou secret Vault `service_role_key`),
+soit la même sous-requête sur le Vault, alors évaluée une seconde fois dans la même instruction.
+Aucun helper, aucune variable, aucune lecture d'un autre secret.
+
+Le guide de migration de Supabase donne cette lecture du Vault dans `apikey` pour les appels
+`pg_net`, et vise à terme `apikey` seul : une clé secrète en Bearer n'est pas un JWT, la
+vérification de la plateforme la refuse quand `verify_jwt` est actif. Aucune cible n'est dans ce
+cas, et les appels entre fonctions envoient `apikey` et le Bearer de même valeur en production
+depuis le 10/12 sans refus. Le retrait du Bearer reste le pas suivant (§ 3.1, précision 1).
+
+Rien d'autre ne change : logique, signature, `search_path`, propriétaire, `SECURITY DEFINER` et
+droits sont ceux d'avant (aucun `GRANT`, aucun `REVOKE`). Toutes les cibles sont en
+`verify_jwt = false` (relu en production le 14/12) et leur contrôle accepte la clé par `apikey` ou
+par le Bearer : `_shared/appel-service.ts` pour douze d'entre elles, `verifyCronServiceAuth` pour
+`generate-invoice` et `weekly-invoicing-cron`, `_shared/admin-auth.ts` (Bearer seul) pour `send-sms`.
+
+**Jobs `pg_cron` couverts (8 sur 8).** `cron.alter_job(job_id, command)` : seule la commande change.
+Nom, planification, utilisateur, base et état sont relus après coup par la migration ; les deux jobs
+d'acquisition, inactifs, le restent.
+
+| Job | Planification (UTC) | État avant et après | Cible |
+|---|---|---|---|
+| `avis-parrainage-post-mission` | `0 11 * * *` | actif | `avis-parrainage` |
+| `digest-hebdo-soignants` | `0 9 * * 4` | actif | `digest-hebdo` |
+| `jolene_acquisition_bmo_mensuel` | `15 2 2 * *` | **inactif** | `import-bmo-acquisition` |
+| `jolene_acquisition_boamp_quotidien` | `35 5,15 * * *` | **inactif** | `import-boamp-acquisition` |
+| `relance-soignants-inactifs` | `0 10 * * 1` | actif | `relance-inactifs` |
+| `sepa-auto-charge-daily` | `0 6 * * *` | actif | `sepa-auto-charge` |
+| `sync-chorus-status-hourly` | `0 7-22/2 * * *` | actif | `sync-chorus-status` |
+| `weekly-invoicing` | `0 4 * * *` | actif | `weekly-invoicing-cron` |
+
+**Fonctions SQL couvertes (24 sur 26, 32 appels).**
+
+| Cible | Fonctions | Noms |
+|---|---|---|
+| `send-push` | 9 | `dec_push_contrat_a_signer`, `dec_push_contrat_signe_complet`, `fn_demander_confirmations_presence`, `fn_detecter_noshow_et_remplacer`, `fn_escalade_remplacement_non_pourvu`, `fn_matching_inverse_dispos`, `fn_rappel_dpae_quotidien`, `fn_rappel_pointage_arrivee`, `fn_vagues_notification_urgentes` |
+| `send-email` | 8 | `dec_email_contrat_a_signer`, `dec_email_contrat_signe_complet`, `dec_email_invitation_equipe_etab`, `fn_admin_lever_suspension`, `fn_enregistrer_numero_dpae`, `fn_envoyer_rappels_notation_j1`, `fn_trg_compteur_absences_sans_prevenir`, `fn_trg_favori_nouvelle_mission` |
+| `notify-support` | 3 | `fn_envoyer_message_contact`, `fn_trg_litige_notify_support`, `fn_tripwire_alerte` |
+| `generate-invoice` | 1 | `fn_trigger_regen_pdf_immediate` |
+| `import-annuaire-rpps`, `import-finess` | 1 | `fn_sourcing_lancer_import` |
+| `send-email`, `send-push` | 1 | `dec_notif_signature_soignant_recue` |
+| `send-push`, `send-email`, `send-sms` | 1 | `fn_trg_auto_notify_mission_urgente` |
+
+`fn_sourcing_lancer_import` choisit sa cible entre `import-annuaire-rpps` et `import-finess` ;
+`fn_trigger_regen_pdf_immediate` lit l'URL de `generate-invoice` dans `parametres_litiges`.
+L'inventaire `private.security_definer_inventory` suit quatre de ces fonctions avec une ligne à
+jour (`fn_admin_lever_suspension`, `fn_enregistrer_numero_dpae`, `fn_envoyer_message_contact`,
+`fn_sourcing_lancer_import`) : leur empreinte est mise à jour, catégorie et justification
+inchangées.
+
+**Restes, traités à part.**
+
+| Objet | Cible | Pourquoi il n'est pas dans ce lot | Suite |
+|---|---|---|---|
+| `fn_envoyer_otp_signature(uuid)` | `send-sms` | Épinglée par le circuit SMS du staging (`scripts/ci/sms-signature-staging*`, `scripts/ci/install-sms-staging-closed.contract.json`, `tests/security/otp-signature-routage-projet.test.sql`). | Revue préalable exigée, avec la reprise de `send-sms`. |
+| `fn_pointer_arrivee(uuid, numeric, numeric, numeric, text, text, text)` | `send-push` | Corps épinglé à deux états (avant ou après #1239) par `tests/node/rupture-contrat-signe.node.mjs` et par les bancs `tests/postgres/regime-mission-rouverte.pg17.mjs` et `tests/postgres/rupture-contrat-signe.pg17.mjs`, qui relisent le dump courant : un troisième corps les ferait échouer à la re-baseline. | À reprendre en recalant ces trois épinglages dans la même PR. |
+
+Ces deux appels gardent la forme d'aujourd'hui, Bearer seul avec la clé secrète du Vault. D'après
+le § 2.3, elle fonctionne tant que la cible est en `verify_jwt = false` et valide la clé dans son
+code, ce qui est le cas de `send-sms` et de `send-push`. Ils sont à traiter avant le passage à
+`apikey` seul (§ 3.1, précision 1). Constats laissés en l'état, hors de ce lot :
+`fn_trg_compteur_absences_sans_prevenir` appelle `fn_lire_secret_cron` avec un argument alors que
+la seule signature en production n'en prend pas (son appel HTTP ne part donc pas aujourd'hui ;
+l'en-tête est ajouté quand même) ; la ligne d'inventaire de `dec_email_invitation_equipe_etab()` ne
+suivait déjà plus le corps en production et n'est pas modifiée ; six des huit jobs n'ont été créés
+par aucune migration de `supabase/migrations/` (un job absent d'une base est ignoré par la
+migration).
+
+**Garde-fous de la migration.** Préflight par empreinte : chaque fonction doit porter le corps relu
+en production (ou celui de la migration, pour un rejeu), ses attributs et ses droits ; sinon la
+migration s'arrête avant toute écriture. Même règle pour la commande de chaque job. Sans `pg_cron`
+(branche de préversion), les jobs sont ignorés. Postcondition : corps attendus, autant d'en-têtes
+`apikey` que d'appels, attributs et droits inchangés, inventaire à jour.
+
+**Ce qui est prouvé, ce qui ne l'est pas.** Prouvé sans base
+(`tests/node/cles-api-lot-c.node.mjs`) : la migration couvre exactement l'inventaire ; chaque
+définition, une fois la paire `apikey` retirée, est à l'octet près la définition relue en
+production ; le dump versionné ne contient aucun autre appelant de `net.http_post`. Prouvé en
+exécution sur PostgreSQL 17 et PGlite (`tests/postgres/cles-api-lot-c.pg17.mjs`), avec
+`net.http_post`, le Vault et `pg_cron` simulés : les 40 expressions d'en-têtes rendent `apikey` et
+`Authorization` avec la même clé ; trois fonctions et les huit commandes de jobs exécutées de bout
+en bout ; attributs, droits, planifications et états inchangés ; rejeu sans effet ; refus du
+préflight. Prouvé en lecture seule sur la production : les conditions du préflight sont réunies
+pour les 24 fonctions et les 8 jobs. **Non prouvé avant le merge** : l'extension `pg_cron` réelle
+(`cron.alter_job` est simulée par le banc) ; l'accueil, par les fonctions déployées, d'un appel
+`pg_net` portant `apikey` (les appels entre fonctions le portent depuis le 10/12, pas encore ceux
+de la base) ; l'exécution de bout en bout des 21 autres fonctions ; l'état du staging, qui n'a pas
+été lu.
+
+**Contrôle de sortie après déploiement (lecture seule).**
+
+1. Jobs : `SELECT jobname, schedule, active, command LIKE '%''apikey''%' AS apikey FROM cron.job
+   WHERE command ILIKE '%net.http_post%' ORDER BY jobname;` rend huit lignes, `apikey` vrai, états
+   du tableau ci-dessus.
+2. Fonctions : dans `pg_proc`, 24 des 26 fonctions de `public` qui appellent `net.http_post`
+   portent autant de `'apikey'` que d'appels (empreintes `md5_apres` de `inventaire.json`).
+3. Prochain passage de chaque job actif dans `cron.job_run_details` (`sync-chorus-status-hourly`
+   toutes les deux heures de 7 h à 22 h, `weekly-invoicing` à 4 h, `sepa-auto-charge-daily` à 6 h,
+   `avis-parrainage-post-mission` à 11 h, `digest-hebdo-soignants` le jeudi à 9 h,
+   `relance-soignants-inactifs` le lundi à 10 h), puis réponses dans `net._http_response`,
+   **toujours borné par `created`** : aucune en 401 ni en 403.
+4. Journaux Edge sur 1 h puis 24 h : aucun 401 ni 403 nouveau sur les quinze cibles. Les appels des
+   fonctions SQL (contrat à signer, rappel de pointage, alerte de support) ne se déclenchent que
+   sur un événement réel : les relever quand ils surviennent, sans les provoquer.
+
+**Après le merge.** Le dump `supabase/schema/public.sql` ne contient pas encore les nouveaux corps :
+`drift-check` signalera l'écart jusqu'à la re-baseline (PR dédiée). Le témoin du seed Connect
+(`scripts/ci/connect-test-fixture-rollback.mjs`, catalogue des routines) est périmé dès que la
+migration atteint le staging ; il se recale à sa prochaine revue.
+
 ## 4. Retour arrière
 
 | Étape | Levier | Délai |
 |---|---|---|
 | A, B | Le helper accepte un secret Edge `JOLENE_CLES_LEGACY=1` qui renvoie `cleSecrete()` et `clePublique()` aux variables d'origine (un secret Edge s'applique sans redéploiement). Le levier ne retire rien à ce qui est accepté en entrée. D'après la sonde, les deux lectures donnent aujourd'hui la même clé : le levier ne corrige donc qu'un dictionnaire devenu faux ; pour tout autre défaut, revert de la PR et redéploiement par `deploy-supabase`. | ~1 min (secret), ~15 min (revert). |
-| C | Migration inverse reprenant les définitions live d'avant (conservées dans la PR) ; tant que la legacy est active, l'ancien en-tête reste valable. | Une PR. |
+| C | Migration inverse reprenant les définitions live d'avant, conservées dans `db/lot-c-cles-api/avant/` : chaque fichier de `fonctions/` est un `CREATE OR REPLACE FUNCTION` complet, exécutable tel quel ; chaque fichier de `jobs/` est la commande à rendre par `cron.alter_job(job_id, command)` ; remettre l'empreinte des quatre lignes d'inventaire. Le banc du lot exécute ce retour. Le Bearer n'ayant pas été retiré, l'ancien chemin d'authentification reste présent dans chaque appel. | Une PR. |
 | D | Revert de la PR ; le secret GitHub est remplacé, pas supprimé, avant le lot G. | Une PR. |
 | E | Une OTA Android se retire par la procédure de `docs/MOBILE_DELIVERY.md`. | Selon le canal. |
 | **F** | **Réactiver les clés legacy** (Dashboard → Settings → API Keys). Supabase documente cette désactivation comme réversible. Les clés réactivées gardent leur valeur : aucun client à reconfigurer. | Immédiat. |
