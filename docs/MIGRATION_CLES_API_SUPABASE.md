@@ -196,7 +196,7 @@ réaligné par `deploy-supabase-staging.yml` (clé secret dans `service_role_key
 | 14/12 | A + B en production | Merge après go. | Journaux Edge 1 h puis 24 h : aucun 401/403 nouveau ; les 9 crons critiques ont répondu (`fn_controler_crons_edge_critiques`). |
 | 14–15/12 | C — Base | Migration (définitions relues **en live**, garde-fous 9.0) : les 8 jobs en ligne et 24 des 26 fonctions SQL envoient `apikey` (secret Vault) **en plus** de `Authorization: Bearer`, conservé comme aux lots A et B. Aucun appel basculé vers `fn_appeler_edge_critique`. Deux fonctions restent à traiter. **Livré le 14/12, § 3.2.** | Prochain passage de chaque job ; journal `net._http_response` borné par `created` (§ 3.2). |
 | 15/12 | D — CI | `deploy-supabase`, `playwright-e2e`, `apns-probe` : résolution `type = secret` / `default` via `scripts/ci/cles-api-supabase.mjs`, `apikey` seul ; remplacer la valeur du secret GitHub `SUPABASE_SERVICE_ROLE_KEY` par la clé secret, puis le supprimer au lot G. | Un déploiement complet vert. |
-| 16/12 | E — Clients | Confirmer que le bundle web servi contient une clé `sb_publishable_` ; extraire la clé de l'archive Android publiée (APK/AAB et archive OTA) ; durcir `prepare-mobile-secrets.mjs` pour refuser la clé `anon`. Si une version Android en circulation embarque `anon` : publier une mise à jour OTA avant le lot F, ou reporter le lot F. | Clé de chaque client relevée et notée dans la PR (préfixe seulement). **Livré le 14/12, § 3.4.** |
+| 16/12 | E — Clients | Confirmer que le bundle web servi contient une clé `sb_publishable_` ; extraire la clé de l'archive Android publiée (APK/AAB et archive OTA) ; durcir `prepare-mobile-secrets.mjs` pour refuser la clé `anon`. Si une version Android en circulation embarque `anon` : publier une mise à jour OTA avant le lot F, ou reporter le lot F. | Clé de chaque client relevée et notée dans la PR (préfixe seulement). **Livré le 14/12, archive Android non ouverte, § 3.4.** |
 | 16–21/12 | Observation | Journaux API : plus aucune requête avec une clé legacy (requête de journaux du § 3.4, mise au point sur la production : la lecture du staging n'est pas ouverte). | Zéro usage legacy sur 5 jours. |
 | **22/12 (mardi, matin)** | F — Désactivation | Après go : Dashboard → Settings → API Keys → désactiver `anon` et `service_role` legacy. | Parcours soignant et établissement (connexion, recherche, candidature, pointage), un cron de chaque famille, un webhook Stripe de test, iOS et Android ; journaux 1 h puis 24 h. |
 | 29/12 | Date de repli | Si le lot F a été reporté. Dernière marge avant la fin de 2026. | — |
@@ -492,15 +492,17 @@ message ne recopie jamais la valeur fournie.
 | Client | Relevé | Résultat |
 |---|---|---|
 | Web | Bundle servi par `https://jolene.app` : la page et 504 fichiers JS, lus sans rien enregistrer. | Une seule clé `sb_publishable_`, dans trois fichiers, d'empreinte égale à celle de la clé de production (`EXPECTED_SUPABASE_PUBLISHABLE_KEY_SHA256`). Aucun jeton JWT en dur, donc aucune clé `anon`. La variable Vercel n'impose pas de clé legacy. |
-| Android (coquille Capacitor) | Journaux de l'API de production, requêtes dont le user-agent est une WebView Android. | Sept jours : 3 099 requêtes, dont 1 570 portant `apikey`. Ces 1 570 ont toutes l'origine `https://localhost` (celle de la coquille), le préfixe de la clé publishable de production et une seule empreinte ; aucune ne porte de clé legacy. Ce trafic arrive par passages de quelques heures après chaque livraison à Google Play (builds 26, 27 et 28, les 08, 10 et 13/12), d'un ou deux modèles d'appareil à chaque fois : vraisemblablement les tests automatiques du store. |
+| Android (coquille Capacitor) | Journaux de l'API de production, requêtes dont le user-agent est une WebView Android. | Sept jours : 3 099 requêtes, dont 1 570 portant `apikey`. Ces 1 570 ont toutes l'origine `https://localhost` (celle de la coquille), le préfixe de la clé publishable de production et une seule empreinte ; aucune ne porte de clé legacy. Ce trafic arrive par passages de quelques heures après chaque livraison à Google Play (builds 26, 27 et 28, les 08, 10 et 13/12), d'un ou deux modèles d'appareil à chaque fois : vraisemblablement les tests automatiques du store. Les 1 529 autres requêtes n'ont pas d'en-tête `apikey` relevé par la passerelle ; aucune ne porte la clé `anon`, ni dans `apikey` ni en Bearer (ligne « Tous clients »). |
 | iOS natif | Mêmes journaux, user-agent CFNetwork. | 32 requêtes sur 24 h, toutes avec la clé publishable. Le code refuse toute autre forme (§ 2.4). |
-| Tous clients | Mêmes journaux, toute requête portant une clé legacy `anon`, dans `apikey` ou en Bearer. | Sept jours, environ 1,4 million de requêtes : deux, le 10/12, d'un analyseur de clés tiers (son user-agent se présente comme un contrôle de validité de clé), refusées en 401. Aucun client de Jolene. |
+| Tous clients | Mêmes journaux, toute requête portant une clé legacy `anon`, dans `apikey` ou en Bearer. | Sept jours jusqu'au 14/12 à 13:45 UTC, environ 1,4 million de requêtes : deux, le 10/12, d'un analyseur de clés tiers (son user-agent se présente comme un contrôle de validité de clé), refusées en 401. Puis, le 14/12 entre 16:43 et 17:34 UTC (relevé de 21:20 UTC), 168 requêtes avec cette clé dans `apikey` et 52 en Bearer : des scripts (`curl`) et un navigateur de bureau, sans origine du site ni de la coquille, sur des comptes créés dans l'heure. Aucun client de Jolene dans les deux cas. |
 
 Le secret GitHub `VITE_SUPABASE_PUBLISHABLE_KEY` qui alimente les builds Android n'a pas changé
 depuis le 20/09/2026 (date de modification, seule donnée lue), soit avant le build 21 : les
 versions en circulation, de la 1.0.7 (24) à la 1.0.11 (28), ont été construites avec la même
-valeur que les builds observés. Aucune mise à jour OTA n'a jamais été publiée
-(`docs/MOBILE_DELIVERY.md`) : il n'y a pas d'archive OTA à contrôler.
+valeur que les builds observés. Pour la 1.0.7 (24) et la 1.0.8 (25), c'est le seul fondement :
+aucune requête de ces versions n'est dans la période lue, et aucun appareil d'utilisateur réel
+n'a été observé. Aucune mise à jour OTA n'a jamais été publiée (`docs/MOBILE_DELIVERY.md`) : il
+n'y a pas d'archive OTA à contrôler.
 
 **Ce qui est prouvé, ce qui ne l'est pas.** Prouvé : ce que le site sert ; ce que la coquille
 Android et l'app iOS ont réellement envoyé à l'API ; l'absence de tout client envoyant la clé
@@ -508,12 +510,14 @@ Android et l'app iOS ont réellement envoyé à l'API ; l'absence de tout client
 **Non prouvé** : le contenu de l'archive Android elle-même (APK ou AAB), qui n'a pas été
 téléchargée ni ouverte ; la nature du secret GitHub, déduite des requêtes et jamais lue ; le
 rattachement de chaque requête à un numéro de build, déduit des heures de livraison (les journaux
-ne portent pas la version de l'app) ; un appareil qui n'aurait rien envoyé depuis le 07/12, début
+ne portent pas la version de l'app) ; l'attribution de ces requêtes à la coquille de Jolene, tenue
+par l'origine `https://localhost` et l'empreinte unique de la clé, le user-agent d'une WebView
+Android n'étant pas propre à Jolene ; un appareil qui n'aurait rien envoyé depuis le 07/12, début
 de la période lue. Le préflight n'a pas tourné sur un vrai build depuis ce durcissement : il
 tournera au prochain build Android, et refuserait alors un secret qui ne serait pas la clé
 publishable.
 
-**Conséquence pour le § 5, point 2.** Aucune version Android relevée n'embarque la clé `anon` : ni
+**Conséquence pour le § 5, point 2.** Aucune version Android relevée n'envoie la clé `anon` : ni
 mise à jour OTA forcée ni report du lot F ne sont appelés par ces relevés. La décision reste celle
 de la fondatrice, à la lumière de l'observation.
 
@@ -536,7 +540,14 @@ where source = 'edge_logs'
 
 Une clé legacy se reconnaît à `request.sb.jwt.apikey.payload.role` (la passerelle décode le JWT) ;
 une clé nouvelle à `request.sb.apikey.apikey.prefix`, qui commence par `sb_publishable_` ou
-`sb_secret_`. Attendu jusqu'au lot F : zéro partout, hors analyseurs tiers en 401. Une requête
+`sb_secret_`. Attendu jusqu'au lot F : zéro dans les quatre colonnes de clés legacy
+(`apikey_legacy_anon`, `bearer_legacy_anon`, `apikey_legacy_service_role`,
+`coquille_android_legacy`), hors requêtes de tiers ; `requetes` et `coquille_android` sont
+des volumes, non nuls par construction. La clé `anon` est publique par nature : un tiers peut la
+présenter, comme le 14/12 après-midi. Une requête legacy `anon` n'est donc le signe d'un client
+oublié que si son user-agent et son origine sont ceux d'un client de Jolene (navigateur avec
+l'origine du site, WebView Android avec l'origine `https://localhost`, app iOS) : les détailler
+avant de conclure. Une requête
 legacy `service_role` après le 14/12 à 11:14 UTC désignerait un outil oublié par le lot D : la
 détailler par user-agent et par chemin avant de désactiver quoi que ce soit.
 

@@ -226,6 +226,19 @@ test('refuse toute clé qui n’est pas une clé publishable', () => {
   );
 });
 
+test('validate-pr.yml : l’étape « Garde de livraison mobile » exécute ces tests', () => {
+  // Sans cette ligne, le refus de la clé anon ne serait tenu par aucune CI : le préflight ne tourne
+  // que dans un build Android, lancé à la main.
+  const workflow = readFileSync(new URL('../../.github/workflows/validate-pr.yml', import.meta.url), 'utf8');
+  const etape = workflow.slice(workflow.indexOf('- name: Garde de livraison mobile'));
+  const commande = etape.slice(0, etape.indexOf('\n      - name:')).split('\n').find((ligne) => /^\s+run: node --test /.test(ligne));
+  assert.ok(commande, 'la commande node --test de la garde de livraison mobile est introuvable');
+  assert.ok(
+    commande.split(/\s+/).includes('tests/node/prepare-mobile-secrets.node.mjs'),
+    'tests/node/prepare-mobile-secrets.node.mjs doit figurer dans la commande de la garde de livraison mobile',
+  );
+});
+
 test('le document cité par le refus décrit bien le lot E', () => {
   const document = readFileSync(new URL('../../docs/MIGRATION_CLES_API_SUPABASE.md', import.meta.url), 'utf8');
   assert.equal(
