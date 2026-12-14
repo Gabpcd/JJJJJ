@@ -47,7 +47,7 @@ même commit (garde `ci-ios`) : si ce commit n'en a pas, lancer `ios-swift-ci.ym
 ## Numérotation
 
 - **Version** : `MARKETING_VERSION` de `ios-native/Config/Base.xcconfig` : `2.0.0` au lot 6 (décision du plan),
-  `2.0.1` pour le build 33 en distribution, `2.0.2` pour le build 34, envoyé sur TestFlight puis soumis à la revue Apple le 13/12/2026 (`APP_STORE.md`, « État au 13/12/2026 »). Le workflow ne la surcharge pas. La garde `identite` exige au moins
+  `2.0.1` pour le build 33, `2.0.2` pour le build 34, envoyé sur TestFlight puis soumis à la revue Apple le 13/12/2026, relu `READY_FOR_DISTRIBUTION` le 14/12/2026 (`APP_STORE.md`, « État au 13/12/2026 » et « État au 14/12/2026 ») ; les deux sont `READY_FOR_DISTRIBUTION`. Le workflow ne la surcharge pas. La garde `identite` exige au moins
   2.0.0, une version supérieure à celle de la coquille Capacitor (1.0.7) et l'égalité avec
   `ios.marketingVersion` de `config/mobile-release.json`.
 - **Build** : `CFBundleVersion`, injecté par `xcodebuild CURRENT_PROJECT_VERSION=<N>`. La valeur
