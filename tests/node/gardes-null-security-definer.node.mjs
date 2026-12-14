@@ -394,6 +394,12 @@ export function corpsAdmisDansLeDump(c, propose, { migrations = migrationsDuDepo
   const trouvees = migrations.filter(name => name > MIGRATION && definitionsDe(name).length > 0);
   const attendues = declarees[c.name] ?? [];
   assert.deepEqual(trouvees, attendues.map(r => r.migration), `${c.name} : redéfinitions ultérieures du dépôt différentes de REDEFINITIONS`);
+  // Une clé mal orthographiée (`rebaseLine`, `ecart`) laisserait l'entrée sans marqueur ou sans écarts, sans rien dire
+  // d'utile : seules ces clés existent, et le contrôle précède toute lecture de l'entrée.
+  for (const r of attendues) {
+    const inconnues = Object.keys(r).filter(cle => !['migration', 'ecarts', 'rebaseline'].includes(cle));
+    assert.deepEqual(inconnues, [], `${r.migration} : clé inconnue dans REDEFINITIONS (${c.name}) — clés admises : migration, ecarts, rebaseline`);
+  }
   const corps = [propose.body];
   for (const r of attendues) {
     const definitions = definitionsDe(r.migration);
@@ -410,11 +416,6 @@ export function corpsAdmisDansLeDump(c, propose, { migrations = migrationsDuDepo
     assert.equal(body, derive, `${r.migration} : autre différence que les écarts déclarés (${c.name})`);
     corps.push(body);
   }
-  // Une clé mal orthographiée (`rebaseLine`) laisserait l'entrée sans marqueur, sans rien dire : seules ces clés existent.
-  for (const r of attendues) {
-    const inconnues = Object.keys(r).filter(cle => !['migration', 'ecarts', 'rebaseline'].includes(cle));
-    assert.deepEqual(inconnues, [], `${r.migration} : clé inconnue dans REDEFINITIONS (${c.name}) — clés admises : migration, ecarts, rebaseline`);
-  }
   // Une re-baseline porte l'état de la production : elle couvre aussi les redéfinitions antérieures de la fonction.
   const derniere = attendues.findLastIndex(r => r.rebaseline !== undefined);
   for (const r of attendues.slice(0, derniere + 1)) {
@@ -427,7 +428,7 @@ export function corpsAdmisDansLeDump(c, propose, { migrations = migrationsDuDepo
 // Attributs d'en-tête comparables entre la forme pg_get_functiondef (cette migration, la fixture LIVE : un attribut
 // par ligne, identifiants nus) et la forme pg_dump (identifiants cités, clauses regroupées et ordonnées autrement) :
 // type de retour, volatilité, SECURITY DEFINER et réglages SET (dont search_path). Les mots-clés ne sont lus que hors
-// arguments, littéraux et identifiants cités, sans dépendre de l'ordre des clauses ; une forme non lue échoue au lieu
+// arguments, littéraux, identifiants cités et commentaires, sans dépendre de l'ordre des clauses ; une forme non lue échoue au lieu
 // d'être ignorée. Non comparés : arguments et valeurs par défaut, langage, STRICT, LEAKPROOF, PARALLEL, COST, ROWS.
 // Limite du type de retour : le dump qualifie les types hors pg_catalog (« "public"."t" »), la migration non. Aucune
 // des 20 fonctions n'en retourne, et la liste est fermée (toute redéfinition garde l'en-tête de cette migration).
@@ -443,9 +444,15 @@ export function attributsEntete(header) {
       const finLigne = header.indexOf('\n', i);
       finCommentaire = finLigne === -1 ? header.length : finLigne;
     } else if (ch === '/' && header[i + 1] === '*') {
-      const fermeture = header.indexOf('*/', i + 2);
-      assert.notEqual(fermeture, -1, `commentaire non fermé dans l’en-tête : ${squash(header)}`);
-      finCommentaire = fermeture + 2;
+      // PostgreSQL imbrique les commentaires de bloc : « /* /* */ SECURITY DEFINER */ » est un seul commentaire.
+      let j = i + 2;
+      for (let imbrication = 1; imbrication > 0; j += 2) {
+        const ouverture = header.indexOf('/*', j);
+        const fermeture = header.indexOf('*/', j);
+        assert.notEqual(fermeture, -1, `commentaire non fermé dans l’en-tête : ${squash(header)}`);
+        if (ouverture !== -1 && ouverture < fermeture) { imbrication += 1; j = ouverture; } else { imbrication -= 1; j = fermeture; }
+      }
+      finCommentaire = j;
     }
     if (finCommentaire !== -1) {
       masque += ' '.repeat(finCommentaire - i);
@@ -741,6 +748,9 @@ test('dump aligné : une redéfinition ultérieure est déclarée, garde le corr
   for (const faute of ['rebaseLine', 'rebase', 'ecart']) {
     assert.throws(() => etat(deux, marquees({ [faute]: '#7' }, {})), /clé inconnue dans REDEFINITIONS/, faute);
   }
+  // `ecart` à la place de `ecarts` : même message, pas une erreur de lecture de l'entrée.
+  assert.throws(() => etat(deux, { f: [{ migration: ulterieure, ecart: [['g(1)', 'g(1, 2)']] }, { migration: seconde, ecarts: [['g(1, 2)', 'g(1, 2, 3)']] }] }),
+    /clé inconnue dans REDEFINITIONS/);
   // Redéfinition non déclarée, ou déclaration sans migration : refus.
   assert.throws(() => cas({ [MIGRATION]: def(corrige), [ulterieure]: def(suite) }, {}), /différentes de REDEFINITIONS/);
   assert.throws(() => cas({ [MIGRATION]: def(corrige) }), /différentes de REDEFINITIONS/);
@@ -782,16 +792,19 @@ test('en-tête : mêmes attributs lus dans la forme pg_get_functiondef et la for
     assert.deepEqual(attributsEntete(dump.replace(avant, () => apres)), { ...attendu, ...ecart }, `${avant} → ${apres}`);
   }
   // Un attribut déplacé dans un commentaire n'est pas un attribut ; un commentaire ne masque rien d'autre.
-  for (const commentaire of [' /* SECURITY DEFINER */', ' -- SECURITY DEFINER\n   ']) {
+  for (const commentaire of [' /* SECURITY DEFINER */', ' -- SECURITY DEFINER\n   ', ' /* /* */ SECURITY DEFINER */', ' /* a /* b /* c */ */ SECURITY DEFINER */']) {
     assert.deepEqual(attributsEntete(dump.replace(' SECURITY DEFINER', () => commentaire)), { ...attendu, securityDefiner: false }, commentaire);
   }
   assert.deepEqual(attributsEntete(dump.replace(' STABLE', () => ' /* IMMUTABLE */ STABLE -- VOLATILE\n   ')), attendu);
+  assert.deepEqual(attributsEntete(dump.replace(' STABLE', () => ' /* /* IMMUTABLE */ VOLATILE */ STABLE /**/')), attendu);
   // Formes non lues : refus explicite, jamais un attribut ignoré.
   assert.throws(() => attributsEntete('CREATE OR REPLACE FUNCTION public.g() RETURNS void LANGUAGE sql SET search_path FROM CURRENT '), /clause SET non lue/);
   assert.throws(() => attributsEntete("CREATE OR REPLACE FUNCTION public.g() RETURNS void LANGUAGE sql SET search_path TO 'a' SET search_path TO 'b' "), /réglage search_path posé deux fois/);
   assert.throws(() => attributsEntete('CREATE OR REPLACE FUNCTION public.g() RETURNS void LANGUAGE sql STABLE IMMUTABLE '), /volatilité posée deux fois/);
   assert.throws(() => attributsEntete('CREATE OR REPLACE FUNCTION public.g() LANGUAGE sql '), /en-tête sans RETURNS/);
-  assert.throws(() => attributsEntete(dump.replace(' SECURITY DEFINER', () => ' /* SECURITY DEFINER')), /commentaire non fermé dans l’en-tête/);
+  for (const nonFerme of [' /* SECURITY DEFINER', ' /* /* */ SECURITY DEFINER', ' /*/ SECURITY DEFINER']) {
+    assert.throws(() => attributsEntete(dump.replace(' SECURITY DEFINER', () => nonFerme)), /commentaire non fermé dans l’en-tête/, nonFerme);
+  }
 });
 
 test('dump muté en mémoire : en-tête sans SECURITY DEFINER ou au search_path modifié et retour au corps d’avant une re-baseline échouent, dump intact accepté', () => {
