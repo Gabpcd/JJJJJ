@@ -173,9 +173,9 @@ Secrets Vault (noms et format seulement) : `service_role_key` = `sb_secret_`,
 
 | Workflow | Usage | Correction |
 |---|---|---|
-| `deploy-supabase.yml` (3 étapes : pause/activation des crons, santé Stripe) | secret GitHub `SUPABASE_SERVICE_ROLE_KEY` en `apikey` **et** `Authorization: Bearer` | `apikey` seul, clé secret résolue par l'API de gestion. |
-| `playwright-e2e.yml`, `apns-probe.yml` | résolution par l'API de gestion **en préférant `service_role`**, repli sur le secret GitHub | Préférer `type = secret`, nom `default` ; supprimer le repli legacy. |
-| `playwright-e2e.yml` | `E2E_ANON_KEY` (JWT `anon` public), Bearer « public » pour `verify-rpps` | Clé publishable (déjà acceptée par `verify-rpps`). |
+| `deploy-supabase.yml` (3 étapes : pause/activation des crons, santé Stripe) | jusqu'au lot D : secret GitHub `SUPABASE_SERVICE_ROLE_KEY` en `apikey` **et** `Authorization: Bearer` | **Fait (lot D, § 3.3)** : clé secret `default` résolue par l'API de gestion dans chaque job ; `apikey` seul pour les RPC, `apikey` et Bearer identiques pour `stripe-config-health` (transition). |
+| `playwright-e2e.yml`, `apns-probe.yml` | jusqu'au lot D : résolution par l'API de gestion **en préférant `service_role`**, repli sur le secret GitHub | **Fait (lot D, § 3.3)** : `type = secret`, nom `default`, sans repli ; même règle pour les deux scripts de maintenance des fixtures. |
+| `playwright-e2e.yml` | jusqu'au lot D : `E2E_ANON_KEY` (JWT `anon` public), Bearer « public » pour `verify-rpps` | **Fait (lot D, § 3.3)** : variable retirée ; les tests reçoivent la clé publishable (déjà acceptée par `verify-rpps`). |
 | Jobs staging | migrés par la PR de cette branche, sauf les trois outils listés au § 1 | — |
 
 ## 3. Ordre de bascule
@@ -399,13 +399,60 @@ de la base) ; l'exécution de bout en bout des 21 autres fonctions ; l'état du 
 (`scripts/ci/connect-test-fixture-rollback.mjs`, catalogue des routines) est périmé dès que la
 migration atteint le staging ; il se recale à sa prochaine revue.
 
+### 3.3 Lot D tel que livré (14/12/2026)
+
+Numéroté 3.3 : le § 3.2 est laissé au lot C. La ligne « D — CI » du tableau ci-dessus garde
+son énoncé d'origine ; ce qui suit dit ce qui a été livré.
+
+`scripts/ci/resoudre-cle-secrete-supabase.mjs` demande les clés du projet à l'API de gestion
+(`SUPABASE_ACCESS_TOKEN`, déjà secret de ces workflows), retient par `choisirClesSupabase` la clé
+secrète active et unique nommée `default`, la masque puis la remet au job : dans `GITHUB_ENV` pour
+Playwright (sous le nom `SUPABASE_SERVICE_ROLE_KEY`, celui que lisent les tests), en sortie d'étape
+pour `deploy-supabase` et `apns-probe`, où seules les étapes qui la demandent la reçoivent. Quatre
+tentatives espacées (5, 15 puis 30 s) sur une indisponibilité passagère ; refus immédiat, sans
+repli, si la clé `default` manque ou si seules des clés legacy sont listées. Aucun secret ni
+variable du dépôt n'est ajouté.
+
+| Cible | En-têtes | Fondement |
+|---|---|---|
+| PostgREST, RPC `fn_ops_*` (`deploy-supabase` : contrôle avant migration, pause, sondes, activation) | `apikey` seul | Forme documentée par Supabase, déjà exercée par les jobs du staging (`e2e/staging/comptes.spec.ts`). |
+| Auth, `/auth/v1/admin/users` (préflight Playwright) | `apikey` seul | Idem (`scripts/ci/auth-test-frontend.mjs` sur le staging). |
+| Edge Functions `stripe-config-health` (`deploy-supabase`) et `apns-probe` | `apikey` **et** `Authorization: Bearer`, même clé secrète | Transition, comme `BEARER_DE_SERVICE_EN_TRANSITION` (§ 3.1) : c'est la forme que les fonctions s'envoient entre elles en production ; aucun run du dépôt n'a encore appelé une Edge Function avec la clé en `apikey` seul ; un retour arrière des lots A et B ne lirait que le Bearer ; un refus de la santé Stripe laisserait les crons en pause. Passage à `apikey` seul : une ligne par workflow, à prouver d'abord sur `apns-probe` (manuel, sans effet). |
+| Clients supabase-js des tests Playwright | défaut de la bibliothèque (`apikey` et Bearer identiques) | Inchangé : c'est ce qu'envoie la bibliothèque, et ce que les Edge Functions envoient déjà en production avec cette même clé (§ 2.2). Le run Playwright de la PR l'exerce sur toute la suite. |
+
+Trois précisions par rapport à l'énoncé du tableau :
+
+1. **Le secret GitHub `SUPABASE_SERVICE_ROLE_KEY` n'a pas à être remplacé.** Plus aucun workflow
+   ne le lit : la garde `tests/node/cle-secrete-ci.node.mjs` échoue si un workflow relit une clé
+   d'API dans un secret GitHub, écrit un jeton JWT en dur ou choisit une clé par son nom legacy.
+   Il reste en place, inutilisé, jusqu'à sa suppression au lot G ; un revert de la PR le retrouve
+   intact. Ces trois workflows n'envoient plus de clé legacy : ils ne dépendent plus du secret
+   Edge `SB_SECRET_KEY` (§ 2.2).
+2. **`E2E_ANON_KEY` est retirée dès ce lot**, sans attendre le lot G. Les tests reçoivent la clé
+   publishable déjà écrite dans le workflow, égale au repli de `client.ts` (égalité tenue par la
+   garde) : une valeur publique, pas de seconde source, pas de résolution de plus.
+3. **Mode d'échec de `deploy-supabase`.** La clé est résolue puis contrôlée en lecture seule (RPC
+   `fn_ops_etat_activation_crons_edge_critiques`, STABLE, `apikey` seul) **avant `db push`** : API de
+   gestion indisponible, clé `default` absente ou clé refusée par PostgREST, le déploiement
+   s'arrête sans migration ni fonction touchée. Elle est redemandée au début du job des fonctions
+   (une valeur masquée ne passe pas d'un job à l'autre) : un échec à ce point laisse les migrations
+   appliquées, les fonctions et les crons intacts, et il suffit de relancer le job. Après la mise
+   en pause des crons, les modes d'échec sont ceux d'avant : crons en pause jusqu'à un run vert.
+
+**Ce qui est prouvé, ce qui ne l'est pas.** Hors ligne : tests du script (choix, refus, tentatives,
+masque, rien d'imprimé) et gardes des workflows, avec témoins fautifs et légitimes. Sur la PR : le
+run Playwright résout la clé par le script, passe le préflight (administration Auth et RPC
+`fn_ops_etat_activation_crons_edge_critiques` en `apikey` seul) et exécute la suite avec la clé
+secrète. **Non prouvé avant le merge** : `deploy-supabase`, qui ne tourne que sur `main` (en
+particulier `stripe-config-health` appelée avec la clé secrète), et `apns-probe`, manuel.
+
 ## 4. Retour arrière
 
 | Étape | Levier | Délai |
 |---|---|---|
 | A, B | Le helper accepte un secret Edge `JOLENE_CLES_LEGACY=1` qui renvoie `cleSecrete()` et `clePublique()` aux variables d'origine (un secret Edge s'applique sans redéploiement). Le levier ne retire rien à ce qui est accepté en entrée. D'après la sonde, les deux lectures donnent aujourd'hui la même clé : le levier ne corrige donc qu'un dictionnaire devenu faux ; pour tout autre défaut, revert de la PR et redéploiement par `deploy-supabase`. | ~1 min (secret), ~15 min (revert). |
 | C | Migration inverse reprenant les définitions live d'avant, conservées dans `db/lot-c-cles-api/avant/` : chaque fichier de `fonctions/` est un `CREATE OR REPLACE FUNCTION` complet, exécutable tel quel ; chaque fichier de `jobs/` est la commande à rendre par `cron.alter_job(job_id, command)` ; remettre l'empreinte des quatre lignes d'inventaire. Le banc du lot exécute ce retour. Le Bearer n'ayant pas été retiré, l'ancien chemin d'authentification reste présent dans chaque appel. | Une PR. |
-| D | Revert de la PR ; le secret GitHub est remplacé, pas supprimé, avant le lot G. | Une PR. |
+| D | Revert de la PR ; le secret GitHub n'est ni modifié ni supprimé avant le lot G (§ 3.3). | Une PR. |
 | E | Une OTA Android se retire par la procédure de `docs/MOBILE_DELIVERY.md`. | Selon le canal. |
 | **F** | **Réactiver les clés legacy** (Dashboard → Settings → API Keys). Supabase documente cette désactivation comme réversible. Les clés réactivées gardent leur valeur : aucun client à reconfigurer. | Immédiat. |
 
