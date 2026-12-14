@@ -231,7 +231,11 @@ test('validate-pr.yml : l’étape « Garde de livraison mobile » exécute ces 
   // que dans un build Android, lancé à la main.
   const workflow = readFileSync(new URL('../../.github/workflows/validate-pr.yml', import.meta.url), 'utf8');
   const etape = workflow.slice(workflow.indexOf('- name: Garde de livraison mobile'));
-  const commande = etape.slice(0, etape.indexOf('\n      - name:')).split('\n').find((ligne) => /^\s+run: node --test /.test(ligne));
+  // L'étape s'arrête à l'étape suivante ou, si elle est la dernière du job, au job suivant :
+  // la commande d'une autre étape ou d'un autre job ne doit jamais satisfaire ce test.
+  const finEtape = etape.indexOf('\n      - name:');
+  const corpsEtape = finEtape === -1 ? etape.split(/\n {2}\S/)[0] : etape.slice(0, finEtape);
+  const commande = corpsEtape.split('\n').find((ligne) => /^\s+run: node --test /.test(ligne));
   assert.ok(commande, 'la commande node --test de la garde de livraison mobile est introuvable');
   assert.ok(
     commande.split(/\s+/).includes('tests/node/prepare-mobile-secrets.node.mjs'),

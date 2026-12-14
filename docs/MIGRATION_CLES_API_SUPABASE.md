@@ -197,7 +197,7 @@ réaligné par `deploy-supabase-staging.yml` (clé secret dans `service_role_key
 | 14–15/12 | C — Base | Migration (définitions relues **en live**, garde-fous 9.0) : les 8 jobs en ligne et 24 des 26 fonctions SQL envoient `apikey` (secret Vault) **en plus** de `Authorization: Bearer`, conservé comme aux lots A et B. Aucun appel basculé vers `fn_appeler_edge_critique`. Deux fonctions restent à traiter. **Livré le 14/12, § 3.2.** | Prochain passage de chaque job ; journal `net._http_response` borné par `created` (§ 3.2). |
 | 15/12 | D — CI | `deploy-supabase`, `playwright-e2e`, `apns-probe` : résolution `type = secret` / `default` via `scripts/ci/cles-api-supabase.mjs`, `apikey` seul ; remplacer la valeur du secret GitHub `SUPABASE_SERVICE_ROLE_KEY` par la clé secret, puis le supprimer au lot G. | Un déploiement complet vert. |
 | 16/12 | E — Clients | Confirmer que le bundle web servi contient une clé `sb_publishable_` ; extraire la clé de l'archive Android publiée (APK/AAB et archive OTA) ; durcir `prepare-mobile-secrets.mjs` pour refuser la clé `anon`. Si une version Android en circulation embarque `anon` : publier une mise à jour OTA avant le lot F, ou reporter le lot F. | Clé de chaque client relevée et notée dans la PR (préfixe seulement). **Livré le 14/12, archive Android non ouverte, § 3.4.** |
-| 16–21/12 | Observation | Journaux API : plus aucune requête avec une clé legacy (requête de journaux du § 3.4, mise au point sur la production : la lecture du staging n'est pas ouverte). | Zéro usage legacy sur 5 jours. |
+| 16–21/12 | Observation | Journaux API : plus aucune requête avec une clé legacy (requête de journaux du § 3.4, mise au point sur la production : la lecture du staging n'est pas ouverte). | Zéro usage legacy par un client de Jolene sur 5 jours (les requêtes de tiers se lisent comme au § 3.4). |
 | **22/12 (mardi, matin)** | F — Désactivation | Après go : Dashboard → Settings → API Keys → désactiver `anon` et `service_role` legacy. | Parcours soignant et établissement (connexion, recherche, candidature, pointage), un cron de chaque famille, un webhook Stripe de test, iOS et Android ; journaux 1 h puis 24 h. |
 | 29/12 | Date de repli | Si le lot F a été reporté. Dernière marge avant la fin de 2026. | — |
 | Janvier 2027 | G — Nettoyage | Après 30 jours sans incident : retirer les replis legacy du code, supprimer le secret GitHub `SUPABASE_SERVICE_ROLE_KEY`, retirer `E2E_ANON_KEY`. Étudier ensuite la migration des JWT signing keys (séparée). | — |
@@ -500,12 +500,12 @@ Le secret GitHub `VITE_SUPABASE_PUBLISHABLE_KEY` qui alimente les builds Android
 depuis le 20/09/2026 (date de modification, seule donnée lue), soit avant le build 21 : les
 versions en circulation, de la 1.0.7 (24) à la 1.0.11 (28), ont été construites avec la même
 valeur que les builds observés. Pour la 1.0.7 (24) et la 1.0.8 (25), c'est le seul fondement :
-aucune requête de ces versions n'est dans la période lue, et aucun appareil d'utilisateur réel
-n'a été observé. Aucune mise à jour OTA n'a jamais été publiée (`docs/MOBILE_DELIVERY.md`) : il
+aucune requête de ces versions n'est dans la période lue, et le trafic observé paraît venir des
+seuls tests du store. Aucune mise à jour OTA n'a jamais été publiée (`docs/MOBILE_DELIVERY.md`) : il
 n'y a pas d'archive OTA à contrôler.
 
 **Ce qui est prouvé, ce qui ne l'est pas.** Prouvé : ce que le site sert ; ce que la coquille
-Android et l'app iOS ont réellement envoyé à l'API ; l'absence de tout client envoyant la clé
+Android et l'app iOS ont réellement envoyé à l'API ; l'absence de tout client de Jolene envoyant la clé
 `anon` sur la période lue ; le refus du préflight (`tests/node/prepare-mobile-secrets.node.mjs`).
 **Non prouvé** : le contenu de l'archive Android elle-même (APK ou AAB), qui n'a pas été
 téléchargée ni ouverte ; la nature du secret GitHub, déduite des requêtes et jamais lue ; le
@@ -543,12 +543,12 @@ une clé nouvelle à `request.sb.apikey.apikey.prefix`, qui commence par `sb_pub
 `sb_secret_`. Attendu jusqu'au lot F : zéro dans les quatre colonnes de clés legacy
 (`apikey_legacy_anon`, `bearer_legacy_anon`, `apikey_legacy_service_role`,
 `coquille_android_legacy`), hors requêtes de tiers ; `requetes` et `coquille_android` sont
-des volumes, non nuls par construction. La clé `anon` est publique par nature : un tiers peut la
-présenter, comme le 14/12 après-midi. Une requête legacy `anon` n'est donc le signe d'un client
+des volumes, sans attendu. La clé `anon` est publique par nature : un tiers peut la présenter,
+comme le 14/12 après-midi (requêtes examinées le soir même, hors de ce document). Une requête
+legacy `anon` n'est donc le signe d'un client
 oublié que si son user-agent et son origine sont ceux d'un client de Jolene (navigateur avec
 l'origine du site, WebView Android avec l'origine `https://localhost`, app iOS) : les détailler
-avant de conclure. Une requête
-legacy `service_role` après le 14/12 à 11:14 UTC désignerait un outil oublié par le lot D : la
+avant de conclure. Une requête legacy `service_role` après le 14/12 à 11:14 UTC désignerait un outil oublié par le lot D : la
 détailler par user-agent et par chemin avant de désactiver quoi que ce soit.
 
 ## 4. Retour arrière
