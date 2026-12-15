@@ -129,6 +129,9 @@ jobs:
       - name: Contrôles d'accès du détail du score et du type d'exclusion — migration, définitions d'avant et appelants, sans base
         run: node --test tests/node/controles-acces-score-exclusion.node.mjs
 
+      - name: Exclusions posées côté établissement — auteur = établissement, migration, définitions d'avant et écrans, sans base
+        run: node --test tests/node/exclusions-auteur-etablissement.node.mjs
+
       - name: Gardes du témoin seed Connect sans réseau
         run: node --test tests/node/connect-test-fixture-rollback.node.mjs
 
@@ -1176,6 +1179,16 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE controles_acces_banc'
           PGDATABASE=controles_acces_banc node --test tests/postgres/controles-acces-score-exclusion.pg17.mjs
+      - name: Exclusions posées côté établissement — défaut relu après 20261215130000, puis corrigé (base dédiée)
+        # Même dump épinglé que l'étape précédente (DUMP_AVANT_CONTROLES_ACCES, déjà récupéré), puis 20261215130000.
+        # Avant : l'exclusion d'un membre RH porte son identifiant et reste sans effet ; « pointage seul » en pose une.
+        # Préflight refusé (20261215130000 absente, corps ou inventaire inattendus). Normalisation des lignes existantes,
+        # puis 20261215150000 telle quelle et son rejeu : auteur = établissement, « Accès refusé » aux membres non
+        # habilités, compte propriétaire et soignant inchangés, retrait par un autre membre habilité, lecture par les
+        # membres habilités seulement ; retour arrière ; aucun résidu.
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE exclusions_auteur_banc'
+          PGDATABASE=exclusions_auteur_banc node --test tests/postgres/exclusions-auteur-etablissement.pg17.mjs
       - name: Alignement staging — résolution des alias du catalogue
         run: node --test tests/postgres/align-staging-catalogue.pg17.mjs
       - name: Factures — émission atomique et reprise email PostgreSQL 17 isolé

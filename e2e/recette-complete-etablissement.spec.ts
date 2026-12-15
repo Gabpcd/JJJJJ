@@ -422,3 +422,46 @@ test('recherches établissement : gestion centrale sans nouvelles alertes et con
  await preuve(page,'recherche-centrale-alerte-desactivee',info);
  expect(etat.inconnues).toEqual([]);expect(etat.erreurs).toEqual([]);expect(etat.ecritures).toEqual([]);
 });
+
+test('exclusions : un membre de l’équipe lit les exclusions de son établissement et voit le refus du retrait',async({page},info)=>{
+ // Membre de l'équipe (compte ≠ établissement) : l'auteur d'une exclusion posée côté établissement est
+ // l'établissement (migration 20261215150000) ; la liste se lit par l'identifiant de l'établissement courant.
+ const {etat}=await simulerEtablissement(page);
+ const etabDuMembre='79000000-0000-4000-8000-000000000079';
+ const exclusion={id:'79000000-0000-4000-8000-000000000080',exclu_id:ids.soignant,exclu_par:etabDuMembre,motif:'Motif de recette',type_exclu_par:'ETABLISSEMENT',cree_le:'2026-12-01T09:00:00.000Z'};
+ etat.overrides.set('fn_get_my_role',{role:'ADMIN_ETABLISSEMENT',etablissement_id:etabDuMembre});
+ etat.overrides.set('exclusions',[exclusion]);
+ etat.overrides.set('fn_mes_soignants_etablissement',[{id:ids.soignant,prenom:'Camille',nom:'Recette'}]);
+ // Membre « lecture seule » : il lit la liste, le retrait lui est refusé par le serveur (texte existant).
+ etat.overrides.set('fn_retirer_exclusion',{success:false,error:'Accès refusé'});
+ const lectures:URLSearchParams[]=[];const retraits:unknown[]=[];
+ page.on('request',r=>{const u=new URL(r.url());if(u.pathname.endsWith('/rest/v1/exclusions'))lectures.push(u.searchParams);if(u.pathname.endsWith('/rpc/fn_retirer_exclusion'))retraits.push(r.postDataJSON());});
+ await entrer(page,'connexion');
+ await allerA(page,'/etablissement/parametres?tab=operations');
+ const liste=page.locator('main');
+ await expect(liste.getByRole('heading',{name:'Exclusions',exact:true})).toBeVisible();
+ await expect(liste.getByText('Camille Recette',{exact:true})).toBeVisible();
+ await expect(liste.getByText('Motif de recette',{exact:true})).toBeVisible();
+ await expect(liste.getByText('Aucune exclusion',{exact:true})).toHaveCount(0);
+ expect(lectures.length).toBeGreaterThan(0);
+ for(const l of lectures){
+  expect(l.get('exclu_par')).toBe(`eq.${etabDuMembre}`);
+  expect(l.get('type_exclu_par')).toBe('eq.ETABLISSEMENT');
+ }
+ await preuve(page,'exclusions-membre-liste',info);
+ await liste.getByRole('button',{name:'Retirer l’exclusion de Camille Recette',exact:true}).click();
+ const dialog=page.getByRole('dialog');
+ await expect(dialog.getByText('Supprimer cette exclusion ?',{exact:true})).toBeVisible();
+ await dialog.getByRole('button',{name:'Supprimer',exact:true}).click();
+ await expect(page.getByText('Accès refusé',{exact:true})).toBeVisible();
+ await expect(page.getByText('Exclusion supprimée.',{exact:true})).toHaveCount(0);
+ expect(retraits).toEqual([{p_exclu_id:ids.soignant}]);
+ await expect(liste.getByText('Camille Recette',{exact:true})).toBeVisible();
+ await preuve(page,'exclusions-membre-retrait-refuse',info);
+ // Reprise après rechargement : même lecture, même liste.
+ await stabiliserLectures(page);await page.reload();
+ await expect(page.locator('main').getByText('Camille Recette',{exact:true})).toBeVisible();
+ for(const l of lectures)expect(l.get('exclu_par')).toBe(`eq.${etabDuMembre}`);
+ await pasDeDebordement(page);
+ expect(etat.inconnues).toEqual([]);expect(etat.erreurs).toEqual([]);expect(etat.ecritures).toEqual([]);
+});
