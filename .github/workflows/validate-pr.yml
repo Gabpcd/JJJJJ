@@ -1168,10 +1168,11 @@ jobs:
         run: git fetch --no-tags --depth=1 origin adedd4c85ddfb9edf30d5b9aee520e7d416949e5
       - name: Contrôles d'accès — détail du score et type d'exclusion relus avant puis après la migration (base dédiée)
         # Avant, sur les corps LIVE : un compte sans profil lit le détail du score d'un soignant et pose une exclusion
-        # « établissement ». Préflight refusé sur un corps ou une ligne d'inventaire inattendus. Puis 20261215130000
-        # telle quelle et son rejeu : corps attendus, attributs et droits inchangés, inventaire à jour ; sept comptes
-        # relus (sans profil, autre soignant, soignant lui-même, établissement de la candidature, établissement sans
-        # lien, membre « pointage seul », administration) ; retour arrière ; aucun résidu.
+        # « établissement », par la RPC comme par une écriture directe. Préflight refusé sur un corps, une ligne
+        # d'inventaire ou des droits de table inattendus. Puis 20261215130000 telle quelle et son rejeu : corps
+        # attendus, attributs inchangés, inventaire à jour, écriture directe refusée ; huit comptes relus (sans
+        # profil, autre soignant, soignant lui-même, compte propriétaire et membre RH de l'établissement de la
+        # candidature, établissement sans lien, membre « pointage seul », administration) ; retour arrière ; aucun résidu.
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE controles_acces_banc'
           PGDATABASE=controles_acces_banc node --test tests/postgres/controles-acces-score-exclusion.pg17.mjs

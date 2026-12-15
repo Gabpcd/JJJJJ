@@ -1,7 +1,8 @@
 // Contrôles d'accès du détail du score et du type d'exclusion (migration 20261215130000).
 //
 // Contrôles statiques, sans base ni réseau : la migration redéfinit exactement deux fonctions à partir de leur
-// définition LIVE (db/controles-acces-score-exclusion/avant/), sans toucher à l'en-tête ni aux droits ; chaque corps
+// définition LIVE (db/controles-acces-score-exclusion/avant/), sans toucher à l'en-tête ni aux droits d'exécution, et
+// retire un seul droit de table (l'écriture directe dans exclusions, que nul client n'utilise) ; chaque corps
 // garde son nombre de lignes et ses textes de refus aux mêmes lignes (le relevé du schéma ne décale aucune
 // citation) ; le dump versionné porte les corps d'avant ou ceux de la migration, rien d'autre ; les écrans appelants
 // sont ceux pour lesquels la règle a été écrite. L'exécution est prouvée par
@@ -23,6 +24,12 @@ const MIGRATION = `supabase/migrations/${VERSION}_controles_acces_detail_score_e
 const DOSSIER = 'db/controles-acces-score-exclusion';
 const BANC = 'tests/postgres/controles-acces-score-exclusion.pg17.mjs';
 const migration = lire(MIGRATION);
+const REVOCATION = 'REVOKE INSERT ON TABLE public.exclusions FROM authenticated;';
+// Ligne des droits de la table dans le dump pg_dump, avant puis après la migration (même nombre de lignes).
+const DROITS_DUMP = {
+  AVANT: 'GRANT SELECT,INSERT,DELETE ON TABLE "public"."exclusions" TO "authenticated";',
+  APRES: 'GRANT SELECT,DELETE ON TABLE "public"."exclusions" TO "authenticated";',
+};
 
 const FONCTIONS = [
   {
@@ -92,9 +99,12 @@ test('migration : deux fonctions, en-têtes et droits inchangés, corps attendus
   assert.equal(occurrences(migration, 'CREATE OR REPLACE FUNCTION'), 2);
   // Hors commentaires de ligne : l'en-tête de la migration nomme ce qu'elle ne fait pas.
   const instructions = migration.split('\n').filter(l => !/^\s*--/.test(l)).join('\n');
-  for (const interdit of ['GRANT ', 'REVOKE ', 'DROP ', 'ALTER ', 'BEGIN;', 'COMMIT;', '$$', 'TRUNCATE', 'DELETE ']) {
+  for (const interdit of ['GRANT ', 'DROP ', 'ALTER ', 'BEGIN;', 'COMMIT;', '$$', 'TRUNCATE', 'DELETE ']) {
     assert.equal(occurrences(instructions, interdit), 0, `« ${interdit.trim()} » interdit dans cette migration`);
   }
+  // Un seul droit retiré : l'écriture directe dans la table des exclusions.
+  assert.equal(occurrences(instructions, 'REVOKE '), 1);
+  assert.equal(occurrences(instructions, `\n${REVOCATION}\n`), 1);
   assert.equal(occurrences(migration, '\nUPDATE '), 1, 'une seule écriture de données : la ligne d\'inventaire');
   assert.match(migration, /\nUPDATE private\.security_definer_inventory i\n   SET definition_md5 = pg_catalog\.md5\(p\.prosrc\),\n       recense_le = pg_catalog\.now\(\)\n/);
   for (const f of FONCTIONS) {
@@ -128,13 +138,34 @@ test('définitions d\'avant : celles relues en production ; seules les lignes pr
   }
 });
 
-test('dump versionné : corps d\'avant ou corps de la migration, pour les deux fonctions à la fois', () => {
+test('dump versionné : état d\'avant ou état de la migration, pour les deux fonctions et le droit de table à la fois', () => {
   const dump = lire('supabase/schema/public.sql');
   const etats = FONCTIONS.map(f => {
     const empreinte = md5(corpsDuDump(dump, f.nom) ?? '');
     return empreinte === f.avant ? 'AVANT' : empreinte === f.apres ? 'APRES' : `AUTRE (${empreinte})`;
   });
+  const droits = dump.split('\n').filter(l => l.includes('ON TABLE "public"."exclusions" TO "authenticated"'));
+  assert.equal(droits.length, 1, 'une seule ligne de droits de authenticated sur la table exclusions');
+  etats.push(droits[0] === DROITS_DUMP.AVANT ? 'AVANT' : droits[0] === DROITS_DUMP.APRES ? 'APRES' : `AUTRE (${droits[0]})`);
   assert.ok(etats.every(e => e === 'AVANT') || etats.every(e => e === 'APRES'), `dump incohérent avec la migration : ${etats.join(', ')}`);
+  assert.equal(occurrences(dump, 'ON TABLE "public"."exclusions" TO "anon"'), 0, 'anon sans droit sur la table exclusions');
+});
+
+test('écriture directe dans exclusions : aucun client, la table n\'est que lue', () => {
+  // Le droit INSERT direct est retiré : un client qui écrirait dans la table sans passer par les RPC casserait.
+  const motif = /\.from\((['"])exclusions\1\)\s*\.([a-zA-Z]+)\(/g;
+  const usages = [];
+  for (const dossier of ['src', 'supabase/functions']) {
+    for (const f of fichiers(dossier)) for (const m of lire(f).matchAll(motif)) usages.push(`${f}:${m[2]}`);
+  }
+  assert.deepEqual(usages.sort(), ['src/pages/ExclusionsEtablissement.tsx:select', 'src/pages/ExclusionsSoignant.tsx:select']);
+  const ios = lire('ios-native/Packages/JoleneSupabase/Sources/JoleneSupabase/Exclusions/SupabaseExclusionsGateway.swift');
+  assert.deepEqual([...ios.matchAll(motif)].map(m => m[2]), ['select']);
+  // Le retrait passe par la RPC, sur les deux pages.
+  for (const page of ['src/pages/ExclusionsEtablissement.tsx', 'src/pages/ExclusionsSoignant.tsx']) {
+    assert.equal(occurrences(lire(page), "supabase.rpc('fn_retirer_exclusion'"), 1, page);
+  }
+  assert.ok(lire(`${DOSSIER}/avant/droits_exclusions.sql`).includes('\nGRANT INSERT ON TABLE public.exclusions TO authenticated;\n'));
 });
 
 test('appelants : les écrans pour lesquels la règle est écrite, et le type envoyé est celui de l\'écran', () => {

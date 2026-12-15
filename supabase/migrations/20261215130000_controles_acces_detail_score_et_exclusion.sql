@@ -12,8 +12,16 @@
 --    {success:false, error:'Type invalide'} : même refus et même texte que pour un type inconnu,
 --    donc aucun nouveau cas à traiter côté web, iOS et Android.
 --
--- Définitions LIVE relues le 15/12/2026 par pg_get_functiondef. Inchangés : signature, type de
--- retour, volatilité, search_path, propriétaire, droits (aucun GRANT ni REVOKE), textes de refus.
+-- 3. Table exclusions : le droit INSERT direct est retiré à authenticated. Sans cela, la règle du
+--    point 2 se contournerait par une écriture directe dans la table (la politique
+--    pol_exclusion_insert ne contrôle que exclu_par = auth.uid()), sans trace d'audit. Aucun client
+--    n'écrit directement dans cette table : web, iOS et Android la lisent et passent par
+--    fn_exclure_utilisateur et fn_retirer_exclusion, qui s'exécutent avec les droits de leur
+--    propriétaire. SELECT et DELETE restent à authenticated ; la politique d'insertion reste en
+--    place, sans effet faute de droit (aucune suppression d'objet dans ce lot).
+--
+-- Définitions LIVE relues le 15/12/2026 par pg_get_functiondef. Inchangés pour les deux fonctions :
+-- signature, type de retour, volatilité, search_path, propriétaire, droits d'exécution, textes de refus.
 -- Chaque corps garde son nombre de lignes : le relevé du schéma ne décale aucune citation.
 -- Preuves : tests/node/controles-acces-score-exclusion.node.mjs,
 -- tests/postgres/controles-acces-score-exclusion.pg17.mjs.
@@ -31,6 +39,17 @@ BEGIN
      OR pg_catalog.to_regprocedure('public.mon_etablissement_id()') IS NULL
      OR pg_catalog.to_regprocedure('public.fn_a_permission_etablissement(text,uuid)') IS NULL THEN
     RAISE EXCEPTION 'ACCES_PREFLIGHT : fonction de rôle absente (est_admin, mon_etablissement_id ou fn_a_permission_etablissement)';
+  END IF;
+  -- Table exclusions : lecture et retrait directs attendus, écriture directe présente (ou déjà retirée : rejeu).
+  IF pg_catalog.to_regclass('public.exclusions') IS NULL THEN
+    RAISE EXCEPTION 'ACCES_PREFLIGHT : table exclusions absente';
+  END IF;
+  IF NOT pg_catalog.has_table_privilege('authenticated', 'public.exclusions', 'SELECT')
+     OR NOT pg_catalog.has_table_privilege('authenticated', 'public.exclusions', 'DELETE')
+     OR pg_catalog.has_table_privilege('authenticated', 'public.exclusions', 'UPDATE')
+     OR pg_catalog.has_table_privilege('anon', 'public.exclusions', 'INSERT')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'public.exclusions', 'INSERT') THEN
+    RAISE EXCEPTION 'ACCES_PREFLIGHT : droits inattendus sur la table exclusions';
   END IF;
   FOR r IN SELECT * FROM (VALUES
     ('fn_exclure_utilisateur(uuid,text,text)', '7db3f93f74ad3c182cf1473350b43557', '55fc2afa50e9fd86977552a94a374d6a', 'v'),
@@ -158,7 +177,11 @@ UPDATE private.security_definer_inventory i
    AND p.oid = pg_catalog.to_regprocedure('public.' || i.signature)
    AND i.definition_md5 IS DISTINCT FROM pg_catalog.md5(p.prosrc);
 
--- ── 4. Post-condition : corps de cette migration, attributs et droits inchangés ─
+-- ── 4. Table exclusions : plus d'écriture directe par un compte connecté ─────
+-- Les deux RPC écrivent avec les droits de leur propriétaire : elles ne dépendent pas de ce droit.
+REVOKE INSERT ON TABLE public.exclusions FROM authenticated;
+
+-- ── 5. Post-condition : corps de cette migration, attributs inchangés, table fermée en écriture directe ─
 DO $acces_postcondition$
 DECLARE
   r record;
@@ -188,5 +211,11 @@ BEGIN
       RAISE EXCEPTION 'ACCES_POSTCONDITION : % : inventaire SECURITY DEFINER non à jour', r.signature;
     END IF;
   END LOOP;
+  IF pg_catalog.has_table_privilege('authenticated', 'public.exclusions', 'INSERT')
+     OR NOT pg_catalog.has_table_privilege('authenticated', 'public.exclusions', 'SELECT')
+     OR NOT pg_catalog.has_table_privilege('authenticated', 'public.exclusions', 'DELETE')
+     OR NOT pg_catalog.has_table_privilege('service_role', 'public.exclusions', 'INSERT') THEN
+    RAISE EXCEPTION 'ACCES_POSTCONDITION : droits inattendus sur la table exclusions';
+  END IF;
 END;
 $acces_postcondition$;
