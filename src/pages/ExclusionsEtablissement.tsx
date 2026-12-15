@@ -4,7 +4,7 @@ import { LayoutApp } from '@/components/LayoutApp';
 import { ChargementPage } from '@/components/ChargementPage';
 import { EmptyState, IllustrationBouclier } from '@/components/ui/EmptyState';
 import { ModalConfirmation } from '@/components/ModalConfirmation';
-import { useAuth } from '@/contexts/AuthContext';
+import { useEtablissementScope } from '@/hooks/useEtablissementScope';
 import { useNotification } from '@/contexts/NotificationContext';
 import { supabase } from '@/integrations/supabase/client';
 import { extraireMessageErreur } from '@/lib/erreurs';
@@ -22,19 +22,27 @@ export default function ExclusionsEtablissement() {
 }
 
 export function ExclusionsContent() {
-  const { user } = useAuth();
+  // Une exclusion posée côté établissement a pour auteur l'établissement (migration 20261215150000), pas le compte du
+  // membre : la liste se lit par l'identifiant de l'établissement courant (fn_get_my_role → mon_etablissement_id()).
+  const { user, etablissementId, resolved } = useEtablissementScope();
   const { afficherNotification } = useNotification();
   const [exclusions, setExclusions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [suppressionExcluId, setSuppressionExcluId] = useState<string | null>(null);
 
   const charger = async () => {
-    if (!user) return;
+    if (!user || !resolved) return;
+    if (!etablissementId) {
+      setExclusions([]);
+      setLoading(false);
+      return;
+    }
     const [{ data }, { data: soignantsData }] = await Promise.all([
       supabase
         .from('exclusions')
         .select('id, exclu_id, exclu_par, motif, type_exclu_par, cree_le')
-        .eq('exclu_par', user.id)
+        .eq('exclu_par', etablissementId)
+        .eq('type_exclu_par', 'ETABLISSEMENT')
         .order('cree_le', { ascending: false }),
       supabase.rpc('fn_mes_soignants_etablissement'),
     ]);
@@ -53,7 +61,7 @@ export function ExclusionsContent() {
     setLoading(false);
   };
 
-  useEffect(() => { charger(); }, [user]);
+  useEffect(() => { charger(); }, [user, resolved, etablissementId]);
 
   const supprimerExclusion = async () => {
     if (!suppressionExcluId) return;

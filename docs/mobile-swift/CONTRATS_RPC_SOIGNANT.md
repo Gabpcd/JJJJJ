@@ -3386,7 +3386,7 @@ CREATE OR REPLACE FUNCTION "public"."fn_retirer_exclusion"("p_exclu_id" "uuid") 
 - **Classe d'authentification (manifeste)** : `RPC_UTILISATEUR_AUTH_INTERNE` pour `fn_retirer_exclusion(uuid)` — RPC utilisateur : identité `auth.uid()` lue en interne, appel avec le JWT du soignant.
 - **GRANT connu** : `REVOKE ALL … FROM PUBLIC` puis `GRANT ALL … TO "authenticated", "service_role"`.
 - **Signature TypeScript** (`types.ts`, section `Functions`) : `Args: { p_exclu_id: string }` ; `Returns: Json`.
-- **Contrat de réponse** : `{success:true}` (l.54908) ; `{success:false, error}` : `'Non authentifié'` (l.54885, → `.unauthorized`), `'Exclusion introuvable'` (l.54894). Audit `EXCLUSION_SUPPRIMEE`. Relecture des deux listes.
+- **Contrat de réponse** : `{success:true}` (l.54908) ; `{success:false, error}` : `'Non authentifié'` (l.54885, → `.unauthorized`), `'Exclusion introuvable'` (l.54894). Audit `EXCLUSION_SUPPRIMEE`. Relecture des deux listes. Depuis 20261215150000 : `'Accès refusé'` au seul membre d'un établissement sans la permission `candidatures` qui retire une exclusion de son établissement (jamais rendu au soignant, auteur de ses propres exclusions).
 - **Exemple de réponse STAGING** : non exigé.
 
 ## fn_exclure_utilisateur
@@ -3404,7 +3404,7 @@ CREATE OR REPLACE FUNCTION "public"."fn_exclure_utilisateur"("p_exclu_id" "uuid"
 - **Classe d'authentification (manifeste)** : `RPC_UTILISATEUR_AUTH_INTERNE` pour `fn_exclure_utilisateur(uuid,text,text)` — RPC utilisateur : identité `auth.uid()` lue en interne, appel avec le JWT du soignant.
 - **GRANT connu** : `REVOKE ALL … FROM PUBLIC` puis `GRANT ALL … TO "authenticated", "service_role"`.
 - **Signature TypeScript** (`types.ts`, section `Functions`) : `Args: { p_exclu_id: string; p_motif?: string; p_type: string }` ; `Returns: Json`.
-- **Contrat de réponse** : `{success:true}` (l.35600) ; refus `{success:false, error}`, verbatim : `'Non authentifié'` (l.35565, → `.unauthorized`), `'Type invalide'` (l.35569), `"Impossible de s'exclure soi-même"` (l.35574), `'Exclusion déjà existante'` (l.35579). Audit `EXCLUSION_CREEE`. Relecture des exclusions envoyées.
+- **Contrat de réponse** : `{success:true}` (l.35600) ; refus `{success:false, error}`, verbatim : `'Non authentifié'` (l.35565, → `.unauthorized`), `'Type invalide'` (l.35569), `"Impossible de s'exclure soi-même"` (l.35574), `'Exclusion déjà existante'` (l.35579). Audit `EXCLUSION_CREEE`. Relecture des exclusions envoyées. Depuis 20261215150000 : `'Accès refusé'` pour `p_type = 'ETABLISSEMENT'` seulement (membre d'établissement sans la permission `candidatures` ; une exclusion côté établissement a pour auteur l'établissement) — jamais rendu à l'application soignant, qui envoie `'SOIGNANT'`.
 - **Exemple de réponse STAGING** : non exigé.
 
 ## Edge `messagerie-validate`
