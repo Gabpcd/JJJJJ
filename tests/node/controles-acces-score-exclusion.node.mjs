@@ -4,7 +4,8 @@
 // définition LIVE (db/controles-acces-score-exclusion/avant/), sans toucher à l'en-tête ni aux droits d'exécution, et
 // retire un seul droit de table (l'écriture directe dans exclusions, que nul client n'utilise) ; chaque corps
 // garde son nombre de lignes et ses textes de refus aux mêmes lignes (le relevé du schéma ne décale aucune
-// citation) ; le dump versionné porte les corps d'avant ou ceux de la migration, rien d'autre ; les écrans appelants
+// citation) ; le dump versionné porte les corps d'avant ou ceux de la migration (ou, pour fn_exclure_utilisateur, celui
+// de sa redéfinition déclarée 20261215150000), rien d'autre ; les écrans appelants
 // sont ceux pour lesquels la règle a été écrite. L'exécution est prouvée par
 // tests/postgres/controles-acces-score-exclusion.pg17.mjs.
 import assert from 'node:assert/strict';
@@ -35,6 +36,8 @@ const FONCTIONS = [
   {
     nom: 'fn_exclure_utilisateur', signature: 'fn_exclure_utilisateur(uuid,text,text)', volatilite: 'v',
     avant: '7db3f93f74ad3c182cf1473350b43557', apres: '55fc2afa50e9fd86977552a94a374d6a',
+    // Redéfinie ensuite par 20261215150000 (#1259) : le dump re-baseliné porte ce corps-là, et seulement lui.
+    redefinition: { migration: 'supabase/migrations/20261215150000_exclusions_auteur_etablissement.sql', md5: '0a71e636df2de93b012a830babaa4a3c' },
     entete: `CREATE OR REPLACE FUNCTION public.fn_exclure_utilisateur(p_exclu_id uuid, p_type text, p_motif text DEFAULT NULL::text)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -140,14 +143,25 @@ test('définitions d\'avant : celles relues en production ; seules les lignes pr
 
 test('dump versionné : état d\'avant ou état de la migration, pour les deux fonctions et le droit de table à la fois', () => {
   const dump = lire('supabase/schema/public.sql');
+  // Une redéfinition déclarée n'est admise que si sa migration porte exactement ce corps, et seulement dans l'état
+  // « après » (jamais mêlée à l'état d'avant).
+  for (const f of FONCTIONS.filter(f => f.redefinition)) {
+    const r = definition(lire(f.redefinition.migration), f.nom);
+    assert.equal(md5(r.corps), f.redefinition.md5, `${f.nom} : corps de la redéfinition déclarée`);
+    assert.equal(r.entete, f.entete, `${f.nom} : en-tête de la redéfinition déclarée`);
+  }
   const etats = FONCTIONS.map(f => {
     const empreinte = md5(corpsDuDump(dump, f.nom) ?? '');
-    return empreinte === f.avant ? 'AVANT' : empreinte === f.apres ? 'APRES' : `AUTRE (${empreinte})`;
+    if (empreinte === f.avant) return 'AVANT';
+    if (empreinte === f.apres) return 'APRES';
+    if (f.redefinition && empreinte === f.redefinition.md5) return 'REDEFINIE';
+    return `AUTRE (${empreinte})`;
   });
   const droits = dump.split('\n').filter(l => l.includes('ON TABLE "public"."exclusions" TO "authenticated"'));
   assert.equal(droits.length, 1, 'une seule ligne de droits de authenticated sur la table exclusions');
   etats.push(droits[0] === DROITS_DUMP.AVANT ? 'AVANT' : droits[0] === DROITS_DUMP.APRES ? 'APRES' : `AUTRE (${droits[0]})`);
-  assert.ok(etats.every(e => e === 'AVANT') || etats.every(e => e === 'APRES'), `dump incohérent avec la migration : ${etats.join(', ')}`);
+  assert.ok(etats.every(e => e === 'AVANT') || etats.every(e => e === 'APRES' || e === 'REDEFINIE'),
+    `dump incohérent avec la migration : ${etats.join(', ')}`);
   assert.equal(occurrences(dump, 'ON TABLE "public"."exclusions" TO "anon"'), 0, 'anon sans droit sur la table exclusions');
 });
 
