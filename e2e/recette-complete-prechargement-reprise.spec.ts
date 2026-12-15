@@ -11,9 +11,10 @@ import { test } from './helpers/simulation-websocket-isolee';
 // document reste sur « Chargement en cours ». La panne est dans le moteur, pas
 // dans l'application (environ 0,9 % des passages WebKit de la CI, jamais en
 // local ni sous Chromium). Le test rejoue alors, une seule fois, la navigation
-// que le moteur n'a pas menée, et le consigne ; tout autre échec de navigation
-// reste un échec du test.
-const ECHEC_MOTEUR_WEBKIT = /WebKit encountered an internal error/;
+// que le moteur n'a pas menée, et le consigne. Seul le rechargement du document
+// courant est rejoué : tout autre échec de navigation, vers une autre adresse
+// ou avec un autre texte, reste un échec du test.
+const ECHEC_MOTEUR_WEBKIT = /^WebKit encountered an internal error$/;
 for (const cible of ['page', 'dependance'] as const) {
 for (const panne of ['temporaire', 'persistante', 'module'] as const) {
   test(`préchargement ${cible} — ${panne}, erreur d’origine et reprise visible`, async ({ page }, info) => {
@@ -31,7 +32,7 @@ for (const panne of ['temporaire', 'persistante', 'module'] as const) {
       if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return;
       const texte = request.failure()?.errorText ?? '';
       const echec = `${new URL(request.url()).pathname} : ${texte}`;
-      if (ECHEC_MOTEUR_WEBKIT.test(texte) && rejeuxMoteur.length === 0) {
+      if (ECHEC_MOTEUR_WEBKIT.test(texte) && request.url() === page.url() && rejeuxMoteur.length === 0) {
         rejeuxMoteur.push(echec);
         info.annotations.push({ type: 'rejeu-moteur', description: echec });
         void page.reload({ waitUntil: 'commit' }).catch(erreur => {
