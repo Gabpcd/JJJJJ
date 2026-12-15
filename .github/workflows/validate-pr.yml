@@ -126,6 +126,9 @@ jobs:
       - name: Clés d'API, lot C — appels Base → Edge avec apikey et Bearer, inventaire et définitions d'avant, sans base
         run: node --test tests/node/cles-api-lot-c.node.mjs
 
+      - name: Contrôles d'accès du détail du score et du type d'exclusion — migration, définitions d'avant et appelants, sans base
+        run: node --test tests/node/controles-acces-score-exclusion.node.mjs
+
       - name: Gardes du témoin seed Connect sans réseau
         run: node --test tests/node/connect-test-fixture-rollback.node.mjs
 
@@ -1159,6 +1162,19 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE cles_api_lot_c_banc'
           PGDATABASE=cles_api_lot_c_banc node --test tests/postgres/cles-api-lot-c.pg17.mjs
+      - name: Dump de schéma épinglé, antérieur aux contrôles d'accès du détail du score et du type d'exclusion
+        # Re-baseline du 14/12/2026 (#1256), dump de main au 15/12/2026, avant 20261215130000
+        # (tests/postgres/schema-avant-migration.mjs, DUMP_AVANT_CONTROLES_ACCES).
+        run: git fetch --no-tags --depth=1 origin adedd4c85ddfb9edf30d5b9aee520e7d416949e5
+      - name: Contrôles d'accès — détail du score et type d'exclusion relus avant puis après la migration (base dédiée)
+        # Avant, sur les corps LIVE : un compte sans profil lit le détail du score d'un soignant et pose une exclusion
+        # « établissement ». Préflight refusé sur un corps ou une ligne d'inventaire inattendus. Puis 20261215130000
+        # telle quelle et son rejeu : corps attendus, attributs et droits inchangés, inventaire à jour ; sept comptes
+        # relus (sans profil, autre soignant, soignant lui-même, établissement de la candidature, établissement sans
+        # lien, membre « pointage seul », administration) ; retour arrière ; aucun résidu.
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE controles_acces_banc'
+          PGDATABASE=controles_acces_banc node --test tests/postgres/controles-acces-score-exclusion.pg17.mjs
       - name: Alignement staging — résolution des alias du catalogue
         run: node --test tests/postgres/align-staging-catalogue.pg17.mjs
       - name: Factures — émission atomique et reprise email PostgreSQL 17 isolé
