@@ -28,7 +28,7 @@ function monter() {
 
 const commande = () => screen.queryByRole('button', { name: /Ne plus travailler ensemble/ });
 
-beforeEach(() => { mocks.rpc.mockReset(); });
+beforeEach(() => { mocks.rpc.mockReset(); mocks.auth = { user: { id: 'membre-id' } }; });
 
 describe('Commande d’exclusion côté établissement — permission candidatures', () => {
   for (const role of ['PROPRIETAIRE', 'ADMIN_GROUPE', 'RH']) {
@@ -52,6 +52,24 @@ describe('Commande d’exclusion côté établissement — permission candidatur
   it('permission inconnue (lecture en cours) : aucune commande', () => {
     mocks.rpc.mockReturnValue(new Promise(() => {}));
     monter();
+    expect(commande()).toBeNull();
+  });
+
+  it('permission en relecture : aucune commande, même si la lecture précédente l’accordait', async () => {
+    // Le hook garde les permissions précédentes pendant une relecture (changement de compte) : seule la garde de
+    // chargement de SiPermissionEtab masque la commande.
+    mocks.rpc.mockResolvedValueOnce(reponse('RH', true));
+    const arbre = () => (
+      <SiPermissionEtab permission="candidatures">
+        <BoutonExclusion excluId="soignant-id" typeExcluPar="ETABLISSEMENT" />
+      </SiPermissionEtab>
+    );
+    const { rerender } = render(arbre());
+    await waitFor(() => expect(commande()).not.toBeNull());
+    mocks.rpc.mockReturnValue(new Promise(() => {}));
+    mocks.auth = { user: { id: 'autre-membre-id' } };
+    rerender(arbre());
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledTimes(2));
     expect(commande()).toBeNull();
   });
 

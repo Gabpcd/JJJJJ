@@ -64,8 +64,9 @@ describe('ExclusionsContent — retrait réservé à la permission candidatures'
     expect(mocks.rpc).not.toHaveBeenCalledWith('fn_retirer_exclusion', expect.anything());
   });
 
-  it('permission inconnue (chargement en cours) : aucun bouton de retrait', async () => {
-    mocks.permissions = { ...mocks.permissions, loading: true, permissions: { candidatures: false } };
+  it('permission inconnue (chargement en cours) : aucun bouton de retrait, même avec une permission vraie gardée', async () => {
+    // Pendant un rechargement, le hook garde les permissions précédentes : seule la garde de chargement masque le bouton.
+    mocks.permissions = { ...mocks.permissions, loading: true, permissions: { candidatures: true } };
     await afficher();
     expect(screen.queryByRole('button', { name: NOM_BOUTON })).toBeNull();
   });
