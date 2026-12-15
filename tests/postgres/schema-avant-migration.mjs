@@ -89,6 +89,17 @@ export const DUMP_AVANT_LOT_C_CLES_API = Object.freeze({
   sha256: '288bd9c9b8f019bb21033e9f63ea75a018bbc647d5ca40b22c197e1c9c2136b6',
 });
 
+/**
+ * Dump avant la migration 20261215130000 (contrôles d'accès du détail du score et du type d'exclusion) : re-baseline
+ * du 14/12/2026 après le lot C des clés API (#1256), toujours le dump de main au 15/12/2026 ; les deux corps y sont
+ * ceux relus en production le 15/12/2026.
+ */
+export const DUMP_AVANT_CONTROLES_ACCES = Object.freeze({
+  commit: 'adedd4c85ddfb9edf30d5b9aee520e7d416949e5',
+  blob: '9ef44bb77e5c8bb0b68a998776680a1c4aaf846f',
+  sha256: '6ea0d1e6c426e7a6e129adbf5733498e1215b6013ab942ee5222dbbeac63c41e',
+});
+
 const git = args => execFileSync('git', args, { cwd: RACINE, encoding: 'utf8', maxBuffer: 1 << 28,
   stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' } });
 
