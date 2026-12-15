@@ -562,7 +562,7 @@ CREATE OR REPLACE FUNCTION "public"."fn_taux_horaire_minimum_salarie"() RETURNS 
 - **Classe d'authentification (manifeste)** : hors manifeste — classement manuel `RPC_UTILISATEUR_AUTH_INTERNE`
   (lecture d'une valeur numérique de `parametres_systeme`, aucune donnée personnelle ; inscrite dans
   `private.security_definer_inventory` par la migration) ; manifeste non régénéré.
-- **GRANT** : `REVOKE ALL … FROM PUBLIC` puis `service_role`, `authenticated` (l.86296-86298) ; aucun `anon`.
+- **GRANT** : `REVOKE ALL … FROM PUBLIC` puis `service_role`, `authenticated` (l.86292-86294) ; aucun `anon`.
 - **Signature TypeScript** : absente de `types.ts` (le site l'appelle par `supabase.rpc('fn_taux_horaire_minimum_salarie' as any)`).
 - **Forme de réponse** : un nombre JSON (`12.31`), ou `null` si le paramètre est absent (corps l.61620). Fermé côté
   natif : `null`, valeur non numérique ou non positive → `PlancherTauxIndisponible` ; erreur PostgREST ou transport →
