@@ -5,6 +5,7 @@ import { ChargementPage } from '@/components/ChargementPage';
 import { EmptyState, IllustrationBouclier } from '@/components/ui/EmptyState';
 import { ModalConfirmation } from '@/components/ModalConfirmation';
 import { useEtablissementScope } from '@/hooks/useEtablissementScope';
+import { useEtabPermissions } from '@/hooks/useEtabPermissions';
 import { useNotification } from '@/contexts/NotificationContext';
 import { supabase } from '@/integrations/supabase/client';
 import { extraireMessageErreur } from '@/lib/erreurs';
@@ -25,6 +26,11 @@ export function ExclusionsContent() {
   // Une exclusion posée côté établissement a pour auteur l'établissement (migration 20261215150000), pas le compte du
   // membre : la liste se lit par l'identifiant de l'établissement courant (fn_get_my_role → mon_etablissement_id()).
   const { user, etablissementId, resolved } = useEtablissementScope();
+  // Retirer une exclusion de l'établissement exige la permission candidatures (fn_retirer_exclusion, migration
+  // 20261215150000) ; la liste se lit avec lecture_candidatures, plus large. Même établissement que le serveur
+  // (fn_mes_permissions_etab sans identifiant → mon_etablissement_id()). Permission inconnue : pas de bouton.
+  const { loading: permissionsLoading, permissions } = useEtabPermissions();
+  const peutRetirer = !permissionsLoading && permissions.candidatures === true;
   const { afficherNotification } = useNotification();
   const [exclusions, setExclusions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -100,9 +106,11 @@ export function ExclusionsContent() {
                   Depuis le {format(new Date(e.cree_le), 'd MMM yyyy', { locale: fr })}
                 </p>
               </div>
-              <button onClick={() => setSuppressionExcluId(e.exclu_id)} aria-label={`Retirer l’exclusion de ${e.nom_exclu}`} className="text-destructive hover:text-destructive/80 p-2">
-                <Trash2 aria-hidden="true" className="h-4 w-4" />
-              </button>
+              {peutRetirer && (
+                <button onClick={() => setSuppressionExcluId(e.exclu_id)} aria-label={`Retirer l’exclusion de ${e.nom_exclu}`} className="text-destructive hover:text-destructive/80 p-2">
+                  <Trash2 aria-hidden="true" className="h-4 w-4" />
+                </button>
+              )}
             </div>
           ))}
         </div>
