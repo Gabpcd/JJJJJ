@@ -36487,28 +36487,28 @@ CREATE OR REPLACE FUNCTION "public"."fn_exclure_utilisateur"("p_exclu_id" "uuid"
     AS $$
 DECLARE
   v_caller_id uuid := auth.uid();
-  v_type_acteur text;
+  v_type_acteur text; v_auteur uuid := CASE p_type WHEN 'ETABLISSEMENT' THEN public.mon_etablissement_id() ELSE auth.uid() END;
 BEGIN
   IF v_caller_id IS NULL THEN
     RETURN jsonb_build_object('success', false, 'error', 'Non authentifié');
   END IF;
-
-  IF p_type NOT IN ('SOIGNANT', 'ETABLISSEMENT') THEN
+  -- p_type est le type de l'AUTEUR : il doit être le rôle réel de l'appelant (profil soignant non supprimé, ou membre d'un établissement). Côté établissement, l'auteur (v_auteur) est l'établissement, et il faut la permission candidatures.
+  IF NOT COALESCE(CASE p_type WHEN 'SOIGNANT' THEN EXISTS (SELECT 1 FROM public.soignants s WHERE s.id = v_caller_id AND s.supprime_le IS NULL) WHEN 'ETABLISSEMENT' THEN public.mon_etablissement_id() IS NOT NULL END, false) THEN
     RETURN jsonb_build_object('success', false, 'error', 'Type invalide');
   END IF;
-
+  IF p_type = 'ETABLISSEMENT' AND public.fn_a_permission_etablissement('candidatures', v_auteur) IS NOT TRUE THEN RETURN jsonb_build_object('success', false, 'error', 'Accès refusé'); END IF;
   -- Prevent self-exclusion
-  IF v_caller_id = p_exclu_id THEN
+  IF p_exclu_id IN (v_caller_id, v_auteur) THEN
     RETURN jsonb_build_object('success', false, 'error', 'Impossible de s''exclure soi-même');
   END IF;
 
   -- Check duplicate
-  IF EXISTS (SELECT 1 FROM exclusions WHERE exclu_par = v_caller_id AND exclu_id = p_exclu_id) THEN
+  IF EXISTS (SELECT 1 FROM exclusions WHERE exclu_par = v_auteur AND exclu_id = p_exclu_id) THEN
     RETURN jsonb_build_object('success', false, 'error', 'Exclusion déjà existante');
   END IF;
 
   INSERT INTO exclusions (exclu_id, exclu_par, type_exclu_par, motif)
-  VALUES (p_exclu_id, v_caller_id, p_type, p_motif);
+  VALUES (p_exclu_id, v_auteur, p_type, p_motif);
 
   -- Determine actor type
   IF p_type = 'ETABLISSEMENT' THEN
@@ -55877,18 +55877,18 @@ CREATE OR REPLACE FUNCTION "public"."fn_retirer_exclusion"("p_exclu_id" "uuid") 
     AS $$
 DECLARE
   v_caller_id uuid := auth.uid();
-  v_exclusion_id uuid;
-  v_type text;
+  v_exclusion_id uuid; v_auteur uuid;
+  v_type text; v_etab uuid := public.mon_etablissement_id();
 BEGIN
   IF v_caller_id IS NULL THEN
     RETURN jsonb_build_object('success', false, 'error', 'Non authentifié');
   END IF;
-
-  SELECT id, type_exclu_par INTO v_exclusion_id, v_type
+  -- Auteur : l'appelant lui-même ; à défaut, son établissement (exclusion posée côté établissement), avec la permission candidatures.
+  SELECT id, type_exclu_par, exclu_par INTO v_exclusion_id, v_type, v_auteur
   FROM exclusions
-  WHERE exclu_par = v_caller_id AND exclu_id = p_exclu_id
-  LIMIT 1;
-
+  WHERE exclu_id = p_exclu_id AND (exclu_par = v_caller_id OR (exclu_par = v_etab AND type_exclu_par = 'ETABLISSEMENT'))
+  ORDER BY (exclu_par = v_caller_id) DESC LIMIT 1;
+  IF v_auteur IS DISTINCT FROM v_caller_id AND v_etab IS NOT NULL AND public.fn_a_permission_etablissement('candidatures', v_etab) IS NOT TRUE THEN RETURN jsonb_build_object('success', false, 'error', 'Accès refusé'); END IF;
   IF v_exclusion_id IS NULL THEN
     RETURN jsonb_build_object('success', false, 'error', 'Exclusion introuvable');
   END IF;
@@ -58288,10 +58288,10 @@ CREATE OR REPLACE FUNCTION "public"."fn_soignant_score_breakdown"("p_soignant_id
 DECLARE
   v_b public.scoring_breakdown;
 BEGIN
-  SELECT * INTO v_b FROM public.scoring_breakdown
-   WHERE soignant_id = p_soignant_id
-   ORDER BY cree_le DESC LIMIT 1;
-
+  -- Lecture : le soignant lui-même, l'administration, ou l'établissement qui peut lire une de ses candidatures (prédicat de pol_cand_select).
+  SELECT b.* INTO v_b FROM public.scoring_breakdown b
+   WHERE b.soignant_id = p_soignant_id AND (p_soignant_id = auth.uid() OR public.est_admin() OR EXISTS (SELECT 1 FROM public.candidatures c JOIN public.missions m ON m.id = c.mission_id WHERE c.soignant_id = p_soignant_id AND m.etablissement_id = public.mon_etablissement_id() AND public.fn_a_permission_etablissement('lecture_candidatures', m.etablissement_id)))
+   ORDER BY b.cree_le DESC LIMIT 1;
   IF v_b.id IS NULL THEN
     RETURN jsonb_build_object('success', false, 'composantes', '[]'::jsonb);
   END IF;
@@ -80359,11 +80359,7 @@ CREATE POLICY "pol_exclusion_delete" ON "public"."exclusions" FOR DELETE TO "aut
 
 
 
-CREATE POLICY "pol_exclusion_insert" ON "public"."exclusions" FOR INSERT TO "authenticated" WITH CHECK (("exclu_par" = ( SELECT "auth"."uid"() AS "uid")));
-
-
-
-CREATE POLICY "pol_exclusion_select" ON "public"."exclusions" FOR SELECT TO "authenticated" USING ((("exclu_id" = ( SELECT "auth"."uid"() AS "uid")) OR ("exclu_par" = ( SELECT "auth"."uid"() AS "uid")) OR ( SELECT "public"."est_admin"() AS "est_admin")));
+CREATE POLICY "pol_exclusion_select" ON "public"."exclusions" FOR SELECT TO "authenticated" USING ((("exclu_id" = ( SELECT "auth"."uid"() AS "uid")) OR ("exclu_par" = ( SELECT "auth"."uid"() AS "uid")) OR ( SELECT "public"."est_admin"() AS "est_admin") OR (("type_exclu_par" = 'ETABLISSEMENT'::"text") AND ("exclu_par" = ( SELECT "public"."mon_etablissement_id"() AS "mon_etablissement_id")) AND (( SELECT "public"."fn_a_permission_etablissement"('lecture_candidatures'::"text", ( SELECT "public"."mon_etablissement_id"() AS "mon_etablissement_id")) AS "fn_a_permission_etablissement") IS TRUE))));
 
 
 
@@ -87329,7 +87325,7 @@ GRANT ALL ON TABLE "public"."evenements_score_soignant" TO "service_role";
 
 
 
-GRANT SELECT,INSERT,DELETE ON TABLE "public"."exclusions" TO "authenticated";
+GRANT SELECT,DELETE ON TABLE "public"."exclusions" TO "authenticated";
 GRANT ALL ON TABLE "public"."exclusions" TO "service_role";
 
 
