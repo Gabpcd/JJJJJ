@@ -423,24 +423,50 @@ test('recherches établissement : gestion centrale sans nouvelles alertes et con
  expect(etat.inconnues).toEqual([]);expect(etat.erreurs).toEqual([]);expect(etat.ecritures).toEqual([]);
 });
 
-test('exclusions : un membre de l’équipe lit les exclusions de son établissement et voit le refus du retrait',async({page},info)=>{
- // Membre de l'équipe (compte ≠ établissement) : l'auteur d'une exclusion posée côté établissement est
- // l'établissement (migration 20261215150000) ; la liste se lit par l'identifiant de l'établissement courant.
- const {etat}=await simulerEtablissement(page);
- const etabDuMembre='79000000-0000-4000-8000-000000000079';
+const PERMISSIONS_ETAB=['gerer_equipe','supprimer_compte','profil_etab','paiement','lecture_paiement','missions','candidatures','contrats','pointage','rh','lecture'] as const;
+// Réponse de fn_mes_permissions_etab pour un rôle de membre (table fn_a_permission_etablissement, candidatures :
+// PROPRIETAIRE, ADMIN_GROUPE, RH ; la recette ne pose que les clés utiles à l'écran exercé).
+const permissionsMembre=(role:string,candidatures:boolean)=>({success:true,role,permissions:Object.fromEntries(PERMISSIONS_ETAB.map(k=>[k,k==='lecture'||(k==='candidatures'&&candidatures)]))});
+/** Retient la réponse de fn_mes_permissions_etab tant que `retenue.active` ; la simulation répond ensuite. */
+async function retenirPermissions(page:Page){
+ const retenue={active:false,liberer:()=>{}};let attente=Promise.resolve();
+ await page.route('**/rest/v1/rpc/fn_mes_permissions_etab',async route=>{
+  if(route.request().method()==='POST'&&retenue.active)await attente;
+  await route.fallback();
+ });
+ return {retenir(){retenue.active=true;attente=new Promise<void>(r=>{retenue.liberer=()=>{retenue.active=false;r();};});},liberer(){retenue.liberer();}};
+}
+function simulerExclusionMembre(etat:Awaited<ReturnType<typeof simulerEtablissement>>['etat'],etabDuMembre:string){
  const exclusion={id:'79000000-0000-4000-8000-000000000080',exclu_id:ids.soignant,exclu_par:etabDuMembre,motif:'Motif de recette',type_exclu_par:'ETABLISSEMENT',cree_le:'2026-12-01T09:00:00.000Z'};
  etat.overrides.set('fn_get_my_role',{role:'ADMIN_ETABLISSEMENT',etablissement_id:etabDuMembre});
  etat.overrides.set('exclusions',[exclusion]);
  etat.overrides.set('fn_mes_soignants_etablissement',[{id:ids.soignant,prenom:'Camille',nom:'Recette'}]);
- // Membre « lecture seule » : il lit la liste, le retrait lui est refusé par le serveur (texte existant).
+}
+
+test('exclusions : un membre de l’équipe lit les exclusions de son établissement et voit le refus du retrait',async({page},info)=>{
+ // Membre RH (permission candidatures) : l'auteur d'une exclusion posée côté établissement est l'établissement
+ // (migration 20261215150000) ; la liste se lit par l'identifiant de l'établissement courant. Le bouton de retrait
+ // n'apparaît qu'une fois la permission connue ; le serveur reste l'autorité (refus simulé : droit retiré entre-temps).
+ const {etat}=await simulerEtablissement(page);
+ const etabDuMembre='79000000-0000-4000-8000-000000000079';
+ simulerExclusionMembre(etat,etabDuMembre);
+ etat.overrides.set('fn_mes_permissions_etab',permissionsMembre('RH',true));
  etat.overrides.set('fn_retirer_exclusion',{success:false,error:'Accès refusé'});
  const lectures:URLSearchParams[]=[];const retraits:unknown[]=[];
  page.on('request',r=>{const u=new URL(r.url());if(u.pathname.endsWith('/rest/v1/exclusions'))lectures.push(u.searchParams);if(u.pathname.endsWith('/rpc/fn_retirer_exclusion'))retraits.push(r.postDataJSON());});
+ const permissions=await retenirPermissions(page);
  await entrer(page,'connexion');
+ permissions.retenir();
  await allerA(page,'/etablissement/parametres?tab=operations');
  const liste=page.locator('main');
+ const bouton=liste.getByRole('button',{name:'Retirer l’exclusion de Camille Recette',exact:true});
  await expect(liste.getByRole('heading',{name:'Exclusions',exact:true})).toBeVisible();
  await expect(liste.getByText('Camille Recette',{exact:true})).toBeVisible();
+ // Permission encore inconnue : la liste est là, pas de bouton.
+ await expect(bouton).toHaveCount(0);
+ await preuve(page,'exclusions-membre-permission-inconnue',info);
+ permissions.liberer();
+ await expect(bouton).toBeVisible();
  await expect(liste.getByText('Motif de recette',{exact:true})).toBeVisible();
  await expect(liste.getByText('Aucune exclusion',{exact:true})).toHaveCount(0);
  expect(lectures.length).toBeGreaterThan(0);
@@ -449,7 +475,7 @@ test('exclusions : un membre de l’équipe lit les exclusions de son établisse
   expect(l.get('type_exclu_par')).toBe('eq.ETABLISSEMENT');
  }
  await preuve(page,'exclusions-membre-liste',info);
- await liste.getByRole('button',{name:'Retirer l’exclusion de Camille Recette',exact:true}).click();
+ await bouton.click();
  const dialog=page.getByRole('dialog');
  await expect(dialog.getByText('Supprimer cette exclusion ?',{exact:true})).toBeVisible();
  await dialog.getByRole('button',{name:'Supprimer',exact:true}).click();
@@ -458,10 +484,69 @@ test('exclusions : un membre de l’équipe lit les exclusions de son établisse
  expect(retraits).toEqual([{p_exclu_id:ids.soignant}]);
  await expect(liste.getByText('Camille Recette',{exact:true})).toBeVisible();
  await preuve(page,'exclusions-membre-retrait-refuse',info);
- // Reprise après rechargement : même lecture, même liste.
+ // Reprise après rechargement : même lecture, même liste, bouton présent une fois la permission connue.
  await stabiliserLectures(page);await page.reload();
  await expect(page.locator('main').getByText('Camille Recette',{exact:true})).toBeVisible();
+ await expect(page.locator('main').getByRole('button',{name:'Retirer l’exclusion de Camille Recette',exact:true})).toBeVisible();
  for(const l of lectures)expect(l.get('exclu_par')).toBe(`eq.${etabDuMembre}`);
  await pasDeDebordement(page);
  expect(etat.inconnues).toEqual([]);expect(etat.erreurs).toEqual([]);expect(etat.ecritures).toEqual([]);
 });
+
+test('exclusions : un membre en lecture seule lit la liste sans commande de retrait',async({page},info)=>{
+ // LECTURE_SEULE : lecture_candidatures (la liste), pas candidatures (le retrait).
+ const {etat}=await simulerEtablissement(page);
+ const etabDuMembre='79000000-0000-4000-8000-000000000079';
+ simulerExclusionMembre(etat,etabDuMembre);
+ etat.overrides.set('fn_mes_permissions_etab',permissionsMembre('LECTURE_SEULE',false));
+ const retraits:unknown[]=[];
+ page.on('request',r=>{if(new URL(r.url()).pathname.endsWith('/rpc/fn_retirer_exclusion'))retraits.push(r.postDataJSON());});
+ await entrer(page,'connexion');
+ for(const etape of ['affichage','rechargement']){
+  if(etape==='affichage')await allerA(page,'/etablissement/parametres?tab=operations');
+  else{await stabiliserLectures(page);await page.reload();}
+  const liste=page.locator('main');
+  await expect(liste.getByText('Camille Recette',{exact:true})).toBeVisible();
+  await expect(liste.getByText('Motif de recette',{exact:true})).toBeVisible();
+  await expect.poll(()=>etat.appels.filter(a=>a==='POST fn_mes_permissions_etab').length).toBeGreaterThan(0);
+  await stabiliserLectures(page);
+  await expect(liste.getByRole('button',{name:/Retirer l’exclusion/})).toHaveCount(0);
+  await pasDeDebordement(page);
+  await preuve(page,`exclusions-lecture-seule-${etape}`,info);
+ }
+ expect(retraits).toEqual([]);
+ expect(etat.inconnues).toEqual([]);expect(etat.erreurs).toEqual([]);expect(etat.ecritures).toEqual([]);
+});
+
+for(const [role,candidatures] of [['RH',true],['LECTURE_SEULE',false]] as const){
+ test(`détail de mission : commande « Ne plus travailler ensemble » ${candidatures?'affichée':'absente'} pour un membre ${role}`,async({page},info)=>{
+  const {etat}=await simulerEtablissement(page);
+  etat.overrides.set('fn_mes_permissions_etab',permissionsMembre(role,candidatures));
+  const permissions=await retenirPermissions(page);
+  await entrer(page,'connexion');
+  // Mission assignée : la fiche du soignant porte la commande d'exclusion côté établissement.
+  etat.overrides.set('missions',{...mission,statut:'ASSIGNEE',soignant_assigne_id:ids.soignant,presences:[]});
+  etat.overrides.set('fn_soignant_pour_etablissement',{id:ids.soignant,prenom:'Camille',nom:'Recette',profession:'IDE',score_fiabilite:null,total_missions_terminees:0,telephone:null,numero_rpps:null});
+  etat.overrides.set('fn_alerte_cddu_repetitif',null);
+  // Lectures annexes de la mission assignée (contrat de travail déposé, fil de discussion) : vides.
+  etat.overrides.set('contrats_travail_missions',null);
+  etat.overrides.set('fn_obtenir_conversation',null);
+  const exclusions:unknown[]=[];
+  page.on('request',r=>{if(new URL(r.url()).pathname.endsWith('/rpc/fn_exclure_utilisateur'))exclusions.push(r.postDataJSON());});
+  const commande=page.locator('main').getByRole('button',{name:/Ne plus travailler ensemble/});
+  permissions.retenir();
+  await allerA(page,`/etablissement/missions/${ids.mission}`);
+  await expect(page.locator('main').getByText('Camille Recette',{exact:false}).first()).toBeVisible();
+  await expect(commande).toHaveCount(0);
+  permissions.liberer();
+  for(const etape of ['affichage','rechargement']){
+   if(etape==='rechargement'){await stabiliserLectures(page);await page.reload();await expect(page.locator('main').getByText('Camille Recette',{exact:false}).first()).toBeVisible();}
+   if(candidatures)await expect(commande).toBeVisible();
+   else{await stabiliserLectures(page);await expect(commande).toHaveCount(0);}
+   await pasDeDebordement(page);
+   await preuve(page,`detail-mission-exclusion-${role}-${etape}`,info);
+  }
+  expect(exclusions).toEqual([]);
+  expect(etat.inconnues).toEqual([]);expect(etat.erreurs).toEqual([]);expect(etat.ecritures).toEqual([]);
+ });
+}
