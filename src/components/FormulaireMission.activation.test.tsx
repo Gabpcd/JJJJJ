@@ -22,6 +22,13 @@ const mocks = vi.hoisted(() => ({
   afficherNotification: vi.fn(),
   recapData: null as Record<string, unknown> | null,
   user: { id: 'etablissement-test', email: 'etab-test@jolene.app' },
+  // Ligne parcours_inscription du compte : absente pour un membre invité ou un compte de l'ancien parcours.
+  ligneParcours: { user_id: 'etablissement-test', type_compte: 'ETABLISSEMENT', donnees: {} } as Record<string, unknown> | null,
+}));
+
+vi.mock('@/lib/inscriptionProgressive', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/inscriptionProgressive')>()),
+  chargerParcours: () => Promise.resolve(mocks.ligneParcours),
 }));
 
 vi.mock('@/contexts/AuthContext', () => ({
@@ -166,6 +173,7 @@ describe('FormulaireMission — établissement pas encore activé', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     role.parcours = null;
+    mocks.ligneParcours = { user_id: 'etablissement-test', type_compte: 'ETABLISSEMENT', donnees: {} };
   });
 
   it('dit ce qui manque pour publier et garde la saisie en brouillon', async () => {
@@ -177,6 +185,8 @@ describe('FormulaireMission — établissement pas encore activé', () => {
     expect(publier).toBeDisabled();
     expect(publier).toHaveAccessibleDescription('Pour publier, il reste : signer le contrat de service ; terminer la vérification de l’établissement.');
     expect(screen.getByText(/vous la retrouverez sur cette page/)).toBeInTheDocument();
+    // La nature TVA n'est pas une clé du brouillon : l'écran le dit au lieu de la perdre en silence.
+    expect(screen.getByText('La nature de TVA n’est pas gardée dans le brouillon : elle sera à choisir de nouveau.')).toBeInTheDocument();
 
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Enregistrer le brouillon' })); });
     expect(mocks.rpc).toHaveBeenCalledWith('fn_enregistrer_parcours_inscription', {
@@ -207,6 +217,52 @@ describe('FormulaireMission — établissement pas encore activé', () => {
     }));
     expect(screen.queryByText('Brouillon enregistré. Il vous attend sur cette page.')).not.toBeInTheDocument();
     verifierValeursConservees();
+  });
+
+  it('compte sans ligne d’inscription (membre invité, ancien parcours) : pas de bouton, la perte de la saisie est dite', async () => {
+    mocks.ligneParcours = null;
+    simulerRpc(etablissementNonActive);
+    rendre();
+    await remplirMissionComplete();
+    expect(screen.queryByRole('button', { name: 'Enregistrer le brouillon' })).not.toBeInTheDocument();
+    expect(screen.getByTestId('brouillon-indisponible')).toHaveTextContent(
+      'Votre établissement n’est pas encore activé. Cette saisie ne peut pas être enregistrée depuis ce compte : elle sera perdue si vous quittez la page. Vous pourrez publier la mission une fois l’activation terminée.');
+    expect(screen.queryByText(/vous la retrouverez sur cette page/)).not.toBeInTheDocument();
+    expect(mocks.rpc).not.toHaveBeenCalledWith('fn_enregistrer_parcours_inscription', expect.anything());
+  });
+
+  it('la liste n’est pas une région vivante ; seule l’étape ou la liste vide est annoncée', async () => {
+    simulerRpc(etablissementVerifie);
+    rendre();
+    await waitFor(() => expect(screen.getByText(/Pour publier, il reste/)).toBeInTheDocument());
+    const liste = screen.getByText(/Pour publier, il reste/);
+    expect(liste).not.toHaveAttribute('role');
+    expect(liste.closest('[aria-live],[role="status"]')).toBeNull();
+    const annonce = screen.getByTestId('annonce-manques-publication');
+    expect(annonce).toHaveAttribute('aria-live', 'polite');
+    expect(annonce).toHaveTextContent('');
+    await remplirChampsEtPlanning();
+    await choisirIde();
+    // Un champ rempli ne déclenche aucune annonce tant que la liste n'est pas vide.
+    expect(annonce).toHaveTextContent('');
+    await waitFor(() => expect(screen.queryByText("Vérification du mode d'exercice…")).not.toBeInTheDocument());
+    act(() => fireEvent.click(screen.getByRole('radio', { name: /Soin à finalité thérapeutique/i })));
+    await waitFor(() => expect(annonce).toHaveTextContent('Tout est renseigné pour publier.'));
+  });
+
+  it('modification d’une mission : jamais « Pour publier, il reste »', async () => {
+    simulerRpc(etablissementVerifie);
+    render(<MemoryRouter initialEntries={['/etablissement/missions/m1/modifier']}><FormulaireMission modeEdition missionSource={{ id: 'm1', intitule: '', statut: 'OUVERTE' }} /></MemoryRouter>);
+    await waitFor(() => expect(screen.getByText(/il reste/)).toBeInTheDocument());
+    expect(screen.getByText(/il reste/)).toHaveTextContent(/^Pour enregistrer les modifications, il reste : /);
+    expect(screen.queryByText(/Pour publier, il reste/)).not.toBeInTheDocument();
+  });
+
+  it('officine : le bouton grisé est expliqué dans la liste', async () => {
+    simulerRpc({ ...etablissementVerifie, type: 'PHARMACIE_OFFICINE' });
+    rendre();
+    await waitFor(() => expect(screen.getByText(/Pour publier, il reste/)).toHaveTextContent(
+      'une mission proposée sur Jolene (les remplacements de titulaire d’officine ne le sont pas)'));
   });
 
   it('contre-épreuve : établissement activé, ni liste de manques ni brouillon', async () => {

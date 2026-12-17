@@ -67,6 +67,7 @@ test('premier établissement : écrans du parcours, de l’inscription à la pub
   await page.getByLabel('Intitulé *', { exact: true }).fill(titre);
   await expect(page.getByText(/^Pour publier, il reste : signer le contrat de service ; terminer la vérification de l’établissement/)).toBeVisible();
   await expect(page.getByRole('button', { name: /^Publier la mission/ })).toBeDisabled();
+  await expect(page.getByText('La nature de TVA n’est pas gardée dans le brouillon : elle sera à choisir de nouveau.', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Enregistrer le brouillon', exact: true }).click();
   await expect(page.getByText('Brouillon enregistré. Il vous attend sur cette page.', { exact: true })).toBeVisible();
   expect(parcours.donnees).toMatchObject({ brouillonMission: true, missionFormulaire: { intitule: titre } });
@@ -93,9 +94,21 @@ test('premier établissement : écrans du parcours, de l’inscription à la pub
   await expect(page.getByRole('heading', { name: /Activer mon établissement/ })).toBeVisible();
   await expect(page.getByText(/Votre dossier n’a pas été validé : Le justificatif ne mentionne pas l’établissement\./)).toBeVisible();
   await preuve(page, 'p09-activer-rejete', info);
+  await allerA(page, '/etablissement/tableau-de-bord');
+  await expect(page.getByTestId('dashboard-etablissement-ready')).toBeAttached();
+  await expect(main.getByTestId('activation-verification')).toContainText('Dossier à corriger : le motif est indiqué sur la page d’activation');
+  await expect(main.getByRole('button', { name: 'Corriger mon dossier', exact: true })).toBeEnabled();
+  await preuve(page, 'p09b-tableau-de-bord-dossier-a-corriger', info);
+
+  // Refus du FINESS en revue manuelle : statut resté EN_COURS, motif posé.
+  dossier.courant = { ...dossier.courant, statut_verification: 'EN_COURS', finess_verifie: false,
+    motif_rejet: 'FINESS rejete en revue manuelle : Le numéro correspond à une autre structure.' };
+  await allerA(page, '/etablissement/activer');
+  await expect(page.getByText(/^Le numéro FINESS n’a pas été validé par l’équipe Jolene : Le numéro correspond à une autre structure\./)).toBeVisible();
+  await preuve(page, 'p09c-activer-finess-refuse', info);
 
   dossier.courant = {
-    ...dossier.courant, statut_verification: 'VERIFIE', motif_rejet: null, peut_publier_missions: true, est_verifie: true,
+    ...dossier.courant, statut_verification: 'VERIFIE', motif_rejet: null, peut_publier_missions: true, est_verifie: true, finess_verifie: true,
     siret_verifie: true, representant_identite_verifiee: true, justificatif_fonction_verifie: true,
     rattachement_methode: 'JUSTIFICATIF', rattachement_verifie: true,
   };
@@ -109,5 +122,23 @@ test('premier établissement : écrans du parcours, de l’inscription à la pub
   await expect(main.getByRole('button', { name: 'Publier une mission', exact: true })).toBeEnabled();
   await expect(main.getByTestId('activation-contrat')).toHaveCount(0);
   await preuve(page, 'p11-tableau-de-bord-verifie', info);
+  expect(etat.erreurs).toEqual([]);
+});
+
+test('membre sans ligne d’inscription : pas de bouton de brouillon, la perte de la saisie est dite', async ({ page }, info) => {
+  const { etat } = await simulerEtablissement(page);
+  const dossier = await simulerDossier(page);
+  dossier.courant = { ...dossierNeuf, siret_verifie: true, statut_verification: 'EN_COURS' };
+  await entrer(page, 'connexion');
+  // Aucune ligne parcours_inscription pour ce compte (membre invité, ancien parcours).
+  etat.overrides.set('parcours_inscription', null);
+  await allerA(page, '/etablissement/missions/creer');
+  await page.getByLabel('Intitulé *', { exact: true }).fill(titre);
+  await expect(page.getByText(/^Pour publier, il reste : signer le contrat de service/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Enregistrer le brouillon', exact: true })).toHaveCount(0);
+  await expect(page.getByTestId('brouillon-indisponible')).toHaveText(
+    'Votre établissement n’est pas encore activé. Cette saisie ne peut pas être enregistrée depuis ce compte : elle sera perdue si vous quittez la page. Vous pourrez publier la mission une fois l’activation terminée.');
+  await preuve(page, 'p12-mission-bloquee-sans-brouillon', info);
+  expect(etat.operations.filter(o => o.nom === 'fn_enregistrer_parcours_inscription')).toEqual([]);
   expect(etat.erreurs).toEqual([]);
 });

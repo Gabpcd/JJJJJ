@@ -4,6 +4,9 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ActiverEtablissement from './ActiverEtablissement';
 
+// jsdom n'implémente pas scrollIntoView (le bouton « Vérifier mon établissement » fait défiler jusqu'à l'étape).
+Element.prototype.scrollIntoView = vi.fn();
+
 const mocks = vi.hoisted(() => ({
   dossier: {} as Record<string, unknown>,
   contact: [] as string[],
@@ -89,6 +92,21 @@ describe('Activation : ce qui reste à faire avant la première mission', () => 
     mocks.dossier = { ...base, statut_verification: 'REJETE', motif_rejet: 'Le justificatif ne mentionne pas l’établissement.' };
     rendre();
     expect(await screen.findByText(/Votre dossier n’a pas été validé : Le justificatif ne mentionne pas l’établissement\./)).toBeInTheDocument();
+  });
+
+  it('refus du FINESS en revue manuelle (statut resté EN_COURS) : le motif est affiché', async () => {
+    mocks.dossier = { ...base, finess_verifie: false, motif_rejet: 'FINESS rejete en revue manuelle : Le numéro correspond à une autre structure.' };
+    rendre();
+    expect(await screen.findByText('Le numéro FINESS n’a pas été validé par l’équipe Jolene : Le numéro correspond à une autre structure. Corrigez-le ci-dessous ou contactez l’équipe Jolene.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /Vérifier mon établissement/ }));
+    expect(await screen.findByTestId('motif-refus-finess')).toHaveTextContent('Numéro FINESS non validé par l’équipe Jolene : Le numéro correspond à une autre structure.');
+  });
+
+  it('contre-épreuve : FINESS validé depuis, l’ancien motif n’est plus montré', async () => {
+    mocks.dossier = { ...base, finess_verifie: true, motif_rejet: 'FINESS rejete en revue manuelle : ancien motif.' };
+    rendre();
+    await screen.findByTestId('activation-siret');
+    expect(screen.queryByText(/ancien motif/)).not.toBeInTheDocument();
   });
 
   it('dossier complet mais refusé : ne prétend pas qu’une validation est en cours', async () => {

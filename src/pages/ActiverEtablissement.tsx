@@ -225,6 +225,10 @@ export default function ActiverEtablissement() {
   const pieceRecue = !identiteOk && !!etab?.representant_piece_s3_key;
   const justifRecu = !justifOk && !estDirigeant && !!etab?.justificatif_fonction_s3_key;
   const dossierRefuse = etab?.statut_verification === 'REJETE';
+  // Refus du FINESS en revue manuelle : le statut reste EN_COURS mais un motif est posé (fn_admin_decider_revue_manuelle).
+  const PREFIXE_REFUS_FINESS = 'FINESS rejete en revue manuelle : ';
+  const motifRefusFiness = !dossierRefuse && !finessOk && etab?.motif_rejet?.startsWith(PREFIXE_REFUS_FINESS)
+    ? etab.motif_rejet.slice(PREFIXE_REFUS_FINESS.length).trim() : null;
   // Même prédicat que le verrou backend de publication. Une validation FINESS
   // seule ne doit jamais afficher l'établissement comme activé.
   const verificationEtablissementOk = siretOk && finessOk && identiteOk && rattachOk;
@@ -593,7 +597,9 @@ export default function ActiverEtablissement() {
                     ? 'Étape 1 — contrat de service à compléter.'
                     : verificationEtablissementOk
                       ? 'Le dossier est complet. L’équipe Jolene fait la validation finale ; la publication reste bloquée jusque-là.'
-                      : 'Étape 2 — vérification de l’établissement à compléter.'}
+                      : motifRefusFiness
+                        ? `Le numéro FINESS n’a pas été validé par l’équipe Jolene : ${motifRefusFiness} Corrigez-le ci-dessous ou contactez l’équipe Jolene.`
+                        : 'Étape 2 — vérification de l’établissement à compléter.'}
             </p>
             {!toutActive && (
               <p className="text-xs text-muted-foreground mt-1">
@@ -769,6 +775,11 @@ export default function ActiverEtablissement() {
                     </p>
                   ) : (
                     <>
+                      {motifRefusFiness && (
+                        <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-foreground" data-testid="motif-refus-finess">
+                          Numéro FINESS non validé par l’équipe Jolene : {motifRefusFiness}
+                        </p>
+                      )}
                       <p className="text-xs text-muted-foreground">
                         Le numéro FINESS (9 chiffres) identifie votre structure dans l'Annuaire Santé officiel.
                       </p>

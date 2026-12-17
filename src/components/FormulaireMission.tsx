@@ -6,7 +6,7 @@ import { erreurChoixInternes } from '@/lib/internat-presentation';
 import { IntroductionMission } from '@/components/mission/IntroductionMission';
 import { useRole } from '@/hooks/useRole';
 import { chargerParcours, enregistrerParcours } from '@/lib/inscriptionProgressive';
-import React, { useState, useEffect, useMemo, Suspense } from 'react';
+import React, { useState, useEffect, useMemo, useRef, Suspense } from 'react';
 import { lazyRetry as lazy } from '@/lib/lazyRetry';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { Loader2, AlertTriangle, CalendarDays, Timer, Ban, Lightbulb, Lock, User, Calculator, Info, Save, Send, ClipboardList } from 'lucide-react';
@@ -122,7 +122,7 @@ function FormulaireMissionContenu({ missionSource, modeEdition }: FormulaireMiss
   const reprendreInscription = !missionSource && (searchParams.size === 0 || searchParams.get('inscription') === '1');
   const [brouillonCharge, setBrouillonCharge] = useState(!reprendreInscription);
   const [brouillonInscription, setBrouillonInscription] = useState<Record<string, unknown> | null>(null);
-  const [erreurBrouillonInscription, setErreurBrouillonInscription] = useState('');
+  const [erreurBrouillonInscription, setErreurBrouillonInscription] = useState(''); const [ligneParcoursEtab, setLigneParcoursEtab] = useState(false); // brouillon enregistrable seulement si la ligne existe
   const [dupliquerInfo, setDupliquerInfo] = useState<string | null>(null);
   const [ristPlafondActif, setRistPlafondActif] = useState(false);
   const [tauxCommission, setTauxCommission] = useState(15);
@@ -212,7 +212,7 @@ function FormulaireMissionContenu({ missionSource, modeEdition }: FormulaireMiss
     if (!reprendreInscription) return;
     let active = true;
     chargerParcours().then(parcours => {
-      if (!active || parcours?.type_compte !== 'ETABLISSEMENT' || parcours.donnees.brouillonMission !== true) return;
+      if (active && parcours?.type_compte === 'ETABLISSEMENT') setLigneParcoursEtab(true); if (!active || parcours?.type_compte !== 'ETABLISSEMENT' || parcours.donnees.brouillonMission !== true) return;
       const d = parcours.donnees;
       setBrouillonInscription(d);
       if (typeof d.missionProfession === 'string') setProfession(d.missionProfession);
@@ -491,7 +491,7 @@ function FormulaireMissionContenu({ missionSource, modeEdition }: FormulaireMiss
   // Établissement pas encore activé : la saisie va dans le brouillon d'inscription, jamais dans une mission.
   const [brouillonEnregistre, setBrouillonEnregistre] = useState(false);
   const enregistrerBrouillonEnAttente = async () => { setLoading(true); setBrouillonEnregistre(false); try { await enregistrerParcours(donneesBrouillon()); setBrouillonEnregistre(true); } catch { afficherNotification({ type: 'erreur', message: 'Le brouillon n’a pas pu être enregistré. Réessayez ou contactez l’équipe Jolene.' }); } finally { setLoading(false); } };
-  const etatPublication = () => ({ parcours: !!parcours, chargement: publicationEnCours || contratNonValide === null, siretInvalide, contratNonSigne: contratNonValide === true, verificationEnCours: !!blocageVerification, facturesImpayees: erreurFactureImpayee, intitule, profession, taux: tauxCreation, tauxSousMinimum, natureTvaManquante: contratPreference !== 'SALARIE' && !natureTvaPrestation, creneauxValides: !!recurrenceValide, erreurInternes: !!erreurInternes, creation: !modeEdition && !missionSource && !republicationDemandee });
+  const etatPublication = () => ({ parcours: !!parcours, chargement: publicationEnCours || contratNonValide === null, siretInvalide, contratNonSigne: contratNonValide === true, verificationEnCours: !!blocageVerification, facturesImpayees: erreurFactureImpayee, intitule, profession, taux: tauxCreation, tauxSousMinimum, natureTvaManquante: contratPreference !== 'SALARIE' && !natureTvaPrestation, creneauxValides: !!recurrenceValide, erreurInternes: !!erreurInternes, creation: !modeEdition && !missionSource && !republicationDemandee, edition: modeEdition, officineNonProposee, republicationBloquee });
 
   // Création et édition passent toutes les deux par le même récapitulatif exact.
   const handleSubmit = async (e: React.FormEvent) => {
@@ -1056,15 +1056,20 @@ function FormulaireMissionContenu({ missionSource, modeEdition }: FormulaireMiss
           </p>
         )}
         {manquesPublicationMission(etatPublication()).length > 0 && (
-          <p id="mission-manques-publication" className="text-sm text-muted-foreground" role="status">
-            Pour publier, il reste : {manquesPublicationMission(etatPublication()).join(' ; ')}.
+          <p id="mission-manques-publication" className="text-sm text-muted-foreground">
+            {modeEdition ? 'Pour enregistrer les modifications, il reste' : 'Pour publier, il reste'} : {manquesPublicationMission(etatPublication()).join(' ; ')}.
           </p>
         )}
-        {brouillonEnAttenteActivation(etatPublication()) && (
+        {/* La liste ci-dessus n'est pas une région vivante : relue à chaque champ, elle saturait le lecteur d'écran. */}
+        <AnnonceManquesPublication manques={manquesPublicationMission(etatPublication())} edition={modeEdition} actif={!etatPublication().parcours && !etatPublication().chargement} />
+        {brouillonEnAttenteActivation(etatPublication()) && (ligneParcoursEtab ? (
           <div className="rounded-xl border border-border bg-muted/20 p-3 space-y-2">
             <p className="text-sm text-foreground">
               Votre établissement n’est pas encore activé. Enregistrez votre saisie : vous la retrouverez sur cette page pour la publier une fois l’activation terminée.
             </p>
+            {contratPreference !== 'SALARIE' && (
+              <p className="text-xs text-muted-foreground">La nature de TVA n’est pas gardée dans le brouillon : elle sera à choisir de nouveau.</p>
+            )}
             <button type="button" onClick={() => void enregistrerBrouillonEnAttente()} disabled={loading}
               className="btn-secondary w-full flex items-center justify-center gap-2 disabled:opacity-50">
               <Save aria-hidden="true" className="h-4 w-4" />Enregistrer le brouillon
@@ -1075,7 +1080,11 @@ function FormulaireMissionContenu({ missionSource, modeEdition }: FormulaireMiss
               </p>
             )}
           </div>
-        )}
+        ) : (
+          <p className="rounded-xl border border-border bg-muted/20 p-3 text-sm text-foreground" data-testid="brouillon-indisponible">
+            Votre établissement n’est pas encore activé. Cette saisie ne peut pas être enregistrée depuis ce compte : elle sera perdue si vous quittez la page. Vous pourrez publier la mission une fois l’activation terminée.
+          </p>
+        ))}
         {/* Lot 11 : plus de doublon d'erreur ici — la zone unique d'erreurs 48h
             vit dans le bloc récurrence (scroll auto), le bouton est désactivé. */}
       </form>
@@ -1145,7 +1154,7 @@ type EtatPublicationMission = {
   parcours: boolean; chargement: boolean; siretInvalide: boolean; contratNonSigne: boolean;
   verificationEnCours: boolean; facturesImpayees: boolean; intitule: string; profession: string;
   taux: number; tauxSousMinimum: boolean; natureTvaManquante: boolean; creneauxValides: boolean;
-  erreurInternes: boolean; creation: boolean;
+  erreurInternes: boolean; creation: boolean; edition: boolean; officineNonProposee: boolean; republicationBloquee: boolean;
 };
 
 /**
@@ -1166,7 +1175,35 @@ function manquesPublicationMission(e: EtatPublicationMission): string[] {
   if (e.natureTvaManquante) manques.push('la nature TVA de la prestation');
   if (!e.creneauxValides) manques.push('au moins un créneau valide');
   if (e.erreurInternes) manques.push('le choix concernant les internes');
+  if (e.officineNonProposee) manques.push('une mission proposée sur Jolene (les remplacements de titulaire d’officine ne le sont pas)');
+  if (e.republicationBloquee) manques.push('le planning de la mission à republier (voir le message plus haut)');
   return manques;
+}
+
+/** Éléments qui tiennent à l'établissement (une « étape ») : seuls leurs changements sont annoncés. */
+const MANQUES_ETAPE = new Set(['signer le contrat de service', 'terminer la vérification de l’établissement', 'renseigner le SIRET de l’établissement', 'régler les factures en retard']);
+
+/**
+ * Annonce polie de la liste « il reste » : seulement quand l'étape change ou quand
+ * la liste devient vide, jamais à chaque champ rempli (la liste visible est liée au
+ * bouton par aria-describedby). Rien n'est annoncé au premier affichage.
+ */
+function AnnonceManquesPublication({ manques, edition, actif }: { manques: string[]; edition: boolean; actif: boolean }) {
+  // Pendant le chargement (ou le parcours d'inscription), la liste est vide sans être complète : rien à suivre.
+  const etape = !actif ? null : manques.length === 0 ? 'complet' : manques.filter(m => MANQUES_ETAPE.has(m)).join('|') || 'formulaire';
+  const precedente = useRef<string | null>(null);
+  const [annonce, setAnnonce] = useState('');
+  useEffect(() => {
+    if (etape === null) return;
+    if (precedente.current !== null && precedente.current !== etape) {
+      setAnnonce(manques.length === 0
+        ? (edition ? 'Tout est renseigné pour enregistrer les modifications.' : 'Tout est renseigné pour publier.')
+        : `${edition ? 'Pour enregistrer les modifications, il reste' : 'Pour publier, il reste'} : ${manques.join(' ; ')}.`);
+    }
+    precedente.current = etape;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- seule l'étape déclenche une annonce
+  }, [etape]);
+  return <p className="sr-only" role="status" aria-live="polite" data-testid="annonce-manques-publication">{annonce}</p>;
 }
 
 /** Création bloquée par l'activation (contrat ou vérification) : la saisie peut aller dans le brouillon. */

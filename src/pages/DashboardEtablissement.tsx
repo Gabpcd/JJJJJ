@@ -98,7 +98,7 @@ export default function DashboardEtablissement() {
     taux_commission_effectif?: number | null;
     groupes_sante?: { nom: string; taux_commission_negocie?: number | null } | null;
     groupe_sante_id?: string | null;
-    peut_publier_missions?: boolean; contrat_service_signe?: boolean | null;
+    peut_publier_missions?: boolean; contrat_service_signe?: boolean | null; statut_verification?: string | null;
     bloque_auto_le?: string | null;
     bloque_auto_raisons?: {
       paiements_retard_nb?: number;
@@ -576,9 +576,13 @@ export default function DashboardEtablissement() {
     // Les deux étapes que l'établissement doit faire lui-même avant de publier
     // (même source que la page d'activation et que le verrou serveur).
     const contratSigne = etab?.contrat_service_signe === true;
+    // Seul le refus est lisible ici (statut_verification) ; « pièces reçues » demande les clés des pièces, lues par la page d'activation.
+    const dossierACorriger = etab?.statut_verification === 'REJETE';
     const etapesActivation = compteEnPreparation || etabVerifie || etab?.bloque_auto_le ? [] : [
       { cle: 'contrat', fait: contratSigne, titre: 'Contrat de service', detail: contratSigne ? 'Signé' : 'À signer', action: 'Signer le contrat' },
-      { cle: 'verification', fait: false, titre: 'Vérification de l’établissement', detail: 'Pièces à déposer (FINESS, identité et habilitation du représentant), puis validation par l’équipe Jolene', action: 'Voir mon dossier' },
+      dossierACorriger
+        ? { cle: 'verification', fait: false, titre: 'Vérification de l’établissement', detail: 'Dossier à corriger : le motif est indiqué sur la page d’activation', action: 'Corriger mon dossier' }
+        : { cle: 'verification', fait: false, titre: 'Vérification de l’établissement', detail: 'FINESS de l’établissement, identité et habilitation du représentant, puis validation par l’équipe Jolene', action: 'Voir mon dossier' },
     ];
     return (
       <LayoutApp role="ADMIN_ETABLISSEMENT">

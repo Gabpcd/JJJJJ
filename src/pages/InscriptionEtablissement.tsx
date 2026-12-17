@@ -382,7 +382,7 @@ export default function InscriptionEtablissement({ parcours }: { parcours?: Parc
                       'text-red-800 dark:text-red-300'
                     }`}>{inseeCheck.message}</p>
                     {inseeCheck.statut === 'VERIFIE' && (
-                      <p className="text-xs text-green-600 dark:text-green-400 mt-1"><CheckCircle2 className="inline-block h-3.5 w-3.5 mr-1 align-text-bottom" aria-hidden="true" />Avant de publier, il restera à signer le contrat de service et à vérifier le représentant (FINESS, pièce d’identité, habilitation).</p>
+                      <p className="text-xs text-green-600 dark:text-green-400 mt-1"><CheckCircle2 className="inline-block h-3.5 w-3.5 mr-1 align-text-bottom" aria-hidden="true" />Avant de publier, il restera à signer le contrat de service, à faire vérifier le FINESS de l’établissement et son représentant (pièce d’identité, habilitation), puis la validation du dossier par l’équipe Jolene.</p>
                     )}
                     {inseeCheck.statut === 'ALERTE' && (
                       <p className="text-xs text-amber-600 dark:text-amber-400 mt-1"><Clock className="inline-block h-3.5 w-3.5 mr-1 align-text-bottom" aria-hidden="true" />Le SIRET sera contrôlé par l’équipe Jolene avant toute publication.</p>
