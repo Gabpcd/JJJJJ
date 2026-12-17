@@ -89,7 +89,7 @@ export const METIERS_RECRUTEMENT_SEO: MetierRecrutementSEO[] = [
       { titre: 'Le poste du matin ou du soir', texte: 'Toilettes, aide au repas, couchers : indiquez les horaires exacts du poste et la relève prévue, pour que le remplaçant arrive à l’heure des transmissions.' },
       { titre: 'La nuit', texte: 'Précisez l’effectif de nuit, les rondes prévues et la personne à appeler en cas de besoin.' },
       { titre: 'Les week-ends et les congés', texte: 'Publiez les samedis, dimanches et journées de congé à couvrir dès qu’ils sont connus, une par une ou sur une période.' },
-      { titre: 'Le contrat', texte: 'Le contrat est prérempli à partir de la mission et signé électroniquement. Pour une mission salariée, l’établissement transmet lui-même la déclaration préalable à l’embauche à l’URSSAF.' },
+      { titre: 'Le contrat', texte: 'Le contrat est prérempli à partir de la mission, puis signé électroniquement par l’établissement et l’aide-soignant.' },
     ],
     aPreciser: [
       'l’unité : hébergement, unité de vie protégée, service de soins, tournée à domicile ;',

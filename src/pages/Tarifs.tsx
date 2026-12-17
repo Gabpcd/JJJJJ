@@ -2,8 +2,6 @@ import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Check } from 'lucide-react';
 import { SEOHead } from '@/components/SEOHead';
 import { INCLUS_TARIFS, TAUX_HT, TAUX_TTC, TITRE_COMMISSION } from '@/lib/seo-contenu/tarifs';
-import { ANCRE_RAPPEL, CTA_ETRE_RAPPELE } from '@/lib/seo-contenu/rappel';
-import { FormulaireRappelEtablissement } from '@/components/FormulaireRappelEtablissement';
 import { jsonLdPage, metaInstitutionnelle, urlAbsolue } from '@/lib/seo-routes';
 import { BoutonY2K } from '@/components/y2k/BoutonY2K';
 
@@ -43,7 +41,7 @@ export default function Tarifs() {
             <p className="text-6xl font-black text-primary mb-1">{TAUX_HT}</p>
             <p className="text-base font-semibold text-foreground mb-2">{TAUX_TTC}</p>
             <p className="text-sm text-muted-foreground mb-8">
-              Commission facturée à l'établissement ; elle ne réduit pas la rémunération du soignant.
+              Commission ajoutée aux honoraires HT d'une mission libérale ou à la rémunération brute contractuelle d'une mission salariée, et facturée à l'établissement ; elle ne réduit ni les honoraires ni la base salariale du soignant.
               <br />Taux HT négocié possible pour les groupes — <a href="mailto:support@jolene.app" className="text-primary underline">contactez-nous</a>.
             </p>
             <ul className="text-left max-w-md mx-auto space-y-2.5">
@@ -62,8 +60,8 @@ export default function Tarifs() {
                 S'inscrire gratuitement
               </BoutonY2K>
               <p className="text-xs text-muted-foreground">Sans engagement</p>
-              <a href={`#${ANCRE_RAPPEL}`} className="inline-flex items-center min-h-[44px] text-sm font-semibold text-primary underline underline-offset-4">
-                Une question avant de vous inscrire ? {CTA_ETRE_RAPPELE}
+              <a href="/contact" className="inline-flex items-center min-h-[44px] text-sm font-semibold text-primary underline underline-offset-4">
+                Une question avant de vous inscrire ? Nous contacter
               </a>
             </div>
           </div>
@@ -72,8 +70,6 @@ export default function Tarifs() {
             {meta.intro[1]}
           </p>
         </main>
-
-        {meta.rappel && <FormulaireRappelEtablissement bloc={meta.rappel} origine={meta.path} />}
 
         <footer className="py-8 text-center text-sm text-muted-foreground border-t border-border bg-card">
           <p>© 2026 Jolene SAS — Protection des données · cadre contractuel traçable</p>

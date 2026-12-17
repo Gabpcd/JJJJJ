@@ -7,7 +7,6 @@ import { ETAPES_PUBLICATION, RENVOI_COMMUN, TYPES_ETABLISSEMENT_SEO } from './se
 import { GUIDES_SEO } from './seo-contenu/guides';
 import { PHRASE_COMMISSION, TAUX_HT } from './seo-contenu/tarifs';
 import { METIERS_RECRUTEMENT_SEO } from './seo-contenu/recrutement-metiers';
-import { ANCRE_RAPPEL, BLOC_RAPPEL } from './seo-contenu/rappel';
 import { CODES_DEPARTEMENTS, DEPARTEMENTS } from './seo-departements';
 import {
   BMO_2026,
@@ -468,50 +467,39 @@ describe('pages « Recruter un … » par métier recherché', () => {
     }
   });
 
-  it('renvoient vers les guides, les types d\'établissement, le baromètre et le formulaire de rappel', () => {
+  it('renvoient vers les guides, les types d\'établissement et le baromètre', () => {
     for (const p of pages) {
       const hrefs = [...p.liens, ...p.sections!.flatMap((s) => s.liens ?? [])].map((l) => l.href);
       expect(hrefs.some((h) => h.startsWith('/guides/')), p.path).toBe(true);
       expect(hrefs.some((h) => /^\/recruter-soignants\/(ehpad|clinique|hopital|soins-a-domicile|handicap)$/.test(h)), p.path).toBe(true);
       expect(hrefs, p.path).toContain('/barometre-recrutement-soignants-2026');
-      expect(p.rappel, p.path).toBe(BLOC_RAPPEL);
     }
   });
 });
 
-describe('commission et « Être rappelé(e) » sur les pages publiques', () => {
+describe('commission sur les pages publiques', () => {
   const toutes = toutesLesRoutesSeo();
+  const page = (chemin: string) => toutes.find((p) => p.path === chemin)!;
 
-  it('ne détaille l\'assiette de la commission sur aucune page (docs/COMMISSION_ASSIETTE_ECART.md), hors la FAQ de l\'accueil', () => {
-    // Exception unique : la réponse « Comment fonctionne la commission ? » de l'accueil est la source
-    // mot pour mot du script d'appel des agents de croissance, en production
-    // (tests/node/prospection-liste-appels.node.mjs). La retirer suppose de changer le script : hors périmètre.
-    const accueil = toutes.find((p) => p.type === 'accueil')!;
-    expect(accueil.faq!.filter((f) => /base financière/.test(f.r)).map((f) => f.q)).toEqual(['Comment fonctionne la commission ?']);
-    for (const p of toutes) {
-      if (p === accueil) continue;
-      expect(textes(p).join(' '), p.path).not.toMatch(/base financière|rémunération brute|honoraires HT|majorations et indemnités/i);
-    }
-  });
-
-  it('reprend mot pour mot la phrase de commission déjà publiée quand une page la donne en entier', () => {
+  it('garde le texte de commission déjà publié (aucun changement d\'assiette, docs/COMMISSION_ASSIETTE_ECART.md)', () => {
+    const tarifs = page('/tarifs');
+    expect(tarifs.description).toBe('Une commission de 15 % HT, soit 18 % TTC avec une TVA de 20 %, sur les honoraires HT libéraux ou la rémunération brute salariée validée. Sans abonnement.');
+    expect(tarifs.intro[0]).toBe('Une commission unique sur la base financière validée de la mission. Pas d\'abonnement.');
+    expect(page('/guides/absence-derniere-minute-remplacer-soignant').faq!.find((f) => f.q === 'Combien coûte une mission pourvue ?')!.r)
+      .toBe('Une commission de 15 % HT, soit 18 % TTC avec la TVA de 20 %, sur la base financière validée de la mission. Aucun abonnement.');
+    expect(page('/recruter-soignants').faq!.find((f) => f.q === 'Combien coûte le service ?')!.r)
+      .toBe(`${PHRASE_COMMISSION}. Vous ne payez que lorsque vous recrutez.`);
     expect(PHRASE_COMMISSION).toBe("15 % HT de commission sur le montant de la mission, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais d'entrée");
-    for (const p of toutes) {
-      for (const t of textes(p)) {
-        if (/sur le montant/.test(t)) expect(t, p.path).toContain(PHRASE_COMMISSION);
-      }
-    }
   });
 
-  it('propose le formulaire sur le pilier, les pages par type, les pages par métier et les tarifs, et seulement là', () => {
-    const avec = toutes.filter((p) => p.rappel).map((p) => p.path).sort();
-    expect(avec).toEqual([
-      '/recruter-soignants', '/tarifs',
-      ...TYPES_ETABLISSEMENT_SEO.map((t) => `/recruter-soignants/${t.slug}`),
-      ...METIERS_RECRUTEMENT_SEO.map((m) => `/recruter-soignants/${m.slug}`),
-    ].sort());
-    expect(ANCRE_RAPPEL).toBe('etre-rappele');
-    expect(BLOC_RAPPEL.repli).toContain('support@jolene.app');
+  it('les pages ajoutées ne décrivent pas l\'assiette et ne répètent pas la question du tarif', () => {
+    const ajoutees = toutes.filter((p) => p.type === 'recrutement-metier'
+      || ['/guides/verifier-documents-soignant-remplacant', '/guides/renfort-week-end-soignants', '/guides/constituer-vivier-remplacants'].includes(p.path));
+    expect(ajoutees).toHaveLength(5);
+    for (const p of ajoutees) {
+      expect(textes(p).join(' '), p.path).not.toMatch(/base financière|rémunération brute|honoraires HT|sur le montant|majorations et indemnités/i);
+      expect((p.faq ?? []).map((f) => f.q).filter((q) => /combien coûte/i.test(q)), p.path).toEqual([]);
+    }
   });
 });
 

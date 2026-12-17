@@ -17,9 +17,9 @@ export const INCLUS_TARIFS = [
 ];
 
 /**
- * Phrase de commission des pages publiques, déjà publiée sur /recruter-soignants, reprise telle
- * quelle partout où une page donne le tarif. L'assiette n'est détaillée sur aucune page publique :
- * voir docs/COMMISSION_ASSIETTE_ECART.md (décision réservée, HARD STOP n°4). Gardé par
- * `seo-contenus.test.ts`.
+ * Réponse « Combien coûte le service ? » de /recruter-soignants, telle qu'elle est publiée.
+ * Cette PR ne change l'assiette décrite sur aucune page publique : chaque page garde le texte de
+ * commission qu'elle avait (docs/COMMISSION_ASSIETTE_ECART.md, décision réservée, HARD STOP n°4).
+ * Gardé par `seo-contenus.test.ts`.
  */
 export const PHRASE_COMMISSION = "15 % HT de commission sur le montant de la mission, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais d'entrée";

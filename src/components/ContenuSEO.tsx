@@ -1,6 +1,5 @@
 import type { PageSEO } from '@/lib/seo-routes';
 import type { SectionSEO, SourceSEO } from '@/lib/seo-contenu/types';
-import { FormulaireRappelEtablissement } from '@/components/FormulaireRappelEtablissement';
 
 /**
  * Rend le contenu d'une page décrite dans `src/lib/seo-routes.ts` : paragraphes d'ouverture,
@@ -29,9 +28,6 @@ export function ContenuSEO({ page }: { page: PageSEO }) {
       {(page.sections ?? []).map((section, i) => (
         <SectionContenu key={section.titre} section={section} alterne={i % 2 === 0} />
       ))}
-
-      {/* Pages destinées aux établissements : le HTML statique donne l'adresse de contact à cet endroit. */}
-      {page.rappel && <FormulaireRappelEtablissement bloc={page.rappel} origine={page.path} />}
 
       {!!page.faq?.length && (
         <section className="py-12 md:py-16 bg-card">

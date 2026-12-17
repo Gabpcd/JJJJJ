@@ -18,7 +18,6 @@
  * Module pur (aucun import React/DOM).
  */
 import type { QuestionSEO, SectionSEO, SourceSEO } from './types';
-import { PHRASE_COMMISSION } from './tarifs';
 
 export type PublicGuide = 'soignant' | 'etablissement';
 
@@ -312,7 +311,7 @@ export const GUIDES_SEO: GuideSEO[] = [
     faq: [
       { q: 'Comment publier une mission sur Jolene ?', r: 'L’inscription de l’établissement se fait avec son SIRET et son numéro FINESS. Une mission se publie ensuite en renseignant la profession, les dates, les horaires et le taux horaire ; elle est visible immédiatement.' },
       { q: 'Que se passe-t-il si le remplaçant ne vient pas ?', r: 'Un plan de secours est activé en cas de désistement ou de non-présentation.' },
-      { q: 'Combien coûte une mission pourvue ?', r: `${PHRASE_COMMISSION}. Vous ne payez que lorsque vous recrutez.` },
+      { q: 'Combien coûte une mission pourvue ?', r: 'Une commission de 15 % HT, soit 18 % TTC avec la TVA de 20 %, sur la base financière validée de la mission. Aucun abonnement.' },
     ],
     liens: [
       { href: '/recruter-soignants', label: 'Recruter des soignants' },
@@ -632,10 +631,9 @@ export const GUIDES_SEO: GuideSEO[] = [
         titre: 'Les pièces à rassembler',
         liste: [
           'Une pièce d’identité en cours de validité.',
-          'Le diplôme correspondant à la profession du poste, et la spécialisation pour un poste qui en demande une : bloc opératoire, anesthésie, puériculture.',
+          'Le diplôme correspondant à la profession du poste.',
           'Le numéro RPPS, pour les professions qui en disposent.',
           'Pour une mission proposée en libéral, l’attestation d’assurance de responsabilité civile professionnelle.',
-          'Pour une mission salariée, les informations nécessaires au contrat et à la déclaration préalable à l’embauche, que l’établissement transmet lui-même à l’URSSAF.',
         ],
       },
       {

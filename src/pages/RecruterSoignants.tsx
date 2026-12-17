@@ -5,11 +5,8 @@ import { SEOPageLayout } from '@/components/SEOPageLayout';
 import { ShieldCheck, Scale, PercentCircle, Receipt, PlusCircle, UserCheck, FileText, ArrowRight } from 'lucide-react';
 import { FAQ_RECRUTER_SOIGNANTS } from '@/lib/seo-contenu/recruter-soignants';
 import { cheminEtablissement, jsonLdPage, metaRecruterSoignants, urlAbsolue } from '@/lib/seo-routes';
-import { PHRASE_COMMISSION } from '@/lib/seo-contenu/tarifs';
-import { ANCRE_RAPPEL, CTA_ETRE_RAPPELE, CTA_PUBLIER_MISSION } from '@/lib/seo-contenu/rappel';
 import { TYPES_ETABLISSEMENT_SEO } from '@/lib/seo-contenu/etablissements';
 import { METIERS_RECRUTEMENT_SEO } from '@/lib/seo-contenu/recrutement-metiers';
-import { FormulaireRappelEtablissement } from '@/components/FormulaireRappelEtablissement';
 
 /** Titre, description, H1, accroche et FAQ : mêmes valeurs que le HTML statique (`seo-routes`). */
 const meta = metaRecruterSoignants();
@@ -17,7 +14,7 @@ const meta = metaRecruterSoignants();
 const garanties = [
   { icon: ShieldCheck, titre: 'Profil vérifié', desc: 'Identité professionnelle, diplôme, RPPS lorsqu’il existe et pièces requises par le contrat sont contrôlés.' },
   { icon: Scale, titre: 'Conformité Code du Travail', desc: 'Contrats CDD, y compris courts, générés automatiquement, durées maximales respectées et repos obligatoires vérifiés.' },
-  { icon: PercentCircle, titre: 'Tarification transparente', desc: `${PHRASE_COMMISSION}.` },
+  { icon: PercentCircle, titre: 'Tarification transparente', desc: 'Commission de 15 % HT, soit 18 % TTC avec la TVA de 20 %, sur le montant de la mission. Aucun abonnement.' },
   { icon: Receipt, titre: 'Facturation automatique', desc: 'Factures mensuelles consolidées, compatibles Chorus Pro pour le secteur public. Paiement par carte ou virement.' },
 ];
 
@@ -36,9 +33,9 @@ export default function RecruterSoignants() {
       <SEOPageLayout
         heroTitle={meta.h1}
         heroSubtitle={meta.intro[0]}
-        ctaText={CTA_PUBLIER_MISSION}
+        ctaText="Créer mon espace établissement"
         ctaHref="/inscription/etablissement"
-        ctaSecondaire={{ texte: CTA_ETRE_RAPPELE, href: `#${ANCRE_RAPPEL}` }}
+        ctaSecondaire={{ texte: 'Nous contacter', href: '/contact' }}
       >
         {/* Problème / Solution */}
         <section className="py-16 md:py-20">
@@ -108,7 +105,7 @@ export default function RecruterSoignants() {
           <div className="max-w-3xl mx-auto px-4 text-center">
             <h2 className="text-2xl md:text-3xl font-bold text-foreground mb-4">Tarification transparente</h2>
             <p className="text-muted-foreground mb-8">
-              {PHRASE_COMMISSION}. Taux HT négocié possible pour les groupes.
+              Une commission de 15 % HT, soit 18 % TTC avec la TVA de 20 %, sur le montant de la mission — taux HT négocié possible pour les groupes. Aucun abonnement.
             </p>
             <button
               onClick={() => navigate('/tarifs')}
@@ -132,10 +129,6 @@ export default function RecruterSoignants() {
             </ul>
           </nav>
         </section>
-
-        <div className="bg-muted/50">
-          <FormulaireRappelEtablissement bloc={meta.rappel} origine={meta.path} />
-        </div>
 
         {/* FAQ */}
         <section className="py-16 bg-card">
