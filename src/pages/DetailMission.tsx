@@ -41,6 +41,7 @@ import { useOuvrirConversation } from '@/hooks/useOuvrirConversation';
 import { BoutonFavori } from '@/components/BoutonFavori';
 import { BoutonNoterMission } from '@/components/BoutonNoterMission';
 import { RechercheRemplacantUrgence } from '@/components/RechercheRemplacantUrgence';
+import { ChoixContratDialog } from '@/components/ChoixContratDialog';
 import { WorkflowPaiementMission } from '@/components/WorkflowPaiementMission';
 import { ListeCandidatures } from '@/components/ListeCandidatures';
 import { OUVERTURE_NOTIFICATION, retourMissionNotification } from '@/lib/navigationNotification';
@@ -438,6 +439,7 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
   const [recommandations, setRecommandations] = useState<any[]>([]);
   const [loadingReco, setLoadingReco] = useState(false);
   const [proposing, setProposing] = useState<string | null>(null);
+  const [choixContratReco, setChoixContratReco] = useState<{ options: { value: string; label: string }[]; soignantId: string } | null>(null);
   const [nbCandidatures, setNbCandidatures] = useState(0);
 
   useEffect(() => {
@@ -643,46 +645,28 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
     if (!error && Array.isArray(data)) setRecommandations(data);
     setLoadingReco(false);
   };
+  // Les recommandations suivent l'onglet actif, quel que soit le geste qui l'active (toucher, clic, clavier).
+  useEffect(() => {
+    if (ongletMission === 'recommandations') void chargerRecommandations();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ongletMission, id]);
 
-  const proposerMission = async (soignantId: string) => {
+  const proposerMission = async (soignantId: string, choixContrat?: string) => {
     setProposing(soignantId);
     try {
-      const { data: existingCandidature, error: checkError } = await supabase
-        .from('candidatures')
-        .select('id, statut')
-        .eq('mission_id', id)
-        .eq('soignant_id', soignantId)
-        .maybeSingle();
-
-      if (checkError) throw checkError;
-
-      if (existingCandidature && !['REFUSEE', 'EXPIREE'].includes(existingCandidature.statut || '')) {
-        afficherNotification({ type: 'erreur', message: 'Ce soignant a déjà une candidature en cours pour cette mission.' });
-        return;
+      // Proposition, première ou nouvelle après un refus ou une expiration : la RPC porte les contrôles
+      // (profil, exclusions, contrat, documents), la date de la proposition et la notification du soignant.
+      const params: Record<string, string> = { p_mission_id: id as string, p_soignant_id: soignantId };
+      if (choixContrat) params.p_choix_contrat = choixContrat;
+      const { data, error } = await supabase.rpc('fn_proposer_mission_soignant' as any, params);
+      if (error) throw error;
+      if ((data as any)?.choix_requis) {
+        setChoixContratReco({ options: (data as any).options || [], soignantId });
+      } else if ((data as any)?.error) {
+        afficherNotification({ type: 'erreur', message: (data as any).message || (data as any).error });
+      } else {
+        afficherNotification({ type: 'succes', message: 'Mission proposée au soignant !' });
       }
-
-      const { error: propositionError } = existingCandidature
-        ? await supabase
-            .from('candidatures')
-            .update({
-              statut: 'PROPOSEE',
-              message: 'Mission proposée depuis les recommandations IA',
-              traite_le: null,
-              motif_refus: null,
-            } as any)
-            .eq('id', existingCandidature.id)
-        : await supabase
-            .from('candidatures')
-            .insert({
-              mission_id: id,
-              soignant_id: soignantId,
-              statut: 'PROPOSEE',
-              message: 'Mission proposée depuis les recommandations IA',
-            } as any);
-
-      if (propositionError) throw propositionError;
-
-      afficherNotification({ type: 'succes', message: 'Mission proposée au soignant !' });
     } catch (err: any) {
       capturerErreurSentry(err, 'DetailMission', 'proposer_soignant');
       afficherNotification({ type: 'erreur', message: extraireMessageErreur(err) });
@@ -994,7 +978,7 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
       <Tabs value={ongletMission} onValueChange={setOngletMission}>
         <TabsList className="mb-4">
           <TabsTrigger value="details">Détails</TabsTrigger>
-          {m.statut === 'OUVERTE' && <TabsTrigger value="recommandations" onClick={chargerRecommandations}>Soignants recommandés</TabsTrigger>}
+          {m.statut === 'OUVERTE' && <TabsTrigger value="recommandations">Soignants recommandés</TabsTrigger>}
         </TabsList>
 
         <TabsContent value="details">
@@ -1453,6 +1437,17 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
                     </tbody>
                    </table>
                  </div>
+                 <ChoixContratDialog
+                   open={choixContratReco !== null}
+                   options={choixContratReco?.options ?? []}
+                   onClose={() => setChoixContratReco(null)}
+                   onChoose={(valeur) => {
+                     const soignantId = choixContratReco?.soignantId;
+                     setChoixContratReco(null);
+                     if (soignantId) proposerMission(soignantId, valeur);
+                   }}
+                   loading={proposing === choixContratReco?.soignantId}
+                 />
                 </TooltipProvider>
               ) : (
                 <div className="text-center py-8 space-y-2">

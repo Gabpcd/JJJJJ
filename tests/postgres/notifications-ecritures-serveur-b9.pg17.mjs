@@ -3,7 +3,8 @@
 //   1. constat avant la migration, sur les corps LIVE : l'établissement dépose le contrat de travail (dépôt accepté),
 //      le soignant ne reçoit aucune notification, et l'insertion directe que faisait l'écran est refusée (42501) ;
 //      l'insertion directe de la relance de facture par un administrateur est refusée de même (42501) ;
-//   2. la migration, puis la suite SQL tests/security/notifications-ecritures-serveur-b9.test.sql telle que le staging
+//   2. la migration, puis la migration 20261220090000 (ligne de contrat de travail bornée à la mission, que la suite
+//      prouve), puis la suite SQL tests/security/notifications-ecritures-serveur-b9.test.sql telle que le staging
 //      l'exécute (BEGIN … ROLLBACK) ;
 //   3. les mêmes gestes après : le dépôt notifie le soignant une fois, l'administrateur relance par la RPC, les deux
 //      insertions directes restent refusées (le correctif ne rend aucun droit d'écriture), puis aucun résidu.
@@ -31,6 +32,8 @@ function sqlstate(erreur) {
 
 export const MIGRATION = 'supabase/migrations/20261210110000_notifications_depot_contrat_et_relance_facture.sql';
 export const SUITE = 'tests/security/notifications-ecritures-serveur-b9.test.sql';
+/** Règle des lignes de contrat de travail prouvée par la suite (bloc B4). */
+export const MIGRATION_CONTRATS = 'supabase/migrations/20261220090000_missions_contrats_ecritures_serveur.sql';
 export const BASE_CI = 'notifications_ecritures_b9_banc';
 const ETAB = 'b9e2c0ff-0000-4000-8000-000000000001';
 const SOIGNANT = 'b9e2c0ff-0000-4000-8000-000000000002';
@@ -183,8 +186,9 @@ test('B9 écritures des notifications : silence reproduit sur le LIVE, corrigé 
     assert.equal(await refus(INSERTION_DEPOT), '42501', 'constat non reproduit : insertion directe du dépôt');
     assert.equal(await refus(INSERTION_RELANCE), '42501', 'constat non reproduit : insertion directe de la relance');
 
-    // 2. Migration, puis la suite du staging telle quelle.
+    // 2. Migrations, puis la suite du staging telle quelle.
     await executer(readFileSync(join(RACINE, MIGRATION), 'utf8'));
+    await executer(readFileSync(join(RACINE, MIGRATION_CONTRATS), 'utf8'));
     await executer(readFileSync(join(RACINE, SUITE), 'utf8'));
 
     // 3. Les mêmes gestes après : le serveur notifie, les insertions directes restent refusées.
