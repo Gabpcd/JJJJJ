@@ -4,8 +4,8 @@
 // définition de départ (db/exclusions-auteur-etablissement/avant/), sans toucher à l'en-tête ni aux droits d'exécution ;
 // elle modifie une politique, en supprime une, ne rend aucun droit de table ; chaque corps garde son nombre de lignes et
 // ses textes aux mêmes lignes ; le seul texte ajouté (« Accès refusé ») existe déjà dans une RPC d'établissement pour
-// un défaut de permission ; le dump versionné est dans l'un des trois états admis (avant 20261215130000, après elle,
-// après cette migration), jamais un mélange ; la page établissement lit la liste par l'identifiant de l'établissement ;
+// un défaut de permission ; le dump versionné, re-baseliné par #1261, est dans l'état d'après cette migration, et
+// seulement lui (ni l'état d'avant 20261215130000, ni l'état intermédiaire d'après elle) ; la page établissement lit la liste par l'identifiant de l'établissement ;
 // la page soignant, le bouton et l'application iOS sont inchangés. L'exécution est prouvée par
 // tests/postgres/exclusions-auteur-etablissement.pg17.mjs.
 import assert from 'node:assert/strict';
@@ -181,7 +181,7 @@ test('texte de refus : « Accès refusé » existe déjà pour un défaut de per
   }
 });
 
-test('dump versionné : avant 20261215130000, après elle, ou après cette migration, jamais un mélange', () => {
+test('dump versionné : état d\'après cette migration (re-baseline #1261), ni l\'état d\'avant ni l\'intermédiaire', () => {
   const dump = lire('supabase/schema/public.sql');
   const empreinte = nom => md5(corpsDuDump(dump, nom) ?? '');
   const politique = nom => dump.split('\n').filter(l => l.startsWith(`CREATE POLICY "${nom}" ON "public"."exclusions"`));
@@ -198,6 +198,9 @@ test('dump versionné : avant 20261215130000, après elle, ou après cette migra
   };
   const trouve = Object.entries(admis).find(([, v]) => JSON.stringify(v) === JSON.stringify(etat));
   assert.ok(trouve, `dump incohérent avec les migrations 20261215130000 et ${VERSION} : ${JSON.stringify(etat)}`);
+  // Depuis la re-baseline #1261, seul l'état APRES est admis : les deux autres (gardés ci-dessus pour nommer l'état
+  // trouvé dans le message) sont des retours en arrière.
+  assert.equal(trouve[0], 'APRES', `relevé revenu à l'état ${trouve[0]} : il porte l'état d'après ${VERSION} depuis la re-baseline #1261`);
   assert.equal(droits.length, 1);
 });
 
