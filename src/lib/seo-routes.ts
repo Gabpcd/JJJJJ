@@ -27,7 +27,9 @@ import bmoBrut from './seo-bmo-2026.json';
 import { ACCROCHE_ACCUEIL, ATOUTS_ETABLISSEMENTS, ATOUTS_SOIGNANTS, ETAPES_ACCUEIL, FAQ_ACCUEIL, TITRE_ACCUEIL } from './seo-contenu/accueil';
 import { FAQ_DEVENIR_SOIGNANT } from './seo-contenu/devenir-soignant';
 import { FAQ_RECRUTER_SOIGNANTS } from './seo-contenu/recruter-soignants';
-import { INCLUS_TARIFS, TAUX_HT, TAUX_TTC, TITRE_COMMISSION } from './seo-contenu/tarifs';
+import { INCLUS_TARIFS, PHRASE_COMMISSION, TAUX_HT, TAUX_TTC, TITRE_COMMISSION } from './seo-contenu/tarifs';
+import { ANCRE_RAPPEL, BLOC_RAPPEL, CTA_ETRE_RAPPELE, type BlocRappel } from './seo-contenu/rappel';
+import { METIERS_RECRUTEMENT_SEO, type MetierRecrutementSEO } from './seo-contenu/recrutement-metiers';
 import { ETAPES_PUBLICATION, RENVOI_COMMUN, TYPES_ETABLISSEMENT_SEO, type CleFiness, type TypeEtablissementSEO } from './seo-contenu/etablissements';
 import { GUIDES_SEO, type GuideSEO } from './seo-contenu/guides';
 import type { QuestionSEO, SectionSEO, SourceSEO } from './seo-contenu/types';
@@ -259,7 +261,7 @@ export function phraseFinessNationale(cles: CleFiness[], donnees: DonneesFiness 
 // ─── Modèle de page ──────────────────────────────────────────────────────────
 export interface LienSEO { href: string; label: string }
 export interface PageSEO {
-  type: 'accueil' | 'institutionnel' | 'devenir' | 'recruter' | 'etablissement' | 'ville' | 'metier' | 'ville-metier' | 'barometre' | 'guides' | 'guide';
+  type: 'accueil' | 'institutionnel' | 'devenir' | 'recruter' | 'etablissement' | 'recrutement-metier' | 'ville' | 'metier' | 'ville-metier' | 'barometre' | 'guides' | 'guide';
   path: string;
   title: string;
   description: string;
@@ -279,6 +281,11 @@ export interface PageSEO {
   frequence: string;
   /** Date de dernière révision éditoriale (AAAA-MM-JJ) : `lastmod` du sitemap. Absente = pas de lastmod. */
   lastmod?: string;
+  /**
+   * Bloc « Être rappelé(e) » des pages destinées aux établissements, après les sections : le
+   * formulaire dans la page affichée, l'adresse de contact dans le HTML statique.
+   */
+  rappel?: BlocRappel;
 }
 
 export const urlAbsolue = (path: string) => `${SITE_URL}${path}`;
@@ -344,6 +351,7 @@ export function metaAccueil(): PageSEO {
       { href: CHEMIN_GUIDES, label: 'Guides pour soignants et établissements' },
       { href: CHEMIN_BAROMETRE, label: 'Baromètre 2026 du recrutement de soignants' },
       ...TYPES_ETABLISSEMENT_SEO.map((t) => ({ href: cheminEtablissement(t.slug), label: t.h1 })),
+      ...METIERS_RECRUTEMENT_SEO.map((m) => ({ href: cheminEtablissement(m.slug), label: m.h1 })),
       ...PROFESSIONS_SEO_VILLE_METIER.map((p) => ({ href: cheminMetier(p.slug), label: `Missions ${NOMS_METIER[p.valeur].court}` })),
       ...VILLES_SEO.slice(0, NB_VILLES_ACCUEIL).map((v) => ({ href: cheminVille(v.slug), label: `Missions soignants ${aVille(v)}` })),
     ],
@@ -365,15 +373,16 @@ const PAGES_INSTITUTIONNELLES: Record<CleInstitutionnelle, Omit<PageSEO, 'type' 
   tarifs: {
     path: '/tarifs',
     title: 'Tarifs Jolene | Commission de 15 % HT (18 % TTC)',
-    description: 'Une commission de 15 % HT, soit 18 % TTC avec une TVA de 20 %, sur les honoraires HT libéraux ou la rémunération brute salariée validée. Sans abonnement.',
+    description: `${PHRASE_COMMISSION}. Aucun frais pour le soignant, quel que soit le contrat.`,
     h1: 'Nos tarifs — Transparence totale',
     intro: [
-      'Une commission unique sur la base financière validée de la mission. Pas d\'abonnement.',
+      `${PHRASE_COMMISSION}.`,
       'Aucun frais pour les soignants, quel que soit le contrat.',
     ],
     sections: [{ titre: TITRE_COMMISSION, paragraphes: [TAUX_HT, TAUX_TTC], liste: INCLUS_TARIFS }],
     liens: [{ href: '/inscription/etablissement', label: 'S’inscrire gratuitement' }, { href: '/recruter-soignants', label: 'Recruter des soignants' }, { href: '/contact', label: 'Nous contacter' }],
     priorite: '0.8',
+    rappel: BLOC_RAPPEL,
   },
   'a-propos': {
     path: '/a-propos',
@@ -453,9 +462,11 @@ export function metaRecruterSoignants(): PageSEO {
       { href: '/inscription/etablissement', label: 'Créer un compte établissement' },
       { href: '/tarifs', label: 'Tarifs' },
       ...TYPES_ETABLISSEMENT_SEO.map((t) => ({ href: cheminEtablissement(t.slug), label: t.h1 })),
+      ...METIERS_RECRUTEMENT_SEO.map((m) => ({ href: cheminEtablissement(m.slug), label: m.h1 })),
       ...GUIDES_SEO.filter((g) => g.public === 'etablissement').map((g) => ({ href: cheminGuide(g.slug), label: g.titre })),
       { href: CHEMIN_BAROMETRE, label: 'Baromètre 2026 du recrutement de soignants' },
     ],
+    rappel: BLOC_RAPPEL,
     indexable: true, priorite: '0.9', frequence: 'monthly',
   };
 }
@@ -583,11 +594,102 @@ export function metaEtablissement(t: TypeEtablissementSEO): PageSEO {
     liens: [
       { href: '/inscription/etablissement', label: 'Créer mon espace établissement' },
       ...TYPES_ETABLISSEMENT_SEO.filter((x) => x.slug !== t.slug).map((x) => ({ href: cheminEtablissement(x.slug), label: x.h1 })),
+      ...METIERS_RECRUTEMENT_SEO.map((m) => ({ href: cheminEtablissement(m.slug), label: m.h1 })),
       ...GUIDES_SEO.filter((g) => g.public === 'etablissement').map((g) => ({ href: cheminGuide(g.slug), label: g.titre })),
       { href: CHEMIN_BAROMETRE, label: 'Baromètre 2026 du recrutement de soignants' },
     ],
+    rappel: BLOC_RAPPEL,
     indexable: true, priorite: '0.8', frequence: 'monthly',
   };
+}
+
+// ─── Pages « Recruter un … » par métier recherché ────────────────────────────
+/** Nombre de départements du tableau d'une page métier (ceux qui publient le plus de projets). */
+export const NB_DEPARTEMENTS_METIER = 10;
+const LIBELLE_TABLEAU_BMO: Record<MetierRecrutementSEO['profession'], string> = { AS: 'aides-soignants', IDE: 'infirmiers et sages-femmes' };
+
+/** Section de données BMO d'une page métier : total national, puis les départements qui publient le plus de projets. */
+export function sectionBmoMetier(m: MetierRecrutementSEO, table: TableBmo = BMO_2026): SectionSEO {
+  const metier: MetierBmo = m.profession;
+  const total = totalBmo(metier, table);
+  const codes = CODES_DEPARTEMENTS.filter((c) => (table[c]?.[metier]?.[0] ?? 0) > 0)
+    .sort((a, b) => table[b]![metier]![0] - table[a]![metier]![0] || CODES_DEPARTEMENTS.indexOf(a) - CODES_DEPARTEMENTS.indexOf(b))
+    .slice(0, NB_DEPARTEMENTS_METIER);
+  const libelle = LIBELLE_TABLEAU_BMO[m.profession];
+  const paragraphes = [
+    `Pour 2026, les employeurs déclarent ${totalEnToutesLettres(total)} projets de recrutement d’${libelle}, en additionnant les valeurs publiées par bassin d’emploi (${SOURCE_BMO}). Un projet est une intention d’embauche déclarée, pas une embauche réalisée.`,
+  ];
+  if (m.profession === 'IDE') paragraphes.push('France Travail publie les infirmiers et les sages-femmes dans une même catégorie : le chiffre ne peut pas les distinguer.');
+  paragraphes.push('« ≥ » signale un total minimal, parce qu’une valeur de bassin est masquée dans le fichier ; « n.c. » signale une part qui ne peut pas être calculée.');
+  return {
+    titre: `Les chiffres publics de 2026 pour les ${m.pluriel}`,
+    paragraphes,
+    tableau: {
+      legende: `Les ${NB_DEPARTEMENTS_METIER} départements qui publient le plus de projets de recrutement d’${libelle} pour 2026, et la part jugée difficile`,
+      entetes: ['Département', 'Projets de recrutement', 'Part jugée difficile'],
+      lignes: codes.map((c) => {
+        const e = table[c]![metier]!;
+        const part = partAffichee(e);
+        return [nomDepartement(c), `${e[2] ? '≥ ' : ''}${espaceMilliers(e[0])}`, part === null ? NON_COMMUNIQUE : `${part} %`];
+      }),
+    },
+    liens: [{ href: CHEMIN_BAROMETRE, label: 'Tous les départements dans le baromètre 2026' }],
+    sources: [SOURCES_LOCALES[0]],
+  };
+}
+
+export function metaRecrutementMetier(m: MetierRecrutementSEO): PageSEO {
+  const profession = PROFESSIONS_SEO.find((p) => p.valeur === m.profession);
+  return {
+    type: 'recrutement-metier', path: cheminEtablissement(m.slug),
+    title: m.title, description: m.description, h1: m.h1,
+    intro: [m.accroche, m.contexte],
+    sections: [
+      { titre: 'Les situations couvertes', points: m.situations },
+      { titre: `Ce que vous précisez dans la mission`, paragraphes: ['En plus de la profession, des dates, des horaires et du taux horaire, indiquez :'], liste: m.aPreciser },
+      sectionBmoMetier(m),
+      { titre: 'Ce qui est vérifié', paragraphes: [m.verification] },
+      { titre: 'Publier une mission en trois étapes', liste: ETAPES_PUBLICATION, ordonnee: true },
+      {
+        titre: 'Selon votre établissement',
+        liens: m.types.map((slug) => TYPES_ETABLISSEMENT_SEO.find((t) => t.slug === slug)).filter((t): t is TypeEtablissementSEO => !!t)
+          .map((t) => ({ href: cheminEtablissement(t.slug), label: t.h1 })),
+      },
+      { titre: 'Vérification, contrat, facturation et tarif', paragraphes: [RENVOI_COMMUN], liens: [FIL_RECRUTER, { href: '/tarifs', label: 'Tarifs' }] },
+    ],
+    faq: [
+      ...m.questions,
+      { q: 'Combien coûte une mission pourvue ?', r: `${PHRASE_COMMISSION}. Vous ne payez que lorsque vous recrutez.` },
+    ],
+    filAriane: [FIL_RECRUTER],
+    liens: [
+      { href: '/inscription/etablissement', label: 'Créer mon espace établissement' },
+      ...METIERS_RECRUTEMENT_SEO.filter((x) => x.slug !== m.slug).map((x) => ({ href: cheminEtablissement(x.slug), label: x.h1 })),
+      ...m.guides.map((slug) => GUIDES_SEO.find((g) => g.slug === slug)).filter((g): g is GuideSEO => !!g)
+        .map((g) => ({ href: cheminGuide(g.slug), label: g.titre })),
+      ...(profession ? [{ href: cheminMetier(profession.slug), label: `Le métier : ${NOMS_METIER[m.profession].court}` }] : []),
+      { href: CHEMIN_BAROMETRE, label: 'Baromètre 2026 du recrutement de soignants' },
+    ],
+    rappel: BLOC_RAPPEL,
+    indexable: true, priorite: '0.8', frequence: 'monthly', lastmod: DATE_PAGES_METIER,
+  };
+}
+
+/** Date de révision des pages métier (texte et chiffres BMO) : `lastmod` du sitemap. */
+export const DATE_PAGES_METIER = '2026-12-17';
+
+/**
+ * Colonne « Établissements » du pied de page des pages publiques (accueil et `SEOPageLayout`) :
+ * les pages par type, les pages par métier recherché et le formulaire « Être rappelé(e) ».
+ */
+export const LIENS_PIED_ETABLISSEMENTS: LienSEO[] = [
+  ...TYPES_ETABLISSEMENT_SEO.map((t) => ({ href: cheminEtablissement(t.slug), label: t.nom })),
+  ...METIERS_RECRUTEMENT_SEO.map((m) => ({ href: cheminEtablissement(m.slug), label: m.h1.replace(' pour un remplacement', '') })),
+  { href: `/recruter-soignants#${ANCRE_RAPPEL}`, label: CTA_ETRE_RAPPELE },
+];
+
+export function resoudreRecrutementMetier(slug?: string): MetierRecrutementSEO | null {
+  return METIERS_RECRUTEMENT_SEO.find((m) => m.slug === slug) ?? null;
 }
 
 export function resoudreEtablissement(slug?: string): TypeEtablissementSEO | null {
@@ -741,7 +843,7 @@ export function metaBarometre(table: TableBmo = BMO_2026, finess: DonneesFiness 
         liste: [
           `Dans les ${codes.length} départements du tableau, les employeurs déclarent ${totalEnToutesLettres(as)} projets de recrutement d’aides-soignants pour 2026, ${totalEnToutesLettres(ide)} pour les infirmiers et sages-femmes et ${totalEnToutesLettres(medecin)} pour les médecins.`,
           `Dans ${tendus.length} des ${calculables.length} départements où cette part peut être calculée, au moins ${SEUIL_PART_DIFFICILE} % des projets de recrutement d’aides-soignants sont jugés difficiles par les employeurs.`,
-          `Parmi ces départements, ceux qui comptent au moins ${SEUIL_CLASSEMENT_BMO} projets et où le recrutement d’aides-soignants est jugé le plus difficile : ${enumerer(classement.map((c) => `${nomDepartement(c)}, ${partAs(c)} %`))}.`,
+          `Parmi les ${calculables.length} départements où cette part peut être calculée, ceux qui comptent au moins ${SEUIL_CLASSEMENT_BMO} projets et où le recrutement d’aides-soignants est jugé le plus difficile : ${enumerer(classement.map((c) => `${nomDepartement(c)}, ${partAs(c)} %`))}.`,
           `Le répertoire FINESS recense ${espaceMilliers(totalEhpad)} EHPAD dans ces ${codes.length} départements ; ceux qui en comptent le plus sont ${enumerer(plusEhpad.map((c) => `${nomDepartement(c)}, ${espaceMilliers(ehpad(c))}`))}.`,
         ],
       },
@@ -828,6 +930,7 @@ export function toutesLesRoutesSeo(): PageSEO[] {
     for (const p of PROFESSIONS_SEO_VILLE_METIER) pages.push(metaVilleMetier(v, p));
   }
   for (const t of TYPES_ETABLISSEMENT_SEO) pages.push(metaEtablissement(t));
+  for (const m of METIERS_RECRUTEMENT_SEO) pages.push(metaRecrutementMetier(m));
   pages.push(metaBarometre(), metaGuides(), ...GUIDES_SEO.map(metaGuide));
   return pages;
 }

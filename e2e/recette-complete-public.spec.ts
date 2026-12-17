@@ -28,6 +28,10 @@ test('pages publiques : contenu, retours, liens légaux et absence de débordeme
     // Lot 3 : guides pour les établissements et pour les infirmiers.
     ['/guides/rediger-annonce-remplacement-soignant', /Annonce de remplacement/], ['/guides/accueillir-soignant-remplacant', /Accueillir un soignant remplaçant/],
     ['/guides/anticiper-remplacements-conges', /anticiper les remplacements/], ['/guides/remplacement-infirmier-etablissement', /Infirmier : trouver des remplacements/],
+    // Pages établissement par métier recherché et guides pour les cadres (décembre 2026).
+    ['/recruter-soignants/infirmier', 'Recruter un infirmier pour un remplacement'], ['/recruter-soignants/aide-soignant', 'Recruter un aide-soignant pour un remplacement'],
+    ['/guides/verifier-documents-soignant-remplacant', /les documents à vérifier/], ['/guides/renfort-week-end-soignants', /Couvrir les week-ends/],
+    ['/guides/constituer-vivier-remplacants', /Constituer un vivier de remplaçants/],
     ['/emploi-soignant/le-havre', 'Missions soignants au Havre'], ['/emploi-soignant/lyon/infirmier-ide', 'Infirmier (IDE) : missions à Lyon'],
     ['/recruter-soignants/type-inconnu', 'Page non référencée'], ['/guides/guide-inconnu', 'Guide introuvable'],
     ['/adresse-inexistante-recette', '404'],

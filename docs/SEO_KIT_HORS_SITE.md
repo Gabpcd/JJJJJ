@@ -126,7 +126,7 @@ cette part peut être calculée » font partie de l'exactitude du chiffre.
 <!-- chiffres-barometre:debut -->
 - Dans les 101 départements du tableau, les employeurs déclarent au moins 61 987 projets de recrutement d’aides-soignants pour 2026, au moins 36 491 pour les infirmiers et sages-femmes et au moins 8 465 pour les médecins.
 - Dans 10 des 53 départements où cette part peut être calculée, au moins 80 % des projets de recrutement d’aides-soignants sont jugés difficiles par les employeurs.
-- Parmi ces départements, ceux qui comptent au moins 200 projets et où le recrutement d’aides-soignants est jugé le plus difficile : Corrèze (19), 91 %, Deux-Sèvres (79), 88 %, Loire (42), 86 %, Haute-Savoie (74), 81 % et Charente (16), 77 %.
+- Parmi les 53 départements où cette part peut être calculée, ceux qui comptent au moins 200 projets et où le recrutement d’aides-soignants est jugé le plus difficile : Corrèze (19), 91 %, Deux-Sèvres (79), 88 %, Loire (42), 86 %, Haute-Savoie (74), 81 % et Charente (16), 77 %.
 - Le répertoire FINESS recense 7 398 EHPAD dans ces 101 départements ; ceux qui en comptent le plus sont Nord (59), 251, Bouches-du-Rhône (13), 192 et Loire-Atlantique (44), 182.
 <!-- chiffres-barometre:fin -->
 

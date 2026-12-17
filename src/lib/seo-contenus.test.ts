@@ -5,7 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { VILLES_SEO, PROFESSIONS_SEO } from './seo-data';
 import { ETAPES_PUBLICATION, RENVOI_COMMUN, TYPES_ETABLISSEMENT_SEO } from './seo-contenu/etablissements';
 import { GUIDES_SEO } from './seo-contenu/guides';
-import { TAUX_HT } from './seo-contenu/tarifs';
+import { PHRASE_COMMISSION, TAUX_HT } from './seo-contenu/tarifs';
+import { METIERS_RECRUTEMENT_SEO } from './seo-contenu/recrutement-metiers';
+import { ANCRE_RAPPEL, BLOC_RAPPEL } from './seo-contenu/rappel';
 import { CODES_DEPARTEMENTS, DEPARTEMENTS } from './seo-departements';
 import {
   BMO_2026,
@@ -22,7 +24,9 @@ import {
   metaEtablissement,
   metaGuide,
   metaGuides,
+  metaRecrutementMetier,
   metaVille,
+  resoudreRecrutementMetier,
   phraseFiness,
   phraseFinessNationale,
   resoudreEtablissement,
@@ -413,12 +417,110 @@ describe('pages par type d\'établissement', () => {
   });
 });
 
+describe('pages « Recruter un … » par métier recherché', () => {
+  const pages = METIERS_RECRUTEMENT_SEO.map(metaRecrutementMetier);
+
+  it('ne couvre que les métiers qui ont une catégorie BMO propre (aides-soignants, infirmiers et sages-femmes)', () => {
+    expect(METIERS_RECRUTEMENT_SEO.map((m) => [m.slug, m.profession])).toEqual([['infirmier', 'IDE'], ['aide-soignant', 'AS']]);
+    expect(resoudreRecrutementMetier('infirmier')?.profession).toBe('IDE');
+    expect(resoudreRecrutementMetier('medecin')).toBeNull();
+    expect(resoudreRecrutementMetier(undefined)).toBeNull();
+    // Le slug ne doit pas masquer une page par type d'établissement (même route).
+    for (const m of METIERS_RECRUTEMENT_SEO) expect(resoudreEtablissement(m.slug)).toBeNull();
+  });
+
+  it('porte la donnée BMO de son métier, sourcée, avec la catégorie nommée comme France Travail la publie', () => {
+    for (const p of pages) {
+      const bmo = p.sections!.find((s) => s.tableau)!;
+      expect(bmo.sources![0].href, p.path).toMatch(/^https:\/\/([a-z-]+\.)?(data\.gouv\.fr|francetravail\.fr)\//);
+      expect(bmo.tableau!.lignes.length, p.path).toBeGreaterThan(0);
+      expect(bmo.paragraphes![0], p.path).toMatch(/projets de recrutement d’/);
+      expect(bmo.paragraphes![0], p.path).toMatch(/pas une embauche réalisée/);
+    }
+    const ide = pages.find((p) => p.path.endsWith('/infirmier'))!;
+    expect(textes(ide).join(' ')).toContain('infirmiers et sages-femmes');
+    expect(textes(ide).join(' ')).toContain('ne peut pas les distinguer');
+  });
+
+  it('ne parle ni d\'intérim ni de prix, ne compare pas, ne promet ni volume ni délai', () => {
+    for (const p of pages) {
+      // Les étapes de publication sont le bloc partagé avec les pages par type (« visible immédiatement »).
+      const t = textes(p).filter((x) => !ETAPES_PUBLICATION.includes(x)).join(' ');
+      expect(t, p.path).not.toMatch(/intérim|agence|travail temporaire|€|compar/i);
+      expect(t, p.path).not.toMatch(/centaines|milliers|immédiat|aussitôt|en moins de|garanti[es]? |dès aujourd|\btu\b|\bton\b|\bta\b/i);
+      for (const m of t.matchAll(/(\d+(?:[.,]\d+)?)\s?%/g)) {
+        // Taux publiés (15, 18, 20) et parts BMO du tableau.
+        expect(Number(m[1]), p.path).toBeLessThanOrEqual(100);
+      }
+    }
+  });
+
+  it('ont un texte propre : aucune phrase commune entre elles ni avec les pages par type, hors blocs partagés', () => {
+    const communs = new Set([...ETAPES_PUBLICATION, RENVOI_COMMUN, 'En plus de la profession, des dates, des horaires et du taux horaire, indiquez :']);
+    const vus = new Map<string, string>();
+    for (const p of [...TYPES_ETABLISSEMENT_SEO.map(metaEtablissement), ...pages]) {
+      const propres = [p.title, p.description, p.h1, ...p.intro, ...p.sections!.flatMap((s) => [...(s.paragraphes ?? []), ...(s.liste ?? []), ...(s.points ?? []).map((pt) => pt.texte)])]
+        .filter((t) => !communs.has(t) && !/^« ≥ » signale/.test(t));
+      for (const t of propres) {
+        expect(vus.get(t), `« ${t.slice(0, 60)} » sur ${p.path} et ${vus.get(t)}`).toBeUndefined();
+        vus.set(t, p.path);
+      }
+    }
+  });
+
+  it('renvoient vers les guides, les types d\'établissement, le baromètre et le formulaire de rappel', () => {
+    for (const p of pages) {
+      const hrefs = [...p.liens, ...p.sections!.flatMap((s) => s.liens ?? [])].map((l) => l.href);
+      expect(hrefs.some((h) => h.startsWith('/guides/')), p.path).toBe(true);
+      expect(hrefs.some((h) => /^\/recruter-soignants\/(ehpad|clinique|hopital|soins-a-domicile|handicap)$/.test(h)), p.path).toBe(true);
+      expect(hrefs, p.path).toContain('/barometre-recrutement-soignants-2026');
+      expect(p.rappel, p.path).toBe(BLOC_RAPPEL);
+    }
+  });
+});
+
+describe('commission et « Être rappelé(e) » sur les pages publiques', () => {
+  const toutes = toutesLesRoutesSeo();
+
+  it('ne détaille l\'assiette de la commission sur aucune page (docs/COMMISSION_ASSIETTE_ECART.md), hors la FAQ de l\'accueil', () => {
+    // Exception unique : la réponse « Comment fonctionne la commission ? » de l'accueil est la source
+    // mot pour mot du script d'appel des agents de croissance, en production
+    // (tests/node/prospection-liste-appels.node.mjs). La retirer suppose de changer le script : hors périmètre.
+    const accueil = toutes.find((p) => p.type === 'accueil')!;
+    expect(accueil.faq!.filter((f) => /base financière/.test(f.r)).map((f) => f.q)).toEqual(['Comment fonctionne la commission ?']);
+    for (const p of toutes) {
+      if (p === accueil) continue;
+      expect(textes(p).join(' '), p.path).not.toMatch(/base financière|rémunération brute|honoraires HT|majorations et indemnités/i);
+    }
+  });
+
+  it('reprend mot pour mot la phrase de commission déjà publiée quand une page la donne en entier', () => {
+    expect(PHRASE_COMMISSION).toBe("15 % HT de commission sur le montant de la mission, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais d'entrée");
+    for (const p of toutes) {
+      for (const t of textes(p)) {
+        if (/sur le montant/.test(t)) expect(t, p.path).toContain(PHRASE_COMMISSION);
+      }
+    }
+  });
+
+  it('propose le formulaire sur le pilier, les pages par type, les pages par métier et les tarifs, et seulement là', () => {
+    const avec = toutes.filter((p) => p.rappel).map((p) => p.path).sort();
+    expect(avec).toEqual([
+      '/recruter-soignants', '/tarifs',
+      ...TYPES_ETABLISSEMENT_SEO.map((t) => `/recruter-soignants/${t.slug}`),
+      ...METIERS_RECRUTEMENT_SEO.map((m) => `/recruter-soignants/${m.slug}`),
+    ].sort());
+    expect(ANCRE_RAPPEL).toBe('etre-rappele');
+    expect(BLOC_RAPPEL.repli).toContain('support@jolene.app');
+  });
+});
+
 describe('guides', () => {
   const pages = GUIDES_SEO.map(metaGuide);
 
   it('ont au moins quatre sections, trois questions et des dates de publication et de révision', () => {
-    expect(GUIDES_SEO).toHaveLength(8);
-    expect(new Set(GUIDES_SEO.map((g) => g.slug)).size).toBe(8);
+    expect(GUIDES_SEO).toHaveLength(11);
+    expect(new Set(GUIDES_SEO.map((g) => g.slug)).size).toBe(11);
     // Les établissements paient la commission : ils ont au moins autant de guides que les soignants.
     expect(GUIDES_SEO.filter((g) => g.public === 'etablissement').length).toBeGreaterThanOrEqual(GUIDES_SEO.filter((g) => g.public === 'soignant').length);
     for (const g of GUIDES_SEO) {
@@ -436,7 +538,7 @@ describe('guides', () => {
   it('ne citent que des sources officielles en https', () => {
     const sources = pages.flatMap((p) => p.sections!.flatMap((x) => x.sources ?? []));
     expect(sources.length).toBeGreaterThanOrEqual(4);
-    for (const s of sources) expect(s.href).toMatch(/^https:\/\/([a-z-]+\.)?(service-public\.gouv\.fr|data\.gouv\.fr)\//);
+    for (const s of sources) expect(s.href).toMatch(/^https:\/\/([a-z-]+\.)?(service-public\.gouv\.fr|data\.gouv\.fr|esante\.gouv\.fr)\//);
   });
 
   it('insèrent les chiffres demandés avec leur source, après la première section', () => {
@@ -503,7 +605,7 @@ describe('guides', () => {
 
 describe('nouvelles pages : titres, descriptions et liens', () => {
   const toutes = toutesLesRoutesSeo();
-  const nouvelles = toutes.filter((p) => ['etablissement', 'guide', 'guides', 'barometre'].includes(p.type));
+  const nouvelles = toutes.filter((p) => ['etablissement', 'recrutement-metier', 'guide', 'guides', 'barometre'].includes(p.type));
 
   it('titre de 65 caractères au plus, description de 110 à 165', () => {
     for (const p of nouvelles) {
