@@ -1,4 +1,5 @@
 // @vitest-environment node
+import { METIERS_RECRUTEMENT_SEO } from './seo-contenu/recrutement-metiers';
 import { describe, expect, it, beforeAll, afterAll } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -66,7 +67,7 @@ const SITEMAP_SOURCE = `<?xml version="1.0" encoding="UTF-8"?>
 describe('routes SEO', () => {
   const pages = toutesLesRoutesSeo();
 
-  it('génère le bon nombre de routes (accueil, institutionnelles, piliers, villes, métiers, ville × métier, types d\'établissement, baromètre, guides)', () => {
+  it('génère le bon nombre de routes (accueil, institutionnelles, piliers, villes, métiers, ville × métier, types d\'établissement, métiers recherchés, baromètre, guides)', () => {
     const vm = pages.filter((p) => p.type === 'ville-metier');
     expect(NB_VILLES_VILLE_METIER).toBe(30);
     expect(PROFESSIONS_SEO_VILLE_METIER).toHaveLength(PROFESSIONS_VILLE_METIER.length);
@@ -76,10 +77,11 @@ describe('routes SEO', () => {
     expect(pages.filter((p) => p.type === 'accueil')).toHaveLength(1);
     expect(pages.filter((p) => p.type === 'institutionnel')).toHaveLength(CLES_INSTITUTIONNELLES.length);
     expect(pages.filter((p) => p.type === 'etablissement')).toHaveLength(TYPES_ETABLISSEMENT_SEO.length);
+    expect(pages.filter((p) => p.type === 'recrutement-metier')).toHaveLength(METIERS_RECRUTEMENT_SEO.length);
     expect(pages.filter((p) => p.type === 'guide')).toHaveLength(GUIDES_SEO.length);
     expect(pages.filter((p) => p.type === 'barometre' || p.type === 'guides')).toHaveLength(2);
     expect(pages).toHaveLength(1 + CLES_INSTITUTIONNELLES.length + 2 + VILLES_SEO.length + PROFESSIONS_SEO.length + 180
-      + TYPES_ETABLISSEMENT_SEO.length + 2 + GUIDES_SEO.length);
+      + TYPES_ETABLISSEMENT_SEO.length + METIERS_RECRUTEMENT_SEO.length + 2 + GUIDES_SEO.length);
   });
 
   it('garde les titres des pages métier sous la longueur que Google affiche', () => {
