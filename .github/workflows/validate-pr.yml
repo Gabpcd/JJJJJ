@@ -135,6 +135,9 @@ jobs:
       - name: E-mail de la suspension automatique — lecture de l'URL et de la clé, avertissement, charge et modèle, sans base
         run: node --test tests/node/email-suspension-absences.node.mjs
 
+      - name: Écritures réservées aux fonctions serveur — migration, retour arrière et clients, sans base
+        run: node --test tests/node/ecritures-directes-serveur.node.mjs
+
       - name: Gardes du témoin seed Connect sans réseau
         run: node --test tests/node/connect-test-fixture-rollback.node.mjs
 
@@ -1206,6 +1209,17 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE email_suspension_banc'
           PGDATABASE=email_suspension_banc node --test tests/postgres/email-suspension-absences.pg17.mjs
+      - name: Écritures réservées aux fonctions serveur — avant puis après la migration (base dédiée)
+        # Même dump épinglé que l'étape « e-mail de la suspension automatique » (DUMP_AVANT_ECRITURES_DIRECTES, commit
+        # acd2f1926 déjà récupéré) ; 20261217100000 n'y figure pas et ne touche aucun objet de ce lot.
+        # Avant : constat sur l'état relu en production. Préflight refusé (politique, droits, fonction d'écriture sans
+        # SECURITY DEFINER). Puis 20261217230000 telle quelle et son rejeu : droits et politique attendus, écritures
+        # directes refusées, invitation d'établissement conservée ; candidature, swipe, proposition, urgence, pointage,
+        # pause, scan, clôture par l'établissement, réclamation, parrainage et notation identiques avant et après ;
+        # retour arrière ; aucun résidu.
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE ecritures_directes_banc'
+          PGDATABASE=ecritures_directes_banc node --test tests/postgres/ecritures-directes-serveur.pg17.mjs
       - name: Alignement staging — résolution des alias du catalogue
         run: node --test tests/postgres/align-staging-catalogue.pg17.mjs
       - name: Factures — émission atomique et reprise email PostgreSQL 17 isolé
