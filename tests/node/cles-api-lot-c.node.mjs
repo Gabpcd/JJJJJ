@@ -213,22 +213,38 @@ test('dump versionné : tout appelant de net.http_post est du lot ou exclu ; un 
   const lot = new Map(inventaire.fonctions.map(f => [nomDe(f.signature), f]));
   assert.deepEqual(appelants.map(f => f.nom).sort(), [...lot.keys(), ...EXCLUES].sort(),
     'nouvel appelant de net.http_post : lui faire présenter apikey et Authorization, puis le déclarer dans db/lot-c-cles-api/inventaire.json');
+  // Redéfinitions postérieures déclarées (inventaire.redefinitions) : corps admis dans le dump, en plus de celui du lot.
+  const redefinies = new Map();
+  for (const r of inventaire.redefinitions ?? []) {
+    const nom = nomDe(r.signature);
+    assert.ok(lot.has(nom), `redéfinition déclarée hors du lot : ${r.signature}`);
+    const precedent = redefinies.get(nom)?.at(-1)?.md5_apres ?? lot.get(nom).md5_apres;
+    assert.equal(r.md5_avant, precedent, `${r.signature} : la redéfinition part du corps précédent (lot C ou redéfinition déclarée avant)`);
+    redefinies.set(nom, [...(redefinies.get(nom) ?? []), r]);
+  }
   for (const { nom, corps } of appelants) {
     if (EXCLUES.includes(nom)) continue; // restes déclarés, traités à part (docs/MIGRATION_CLES_API_SUPABASE.md § 3.2)
     const appels = occurrences(corps, 'net.http_post(');
     if (md5(corps) === lot.get(nom).md5_avant) continue; // dump pas encore re-baseliné après le déploiement
+    const admis = [lot.get(nom).md5_apres, ...(redefinies.get(nom) ?? []).map(r => r.md5_apres)];
+    assert.ok(admis.includes(md5(corps)), `${nom} : corps du dump ni celui du lot C ni celui d'une redéfinition déclarée dans db/lot-c-cles-api/inventaire.json`);
     assert.equal(occurrences(corps, "'apikey'"), appels, `${nom} : en-tête apikey perdu par une redéfinition (repartir de la définition LIVE)`);
     assert.equal(retirerApikey(corps, nom).paires, appels, nom);
   }
-  // Une migration postérieure qui redéfinit une fonction du lot garde l'en-tête.
-  for (const fichier of readdirSync(join(RACINE, 'supabase/migrations')).filter(f => f.endsWith('.sql') && f.slice(0, 14) > VERSION)) {
+  // Une migration postérieure qui redéfinit une fonction du lot garde l'en-tête, et est déclarée avec son empreinte.
+  const trouvees = [];
+  for (const fichier of readdirSync(join(RACINE, 'supabase/migrations')).filter(f => f.endsWith('.sql') && f.slice(0, 14) > VERSION).sort()) {
     const sql = lire(`supabase/migrations/${fichier}`);
     for (const nom of lot.keys()) {
       for (const d of definitions(sql).filter(x => x.nom === nom)) {
         assert.equal(occurrences(d.corps, "'apikey'"), occurrences(d.corps, 'net.http_post('), `${fichier} : ${nom} sans en-tête apikey`);
+        assert.equal(retirerApikey(d.corps, `${fichier} : ${nom}`).paires, occurrences(d.corps, 'net.http_post('));
+        trouvees.push({ signature: lot.get(nom).signature, migration: `supabase/migrations/${fichier}`, md5_apres: md5(d.corps) });
       }
     }
   }
+  assert.deepEqual(trouvees, (inventaire.redefinitions ?? []).map(({ signature, migration, md5_apres }) => ({ signature, migration, md5_apres })),
+    'redéfinitions postérieures des fonctions du lot : à déclarer dans db/lot-c-cles-api/inventaire.json (redefinitions), avec leur empreinte');
 });
 
 test('suite canvas du staging : son recalage, appliqué aux corps de la migration, redonne les empreintes qu\'elle épingle', () => {

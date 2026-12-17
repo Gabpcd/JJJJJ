@@ -132,6 +132,9 @@ jobs:
       - name: Exclusions posées côté établissement — auteur = établissement, migration, définitions d'avant et écrans, sans base
         run: node --test tests/node/exclusions-auteur-etablissement.node.mjs
 
+      - name: E-mail de la suspension automatique — lecture de l'URL et de la clé, avertissement, charge et modèle, sans base
+        run: node --test tests/node/email-suspension-absences.node.mjs
+
       - name: Gardes du témoin seed Connect sans réseau
         run: node --test tests/node/connect-test-fixture-rollback.node.mjs
 
@@ -1189,6 +1192,20 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE exclusions_auteur_banc'
           PGDATABASE=exclusions_auteur_banc node --test tests/postgres/exclusions-auteur-etablissement.pg17.mjs
+      - name: Dump de schéma épinglé, antérieur à l'e-mail de la suspension automatique
+        # Re-baseline du 15/12/2026 (#1261), dump de main au 17/12/2026, avant 20261217100000
+        # (tests/postgres/schema-avant-migration.mjs, DUMP_AVANT_EMAIL_SUSPENSION).
+        run: git fetch --no-tags --depth=1 origin acd2f19266b0536ce9f3e8e950f00059e335f218
+      - name: E-mail de la suspension automatique — appel à send-email relu avant puis après la migration (base dédiée)
+        # Simulés par le banc : net.http_post (enregistre URL, en-têtes et charge) et le Vault (valeurs factices).
+        # Avant : troisième absence marquée par la RPC d'administration, suspension et notification posées, aucun appel
+        # ni avertissement ; contre-épreuve. Préflight refusé (corps, invitation, catégorie, droits). Puis 20261217100000
+        # et son rejeu : un appel avec apikey et Bearer à la troisième absence, aucun à la deuxième ni pour un compte
+        # déjà suspendu ; URL ou clé absente, ou échec de net.http_post : avertissement, suspension conservée ;
+        # attributs et déclencheur inchangés, inventaire réaligné ; retour arrière ; aucun résidu.
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE email_suspension_banc'
+          PGDATABASE=email_suspension_banc node --test tests/postgres/email-suspension-absences.pg17.mjs
       - name: Alignement staging — résolution des alias du catalogue
         run: node --test tests/postgres/align-staging-catalogue.pg17.mjs
       - name: Factures — émission atomique et reprise email PostgreSQL 17 isolé

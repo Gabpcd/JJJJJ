@@ -457,5 +457,14 @@
   "hors_lot": [
     "private.fn_appeler_edge_critique (x-jolene-cron-secret)",
     "private.fn_lancer_purge_stockage_rgpd (x-jolene-cron-secret)"
+  ],
+  "redefinitions": [
+    {
+      "signature": "fn_trg_compteur_absences_sans_prevenir()",
+      "migration": "supabase/migrations/20261217100000_email_suspension_absences_sans_prevenir.sql",
+      "md5_avant": "d40ef473e3a16e00ee4d446f0dc3dc9d",
+      "md5_apres": "fba1dc0d4525f53bc6615b34b8ad82b6",
+      "objet": "URL et clé lues comme fn_envoyer_rappels_notation_j1 (secret Vault supabase_url, fn_lire_secret_cron()), échec d'envoi signalé par RAISE WARNING ; paire apikey et Bearer inchangée."
+    }
   ]
 }
