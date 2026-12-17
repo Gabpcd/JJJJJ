@@ -359,6 +359,18 @@ suivait déjà plus le corps en production et n'est pas modifiée ; six des huit
 par aucune migration de `supabase/migrations/` (un job absent d'une base est ignoré par la
 migration).
 
+**Suite des deux premiers constats (17/12/2026,
+`supabase/migrations/20261217100000_email_suspension_absences_sans_prevenir.sql`).**
+`fn_trg_compteur_absences_sans_prevenir` lit désormais l'URL et la clé comme
+`fn_envoyer_rappels_notation_j1` (secret Vault `supabase_url`, `fn_lire_secret_cron()`), avec la
+même paire `apikey` et Bearer ; un envoi impossible (URL ou clé absente, échec de `net.http_post`)
+laisse un `RAISE WARNING` sans donnée personnelle au lieu d'être avalé en silence. La ligne
+d'inventaire de `dec_email_invitation_equipe_etab()` est réalignée sur `md5(prosrc)` du corps du
+lot C (catégorie et justification inchangées, fonction non modifiée). La redéfinition est déclarée
+dans `db/lot-c-cles-api/inventaire.json` (`redefinitions`) : le test du lot refuse toute
+redéfinition postérieure d'une fonction du lot qui n'y figure pas. Définition d'avant :
+`db/email-suspension-absences/avant/`.
+
 **Garde-fous de la migration.** Préflight par empreinte : chaque fonction doit porter le corps relu
 en production (ou celui de la migration, pour un rejeu), ses attributs et ses droits ; sinon la
 migration s'arrête avant toute écriture. Même règle pour la commande de chaque job. Sans `pg_cron`
