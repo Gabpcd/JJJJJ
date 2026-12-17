@@ -51,7 +51,7 @@ La demande (établissements) passe avant l'offre : un soignant inscrit sans miss
 
 | Canal | Effort | Impact attendu | Délai |
 |---|---|---|---|
-| Emails B2B personnalisés via l'agent de prospection : 20 par jour, envoyés depuis le Gmail de la fondatrice, séquence J+3/J+7/J+14 | 20 min/j | Établissements de 75/92/56 joignables par une adresse classique (les adresses MSSanté sont exclues, §4) ; 2 à 4 % de réponses positives attendues | 1-4 semaines |
+| Emails B2B personnalisés via l'agent de prospection : 20 à 30 par jour, envoyés depuis le Gmail de la fondatrice, un premier email puis une relance unique à 7 jours | 20 min/j | Établissements d'Île-de-France, de Bretagne et de Loire-Atlantique joignables par une adresse classique (les adresses MSSanté sont exclues, §4) ; 2 à 4 % de réponses positives attendues | 1-4 semaines |
 | Appels ciblés : liste hebdomadaire de 30 fiches d'appel préparée par l'agent (§4 bis), puis rappels dans « Actions du jour » | 30 min/j | Le meilleur taux de conversion B2B santé ; seul canal ouvert tant que les adresses des cibles sont en messagerie fermée | chaque lundi |
 | Concierge première mission : publier au téléphone avec l'établissement | 15 min par établissement | Lève le blocage « première mission » | immédiat |
 | Signaux BOAMP et France Travail : bonus de score dans l'agent | 0 (réactivation des imports) | Cible les établissements qui recrutent déjà | après go |
@@ -122,19 +122,18 @@ Détail de l'agent de prospection :
 - Cible : 75/92/56 jusqu'au 18/12/2026, puis Île-de-France, Bretagne et Loire-Atlantique (§ 4 quater), types EHPAD, HANDICAP, DOMICILE, CENTRE_SANTE, HOPITAL, DIALYSE, ECOLE_SANTE.
 - Score explicable : type d'établissement, email générique, téléphone, signal BOAMP sur 90 jours, tension BMO.
 - Les départements alternent dans la file.
-- Donnée BMO citée dans les brouillons (prospection et posts) : uniquement quand la part des projets
-  « jugés difficiles » existe en base (`bmo_difficulte_pct IS NOT NULL`). Depuis le 20/11/2026,
-  l'import n'enregistre cette part que si aucun bassin d'emploi du département ne masque ses chiffres
-  (« * » dans le classeur France Travail) ; sinon elle reste vide et l'agent ne cite rien. L'ancien
-  calcul la prenait sur les seuls bassins publiés et donnait donc un pourcentage que la source ne
-  permet pas d'établir (exemple : 74 % affichés pour les aides-soignants du Morbihan, part en réalité
-  non calculable). Même règle que les pages publiques (`scripts/seo/extraire-bmo.mjs`, PR #1170).
-  Les valeurs en base restent celles de l'ancien calcul tant que l'import n'a pas été relancé :
-  Admin → Acquisition → Priorités externes → « Synchroniser BMO + BOAMP ». Deux effets de cette
-  relance : les brouillons déjà en file gardent leur texte (ils expirent au bout de sept jours), et
-  le score de tension du radar interne lit une part vide comme 0 % (`fn_admin_acquisition_cibles`,
-  `fn_admin_acquisition_radar_externe`) : les départements sans part publiée y descendent. Corriger
-  ce score demande une migration sur des fonctions SECURITY DEFINER, donc un accord explicite.
+- Donnée BMO citée dans les brouillons (prospection et posts) : depuis le 18/12/2026 (§ 4 quater),
+  la phrase du baromètre du site, et elle seule (`private.fn_growth_bmo_phrase`, valeurs de
+  `src/lib/seo-bmo-2026.json` pour les aides-soignants des treize départements ciblés) : « au moins
+  N projets » quand un bassin du département masque ses chiffres, part des projets « jugés
+  difficiles » seulement quand elle est calculable, aucun chiffre pour un autre département ni pour
+  les infirmiers. `acquisition_territoires` (ancienne méthode d'import, qui donnait par exemple 74 %
+  pour les aides-soignants du Morbihan, part en réalité non calculable) ne sert plus qu'au score de
+  sélection ; ses valeurs restent celles de l'ancien calcul tant que l'import n'a pas été relancé
+  (Admin → Acquisition → Priorités externes → « Synchroniser BMO + BOAMP »). Le score de tension du
+  radar interne lit une part vide comme 0 % (`fn_admin_acquisition_cibles`,
+  `fn_admin_acquisition_radar_externe`) : le corriger demande une migration sur des fonctions
+  SECURITY DEFINER, donc un accord explicite.
 - Exclusions : STOP, PERDU, OPPOSITION, adresse déjà en séquence.
 - Adresses MSSanté exclues (domaine `mssante.fr` et ses sous-domaines, `20261116143942`) : premiers contacts, relances, et revalidation par le prédicat unique (§5). Une seule règle, `private.fn_growth_email_mssante`. Les brouillons MSSanté encore en file (`BROUILLON` ou `VALIDE`) ont expiré au déploiement, avec un motif visible dans l'historique, et ne comptent pas dans le quota du jour. MSSanté est un espace de confiance fermé, une boîte MSSanté n'échange qu'avec les messageries MSSanté de la liste blanche de l'ANS, donc un email envoyé depuis Gmail est rejeté (ANS : [doctrine MSSanté](https://esante.gouv.fr/doctrine/mssante), [« Basiques de la MSSanté », 08/2026](https://esante.gouv.fr/sites/default/files/media/document/Pr%C3%A9sentation%20-%20Basiques%20de%20la%20MSSant%C3%A9%20-%20082026.pdf)).
 - Adresses Apicrypt exclues aussi (domaine `apicrypt.org` et ses sous-domaines, `20261117060000`), par la même règle, donc par les mêmes premiers contacts, relances, revalidation, expiration et quota. Constat du 17/11 : le premier passage après `20261116143942` a préparé 7 brouillons, tous vers une adresse `@interop-mssante.apicrypt.org` ; 554 prospects ont une telle adresse. Ce sont les adresses MSSanté des utilisateurs d'Apicrypt, publiées dans l'annuaire national ([FAQ Apicrypt](https://www.apicrypt.org/files/FAQ_mars2019_BD.pdf)) : même espace fermé. Force des sources : la FAQ fonde `interop-mssante.apicrypt.org` ; le reste d'`apicrypt.org` (messagerie chiffrée entre apicrypteurs) est un **choix de conformité Jolene**, prudent, sans adresse concernée au 17/11. `gmsi-mssante.fr` (1 adresse) n'est pas exclu, faute de source primaire. La migration verrouille par empreinte la règle et les quatre fonctions qui l'appliquent, puis vérifie le prédicat et la file après l'expiration.
@@ -262,8 +261,9 @@ Parcours de la fondatrice (Admin → Acquisition → **Agents de croissance**, `
    ou « Valider et copier » (post).
 2. Envoyer depuis Gmail, ou publier dans le groupe.
 3. « J'ai envoyé » / « J'ai publié ». Pour un établissement, l'ajout au CRM et la séquence
-   J+3/J+7/J+14 se font via `fn_admin_sourcing_ajouter_crm` et `fn_crm_enregistrer_email_envoye`.
-   La relance due revient le moment venu en brouillon d'étape 2.
+   se font via `fn_admin_sourcing_ajouter_crm` et `fn_crm_enregistrer_email_envoye`. La relance
+   (étape 2) revient en brouillon au plus tôt 7 jours après l'envoi constaté ; son propre « J'ai
+   envoyé » ferme la séquence CRM (plus de relance programmée ni de tâche ouverte).
 4. Une réponse STOP se saisit dans le CRM (action STOP existante). Elle est revérifiée à chaque
    validation : un brouillon devenu interdit est rejeté et le rejet persiste.
 
@@ -427,8 +427,11 @@ lui-même dès qu'une adresse est utilisable.
   votre secteur », zones de la publication LinkedIn tirées de la configuration
   (`private.fn_growth_zones_libelle`, phrase omise si un département n'a pas de libellé). Le lien suivi
   reste dans la colonne `lien`, hors du corps. Commission : une seule phrase
-  (`private.fn_growth_phrase_commission`), deux fragments publiés sur `/recruter-soignants`, sans
-  détailler l'assiette (écart décrit dans `docs/COMMISSION_ASSIETTE_ECART.md`).
+  (`private.fn_growth_phrase_commission`), la réponse de la FAQ de `/recruter-soignants` à « Combien
+  coûte le service ? » (`src/lib/seo-contenu/recruter-soignants.ts`), mot pour mot : « 15 % HT de
+  commission sur le montant de la mission, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais
+  d'entrée. Vous ne payez que lorsque vous recrutez. » La garde la compare à la source du site. Email
+  aux écoles : « aux jeunes diplômés de votre établissement », sans nom d'établissement.
 - **Chiffres BMO** : uniquement ceux du baromètre du site (`private.fn_growth_bmo_publie` et
   `private.fn_growth_bmo_phrase`, valeurs de `src/lib/seo-bmo-2026.json` pour les aides-soignants
   des treize départements, égalité gardée par `tests/node/prospection-zones-textes.node.mjs`) :
@@ -436,15 +439,20 @@ lui-même dès qu'une adresse est utilisable.
   aucun chiffre hors de cette table. `acquisition_territoires` (ancienne méthode) ne sert plus qu'au
   score de sélection. Constat du 17/12 : 21 emails et 1 publication du Morbihan citaient « 74 % ».
 - **Relance** : une seule (étape 2), au plus tôt 7 jours après l'envoi constaté de l'étape 1 et
-  seulement sans réponse ni opposition ; plus d'étape 3.
+  seulement sans réponse ni opposition ; plus d'étape 3. Le constat d'envoi de l'étape 2 ferme la
+  séquence CRM (`sequence_active` et `a_rappeler` à false, plus de date de relance, tâches ouvertes
+  annulées), comme le faisait celui de l'étape 3 : seul changement du décideur
+  `public.fn_admin_growth_brouillon_decider` (corps LIVE à cet écart près, SECURITY DEFINER, droits et
+  inventaire inchangés). Une réponse ou une opposition garde son traitement actuel.
 - **File** : les brouillons jamais validés à l'ancien texte (emails d'étape 1, fiches d'appel,
-  publications) expirent avec un motif dédié ; ces expirations ne consomment pas le quota. Aucune
+  publications) expirent avec un motif dédié ; ces expirations ne consomment pas le quota. Un
+  brouillon modifié à la main (`maj_le > cree_le`), même non validé, est gardé tel quel. Aucune
   suppression.
 - **Preuves** : banc `tests/postgres/prospection-zones-textes.pg17.mjs` (PostgreSQL 17 de la CI ou
   PGlite en local), garde `tests/node/prospection-zones-textes.node.mjs`, suite du staging § 13.
-- **Retour arrière** : une migration qui restaure les quatre corps de fonctions des migrations
-  `20261124170000` (agents email et appels), `20261124123500` (script) et `20261120150000`
-  (publications), supprime les cinq fonctions neuves et remet les trois réglages. Les brouillons
+- **Retour arrière** : une migration qui restaure les cinq corps de fonctions des migrations
+  `20261124170000` (agents email et appels), `20261124123500` (script et décideur, avec son
+  empreinte d'inventaire) et `20261120150000` (publications), supprime les cinq fonctions neuves et remet les trois réglages. Les brouillons
   expirés ne reviennent pas : l'agent en prépare de nouveaux au passage suivant.
 
 ## 5. Conformité — HARD STOP n°4 (validation de Gabrielle requise avant merge)
@@ -542,7 +550,7 @@ Garde-fous du code :
 - La visibilité d'une mission vient de `fn_mission_publique`.
 - Les brouillons d'un compte supprimé sont effacés.
 - Un brouillon non envoyé, même validé, expire.
-- Après le dernier email (étape 3), la séquence CRM s'arrête. Depuis le 18/12/2026 (§ 4 quater), l'agent ne prépare plus qu'une relance (étape 2).
+- Après le dernier email, la séquence CRM s'arrête. Depuis le 18/12/2026 (§ 4 quater), l'agent ne prépare plus qu'une relance (étape 2), et c'est le constat d'envoi de cette étape 2 qui ferme la séquence (une étape 3 restée d'une ancienne file la ferme aussi).
 - Écart connu (A4, non bloquant) : quand un compte est supprimé, ses brouillons sont effacés au
   passage suivant des agents (quotidien une fois activés, ou « Préparer maintenant »). D'ici là, ils
   restent visibles des seuls admins, et aucun envoi n'est possible : la validation revérifie le compte

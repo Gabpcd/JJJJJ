@@ -37,6 +37,7 @@ DECLARE
   v_rec record;
   v_id_pub uuid;
   v_contact_pub uuid;
+  v_id_relance uuid;
   v_mention_pa text;
   v_mention_hist text;
   v_prov jsonb := jsonb_build_object(
@@ -783,7 +784,7 @@ BEGIN
   END IF;
   -- Script : la phrase de commission unique (20261218090000), la possibilité de
   -- ne plus être rappelé, aucune comparaison avec un autre prestataire.
-  IF COALESCE(position('Une commission de 15 % HT, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais d''entrée.' IN v_corps), 0) = 0
+  IF COALESCE(position('15 % HT de commission sur le montant de la mission, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais d''entrée.' IN v_corps), 0) = 0
      OR COALESCE(position('publié dans les annuaires publics des établissements de santé (répertoire FINESS et Annuaire Santé)' IN v_corps), 0) = 0
      OR COALESCE(position('Jolene ne vous rappellera plus' IN v_corps), 0) = 0
      OR v_corps ~* '(intérim|agence)' THEN
@@ -1365,6 +1366,29 @@ BEGIN
          WHERE b.cible_type = 'CONTACT_CRM' AND b.cible_id = v_contact_pub::text) IS NOT FALSE THEN
     RAISE EXCEPTION 'Adresses publiques : la relance doit porter la mention et l''origine de l''annuaire — %', v_res;
   END IF;
+  -- Relance envoyée (20261218090000) : son constat ferme la séquence CRM. Plus de
+  -- relance programmée, plus de tâche « Rappeler » / « Relance », plus de brouillon.
+  SELECT b.id INTO v_id_relance FROM public.growth_brouillons b
+  WHERE b.cible_type = 'CONTACT_CRM' AND b.cible_id = v_contact_pub::text AND b.statut = 'BROUILLON';
+  PERFORM set_config('request.jwt.claim.sub', v_admin::text, true);
+  PERFORM set_config('request.jwt.claims', jsonb_build_object('sub', v_admin, 'role', 'authenticated')::text, true);
+  EXECUTE 'SET LOCAL ROLE authenticated';
+  PERFORM public.fn_admin_growth_brouillon_decider(v_id_relance, 'VALIDER');
+  v_res := public.fn_admin_growth_brouillon_decider(v_id_relance, 'MARQUER_ENVOYE');
+  EXECUTE 'RESET ROLE';
+  IF v_res->>'statut' IS DISTINCT FROM 'ENVOYE'
+     OR (SELECT sc.sequence_etape <> 2 OR sc.sequence_active OR sc.a_rappeler OR sc.prochaine_action_le IS NOT NULL
+         FROM public.sales_contacts sc WHERE sc.id = v_contact_pub) IS NOT FALSE
+     OR EXISTS (SELECT 1 FROM public.sales_taches WHERE contact_id = v_contact_pub AND statut IN ('A_FAIRE', 'EN_COURS')) THEN
+    RAISE EXCEPTION 'Séquence : le constat d''envoi de la relance doit fermer la séquence CRM — %', v_res;
+  END IF;
+  PERFORM public.fn_crm_generer_taches();
+  v_res := private.fn_growth_agent_prospection();
+  IF EXISTS (SELECT 1 FROM public.sales_taches WHERE contact_id = v_contact_pub AND statut IN ('A_FAIRE', 'EN_COURS'))
+     OR EXISTS (SELECT 1 FROM public.growth_brouillons b
+                WHERE b.cible_type = 'CONTACT_CRM' AND b.cible_id = v_contact_pub::text AND b.statut = 'BROUILLON') THEN
+    RAISE EXCEPTION 'Séquence : aucune tâche ni relance après l''étape 2 — %', v_res;
+  END IF;
 
   -- 13. Zones, textes, rotation et relance unique (20261218090000).
   -- 13.a Droits : les trois fonctions neuves restent fermées à anon et authenticated.
@@ -1382,7 +1406,7 @@ BEGIN
        IS DISTINCT FROM 'à Paris, dans les Hauts-de-Seine et dans le Morbihan'
      OR private.fn_growth_zones_libelle(ARRAY['75','13']) IS NOT NULL
      OR private.fn_growth_phrase_commission() IS DISTINCT FROM
-        'Une commission de 15 % HT, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais d''entrée. Vous ne payez que lorsque vous recrutez.'
+        '15 % HT de commission sur le montant de la mission, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais d''entrée. Vous ne payez que lorsque vous recrutez.'
      -- Chiffres BMO du baromètre : « au moins » et aucune part pour le Morbihan
      -- (valeur masquée), part pour Paris ; rien hors des treize départements.
      OR private.fn_growth_bmo_phrase('56', 'AS') IS DISTINCT FROM

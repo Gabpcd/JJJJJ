@@ -13,6 +13,22 @@ interface Brouillon {
   motif_rejet: string | null; cree_le: string; expire_le: string | null; valide_le: string | null; envoye_le: string | null;
 }
 
+// Textes de 20261218090000 (prospection_zones_et_textes), tels que les agents les écrivent.
+const COMMISSION = '15 % HT de commission sur le montant de la mission, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais d\'entrée. Vous ne payez que lorsque vous recrutez.';
+const MENTION_FINESS = 'Vos coordonnées professionnelles proviennent des annuaires publics des établissements de santé (répertoire FINESS et Annuaire Santé). Si vous ne souhaitez plus être contacté par Jolene, répondez simplement « STOP » à cet email : nous ne vous écrirons plus.';
+const EMAIL_EHPAD = [
+  'Bonjour,',
+  'Je suis Gabrielle, fondatrice de Jolene, une plateforme qui met en relation directe les établissements de santé et des soignants pour des vacations, des CDD courts et des remplacements.',
+  'Pour un EHPAD, cela permet de couvrir un arrêt, un week-end ou des congés avec des aides-soignants et des infirmiers.',
+  `Vous publiez le besoin, des soignants dont l'identité et les qualifications professionnelles sont contrôlées candidatent, et vous choisissez. ${COMMISSION}`,
+  'Jolene démarre et je cherche les premiers établissements avec qui travailler dans votre département. Si une absence se profile, répondez simplement à ce message : je publie la mission avec vous.',
+  'Bien cordialement,\nGabrielle\nFondatrice de Jolene\nhttps://jolene.app',
+  MENTION_FINESS,
+].join('\n\n');
+// Phrase du baromètre pour le 56 : total minimum, part non calculable (aucun pourcentage).
+const BMO_56 = 'Dans le département 56, les employeurs déclarent au moins 971 projets de recrutement d’aides-soignants en 2026 (Enquête BMO 2026, France Travail).';
+const BMO_75 = 'Dans le département 75, les employeurs déclarent 1\u202f104 projets de recrutement d’aides-soignants en 2026, dont 28 % jugés difficiles (Enquête BMO 2026, France Travail).';
+
 const base = { cible_id: null, score: null, motif_rejet: null, cree_le: '2026-11-08T05:50:00Z', expire_le: '2026-11-22T05:50:00Z', valide_le: null, envoye_le: null, lien: null, sequence_etape: null, profession: null, sujet: null } as const;
 
 function fixtures(): Brouillon[] {
@@ -21,9 +37,10 @@ function fixtures(): Brouillon[] {
       ...base, id: '99110000-0000-4000-8000-000000000001', agent: 'PROSPECTION_ETABLISSEMENT', canal: 'EMAIL',
       cible_type: 'PROSPECT_ETABLISSEMENT', cible_id: '560000001', destinataire_nom: 'EHPAD Les Tilleuls — recette',
       destinataire_email: 'contact@ehpad-tilleuls.example.invalid', departement: '56', sequence_etape: 1, score: 67,
-      sujet: 'Renforts soignants pour EHPAD Les Tilleuls — recette',
-      corps: 'Bonjour,\n\nJe suis Gabrielle, fondatrice de Jolene.\n\nVos coordonnées professionnelles proviennent des annuaires publics des établissements de santé (répertoire FINESS et Annuaire Santé). Si vous ne souhaitez plus être contacté par Jolene, répondez simplement « STOP » à cet email : nous ne vous écrirons plus.',
-      contexte: { type_etablissement: 'EHPAD', ville: 'Lorient', score: { signal_boamp_90j: 0 }, bmo_as: { difficulte_pct: 74, projets: 971, annee: 2026 } },
+      sujet: 'Vos remplacements de soignants',
+      corps: EMAIL_EHPAD,
+      contexte: { type_etablissement: 'EHPAD', ville: 'Lorient', score: { signal_boamp_90j: 0 }, texte: '20261218', tension_bmo: BMO_56,
+        bmo_as: { annee: 2026, projets: 971, partiel: true, difficulte_pct: null, source: 'Enquête BMO 2026, France Travail' } },
       statut: 'BROUILLON',
     },
     {
@@ -36,7 +53,7 @@ function fixtures(): Brouillon[] {
     {
       ...base, id: '99110000-0000-4000-8000-000000000003', agent: 'POST_SOCIAL', canal: 'FACEBOOK_GROUPE',
       cible_type: 'PUBLIC', departement: '75', profession: 'AS',
-      corps: 'Aides-soignants du 75 : inscrivez-vous gratuitement sur Jolene et soyez prévenu dès qu’un établissement proche de chez vous publie une mission.',
+      corps: `Aides-soignants du 75 : inscrivez-vous gratuitement sur Jolene pour être prévenu quand un établissement proche de chez vous publie une mission (vacation, CDD court, remplacement).\n\n${BMO_75}\n\nCréer son profil : https://jolene.app/devenir-soignant?utm_source=facebook&utm_medium=social&utm_campaign=agent-posts&utm_content=75-as-2026-s45`,
       contexte: { semaine: '2026-S45', groupes_suggeres: [{ nom: 'Aides-soignants Île-de-France — recette', url: 'https://www.facebook.com/groups/recette', membres: 12000 }] },
       statut: 'BROUILLON',
     },
@@ -45,10 +62,9 @@ function fixtures(): Brouillon[] {
 
 const SCRIPT_APPEL = [
   'Bonjour, Gabrielle, fondatrice de Jolene. Pourrais-je parler à la personne qui organise les remplacements de soignants ?',
-  'Jolene est une plateforme de mise en relation directe entre les établissements de santé et des soignants vérifiés, pour des missions et remplacements ponctuels.',
-  'Vous publiez votre besoin, des soignants vérifiés candidatent, et le contrat est signé en ligne.',
-  'Jolene facture à l\'établissement une commission de 15 % HT sur la base financière validée : honoraires HT pour une mission libérale ou rémunération brute contractuelle pour une mission salariée, majorations et indemnités incluses lorsqu’elles entrent dans cette base. Il n’y a ni abonnement ni frais d’entrée : vous ne payez que lorsque vous recrutez.',
-  'Nous démarrons dans votre secteur : je vous propose de publier votre première mission avec vous, au téléphone. Auriez-vous quinze minutes cette semaine ?',
+  'Jolene est une plateforme de mise en relation directe entre les établissements de santé et des soignants vérifiés, pour des missions et remplacements ponctuels. Vous publiez votre besoin, des soignants vérifiés candidatent, et le contrat est signé en ligne.',
+  COMMISSION,
+  'Jolene démarre et je cherche les premiers établissements avec qui travailler dans votre département. Auriez-vous une absence à venir que nous pourrions publier ensemble ?',
   'Je vous appelle au numéro de votre établissement, publié dans les annuaires publics des établissements de santé (répertoire FINESS et Annuaire Santé). Si vous préférez ne pas être rappelé, dites-le-moi : je le note et Jolene ne vous rappellera plus.',
 ].join('\n\n');
 
@@ -244,9 +260,13 @@ test('admin — agents de croissance : file, validation Gmail, constat d’envoi
   const cartes = page.getByTestId('brouillon-croissance');
   await expect(cartes).toHaveCount(3);
   const tilleuls = cartes.filter({ hasText: 'EHPAD Les Tilleuls — recette' });
-  await expect(tilleuls.getByText('Pourquoi : EHPAD · Lorient · dépt 56 · recrutement AS jugé difficile à 74 % (BMO)', { exact: true })).toBeVisible();
+  // Morbihan : la part des projets difficiles n'est pas calculable (baromètre) — aucun pourcentage affiché.
+  await expect(tilleuls.getByText('Pourquoi : EHPAD · Lorient · dépt 56', { exact: true })).toBeVisible();
+  await expect(tilleuls.getByText(/jugé difficile/)).toHaveCount(0);
   await expect(tilleuls.getByText('À valider', { exact: true })).toBeVisible();
-  await expect(tilleuls.getByText('Étape 1/3', { exact: true })).toBeVisible();
+  await expect(tilleuls.getByText('Étape 1/2', { exact: true })).toBeVisible();
+  await expect(tilleuls.getByLabel('Objet')).toHaveValue('Vos remplacements de soignants');
+  await expect(tilleuls.getByLabel('Message')).toHaveValue(EMAIL_EHPAD);
   await expect(tilleuls.getByRole('button', { name: 'Valider et ouvrir Gmail' })).toBeEnabled();
   await expect(tilleuls.getByLabel('Message')).toHaveValue(/\(répertoire FINESS et Annuaire Santé\)[\s\S]*« STOP »/);
   const post = cartes.filter({ hasText: 'Aides-soignants du 75' });
@@ -375,7 +395,7 @@ test('admin — zéro visible et liste d’appels : avertissement, fiche, appel 
   await expect(glycines.getByText('Téléphone : 01 00 00 10 01', { exact: true })).toBeVisible();
   await expect(glycines.getByText('Source du numéro : Annuaires publics des établissements de santé (répertoire FINESS et Annuaire Santé)', { exact: true })).toBeVisible();
   await expect(glycines.getByText('Pourquoi : EHPAD · Paris · dépt 75', { exact: true })).toBeVisible();
-  await expect(glycines.getByLabel('Script d’appel')).toHaveValue(/Jolene facture à l'établissement une commission de 15 % HT sur la base financière validée : honoraires HT pour une mission libérale ou rémunération brute contractuelle pour une mission salariée[\s\S]*Jolene ne vous rappellera plus\.$/);
+  await expect(glycines.getByLabel('Script d’appel')).toHaveValue(SCRIPT_APPEL);
   await expect(glycines.getByLabel('Objet')).toHaveCount(0);
   await expect(glycines.getByText(/Étape/)).toHaveCount(0);
   await expect(glycines.getByRole('link')).toHaveCount(0);

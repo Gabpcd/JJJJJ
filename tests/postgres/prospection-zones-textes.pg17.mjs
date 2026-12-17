@@ -10,13 +10,14 @@
 //      porte « sans passer par une agence » et « Nous démarrons dans votre secteur » ;
 //   2. préflight : corps inattendu, refus avant toute écriture ;
 //   3. migration : zones, quota et file posés ; brouillons à l'ancien texte (emails d'étape 1, fiches d'appel,
-//      publications) expirés avec leur motif et leur clé libérée ; brouillon validé, envoyé, rejeté, relance et
-//      réactivation intacts ; aucune ligne supprimée ; valeur de configuration changée à la main laissée telle quelle ;
+//      publications) expirés avec leur motif et leur clé libérée ; brouillon validé, envoyé, rejeté, retouché à la
+//      main, relance et réactivation intacts ; aucune ligne supprimée ; valeur de configuration changée à la main laissée telle quelle ;
 //   4. agent email après : uniquement les zones ciblées, adresses ouvertes (ni MSSanté ni Apicrypt), ni opposé, ni
 //      déjà contacté, ni déjà au CRM, ni déjà inscrit, ni STOP, ni type hors cible ; les jamais proposés d'abord ;
 //      quota du jour intact malgré les expirations du lot ; file plafonnée ; idempotence ; textes exacts ;
 //   5. relance : une seule (étape 2), pas avant 7 jours, ni après une réponse, ni après une opposition ; jamais
-//      d'étape 3 ;
+//      d'étape 3 ; le constat d'envoi de l'étape 2 ferme la séquence CRM (contre-épreuve sur le décideur d'avant :
+//      séquence active, tâche « Rappeler » ouverte) : aucune tâche ni relance ensuite ;
 //   6. liste d'appels et publications : script et texte attendus, zones lues dans la configuration, quota de la
 //      semaine intact ; aucun envoi (aucun brouillon ENVOYE ni activité CRM créés par les agents).
 //
@@ -58,7 +59,8 @@ function racineSansMigration() {
 
 export const MENTION = 'Vos coordonnées professionnelles proviennent des annuaires publics des établissements de santé (répertoire FINESS et Annuaire Santé). Si vous ne souhaitez plus être contacté par Jolene, répondez simplement « STOP » à cet email : nous ne vous écrirons plus.';
 export const SIGNATURE = 'Gabrielle\nFondatrice de Jolene\nhttps://jolene.app';
-export const COMMISSION = 'Une commission de 15 % HT, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais d\'entrée. Vous ne payez que lorsque vous recrutez.';
+/** Réponse de la FAQ de /recruter-soignants (src/lib/seo-contenu/recruter-soignants.ts), mot pour mot. */
+export const COMMISSION = '15 % HT de commission sur le montant de la mission, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais d\'entrée. Vous ne payez que lorsque vous recrutez.';
 /** Phrases du baromètre (src/lib/seo-routes.ts, phraseBmo) pour deux départements : total minimum sans part, part calculable. */
 export const BMO_56 = 'Dans le département 56, les employeurs déclarent au moins 971 projets de recrutement d’aides-soignants en 2026 (Enquête BMO 2026, France Travail).';
 export const BMO_75 = 'Dans le département 75, les employeurs déclarent 1\u202f104 projets de recrutement d’aides-soignants en 2026, dont 28 % jugés difficiles (Enquête BMO 2026, France Travail).';
@@ -73,16 +75,16 @@ export const EMAIL_EHPAD = [
   `Bien cordialement,\n${SIGNATURE}`,
   MENTION,
 ].join('\n\n');
-export const EMAIL_ECOLE = nom => [
+export const EMAIL_ECOLE = [
   'Bonjour,',
   'Je suis Gabrielle, fondatrice de Jolene, une plateforme qui met en relation des soignants et des établissements de santé pour des vacations, des CDD courts et des remplacements. L\'inscription est gratuite pour les soignants.',
-  `Jolene démarre et j'aimerais la faire connaître aux jeunes diplômés de ${nom}. Accepteriez-vous un échange de quinze minutes pour voir comment la présenter à vos promotions ? Il suffit de répondre à ce message.`,
+  'Jolene démarre et j\'aimerais la faire connaître aux jeunes diplômés de votre établissement. Accepteriez-vous un échange de quinze minutes pour voir comment la présenter à vos promotions ? Il suffit de répondre à ce message.',
   `Bien cordialement,\n${SIGNATURE}`,
   MENTION,
 ].join('\n\n');
 export const RELANCE = [
   'Bonjour,',
-  'Je me permets de revenir vers vous au sujet de Jolene, la plateforme de remplacements soignants dont je vous ai parlé par email. Si une absence se profile, répondez simplement à ce message : je publie la mission avec vous.',
+  'Je me permets de revenir vers vous au sujet de Jolene, la plateforme de remplacements soignants dont je vous ai parlé. Si une absence se profile, répondez simplement à ce message : je publie la mission avec vous.',
   `Bien cordialement,\n${SIGNATURE}`,
   MENTION,
 ].join('\n\n');
@@ -162,7 +164,11 @@ VALUES
   ('PROSPECTION_ETABLISSEMENT', 'EMAIL', 'PROSPECT_ETABLISSEMENT', 'BZ0000904', 'c@banc-file.test', '56', 1, 'envoyé', '{}', 'ENVOYE', now(), now(), NULL, 'banc:file:envoye', now() - interval '1 day', now() + interval '10 days'),
   ('PROSPECTION_ETABLISSEMENT', 'EMAIL', 'PROSPECT_ETABLISSEMENT', 'BZ0000905', 'd@banc-file.test', '92', 1, 'rejeté', '{}', 'REJETE', NULL, NULL, 'Rejeté par l''admin', 'banc:file:rejete', now() - interval '1 day', now() + interval '10 days'),
   ('PROSPECTION_ETABLISSEMENT', 'EMAIL', 'CONTACT_CRM', 'b2000000-0000-4000-8000-000000000999', 'e@banc-file.test', '92', 2, 'relance', '{}', 'BROUILLON', NULL, NULL, NULL, 'banc:file:relance', now() - interval '1 day', now() + interval '5 days'),
-  ('REACTIVATION', 'EMAIL', 'SOIGNANT', 'b2000000-0000-4000-8000-000000000998', 'f@banc-file.test', NULL, NULL, 'réactivation', '{}', 'BROUILLON', NULL, NULL, NULL, 'banc:file:reactivation', now() - interval '1 day', now() + interval '5 days');`;
+  ('REACTIVATION', 'EMAIL', 'SOIGNANT', 'b2000000-0000-4000-8000-000000000998', 'f@banc-file.test', NULL, NULL, 'réactivation', '{}', 'BROUILLON', NULL, NULL, NULL, 'banc:file:reactivation', now() - interval '1 day', now() + interval '5 days'),
+  ('PROSPECTION_ETABLISSEMENT', 'EMAIL', 'PROSPECT_ETABLISSEMENT', 'BZ0000906', 'g@banc-file.test', '75', 1, 'texte retouché à la main', '{}', 'BROUILLON', NULL, NULL, NULL, 'banc:file:modifie', now() - interval '1 day', now() + interval '10 days');
+-- Créés par un agent : maj_le = cree_le ; le brouillon « modifie » a été retouché depuis l'écran (MODIFIER) ce matin.
+UPDATE public.growth_brouillons SET maj_le = cree_le WHERE idempotence_key LIKE 'banc:file:%';
+UPDATE public.growth_brouillons SET maj_le = now() - interval '2 hours' WHERE idempotence_key = 'banc:file:modifie';`;
 
 const ranger = (cle, sql) => `INSERT INTO banc_resultat VALUES (${q(cle)}, (${sql})::text);`;
 const LIRE = 'SELECT jsonb_object_agg(cle, valeur) AS r FROM banc_resultat;';
@@ -212,6 +218,11 @@ ${LIRE}`);
 CREATE OR REPLACE FUNCTION private.fn_growth_agent_posts() RETURNS jsonb LANGUAGE plpgsql SET search_path TO '' AS $banc$ BEGIN RETURN NULL; END $banc$;
 ${migration}`, /PROSPECTION_ZONES_SOURCE_AVANT_DIVERGENTE : private\.fn_growth_agent_posts\(\)/);
 
+    // Décideur des brouillons (SECURITY DEFINER) : droits LIVE vérifiés, une ouverture à anon arrête la migration.
+    await refuse(`BEGIN;
+GRANT EXECUTE ON FUNCTION public.fn_admin_growth_brouillon_decider(uuid, text, text, text, text) TO anon;
+${migration}`, /PROSPECTION_ZONES_ACL_DIVERGENTE/);
+
     // 3. Migration sur une file existante.
     const apres = await un(`BEGIN;
 ${FIXTURES}
@@ -245,9 +256,9 @@ ${LIRE}`);
     assert.equal(apres.lignes_apres, apres.lignes_avant, 'aucune ligne supprimée');
     assert.equal(apres.config, 'agents_departements_cibles=75,77,78,91,92,93,94,95,22,29,35,56,44;agents_prospection_file_max=150;agents_prospection_quota_jour=40;automatisations_marketing_actives=false');
     assert.equal(apres.expires, [
-      'appel:EXPIRE:true:true', 'email:EXPIRE:true:true', 'envoye:ENVOYE:null:false', 'post:EXPIRE:true:true',
-      'reactivation:BROUILLON:null:false', 'rejete:REJETE:false:false', 'relance:BROUILLON:null:false', 'valide:VALIDE:null:false',
-    ].join(','), 'seuls les brouillons jamais validés des trois agents (étape 1) expirent');
+      'appel:EXPIRE:true:true', 'email:EXPIRE:true:true', 'envoye:ENVOYE:null:false', 'modifie:BROUILLON:null:false',
+      'post:EXPIRE:true:true', 'reactivation:BROUILLON:null:false', 'rejete:REJETE:false:false', 'relance:BROUILLON:null:false', 'valide:VALIDE:null:false',
+    ].join(','), 'seuls les brouillons jamais validés ni retouchés des trois agents (étape 1) expirent');
 
     const prospection = JSON.parse(apres.prospection);
     // Quota du jour intact (40) : les expirations du lot ne le consomment pas ; la file a de la place.
@@ -265,7 +276,8 @@ ${LIRE}`);
     assert.equal(apres.email_ehpad, EMAIL_EHPAD);
     assert.equal(apres.sujet_ehpad, 'Vos remplacements de soignants');
     assert.match(apres.lien_ehpad, /utm_campaign=agent-prospection/);
-    assert.equal(apres.email_ecole, EMAIL_ECOLE('Institut Banc Morbihan'));
+    assert.equal(apres.email_ecole, EMAIL_ECOLE);
+    assert.doesNotMatch(apres.email_ecole, /Institut Banc/, 'aucun nom d\'établissement dans le corps');
     assert.equal(apres.sujet_ecole, 'Missions pour vos jeunes diplômés');
     // Idempotence.
     const second = JSON.parse(apres.second);
@@ -280,7 +292,7 @@ ${LIRE}`);
     assert.equal(apres.script, SCRIPT_APPEL);
     // Publications : zones lues dans la configuration, une seule phrase de commission, aucune comparaison.
     assert.match(apres.linkedin, /Jolene démarre en Île-de-France, en Bretagne et en Loire-Atlantique\./);
-    assert.doesNotMatch(apres.linkedin, /agence|intérim|Morbihan|montant de la mission/);
+    assert.doesNotMatch(apres.linkedin, /agence|intérim|Morbihan/);
     if (apres.linkedin.includes('combien')) assert.ok(apres.linkedin.includes(COMMISSION));
     assert.equal(apres.facebook, '26:0', 'treize départements, deux professions, aucun délai promis');
     // BMO : la phrase du baromètre, « au moins » et sans part pour le 56, part pour le 75 ; infirmiers jamais chiffrés.
@@ -330,6 +342,48 @@ ${LIRE}`);
     assert.equal(relance.sujet, 'Vos remplacements de soignants (relance)');
     assert.equal(relance.relances2, '01:2,05:2', 'au-delà de 7 jours, la relance est préparée');
 
+    // 5 bis. Constat d'envoi de la relance (étape 2) : la séquence CRM se ferme, plus de tâche ni de relance.
+    const ADMIN = 'b2000000-0000-4000-8000-0000000000a1';
+    const CONTACT_SEQ = 'b2000000-0000-4000-8000-000000000201';
+    const sequence = `
+INSERT INTO auth.users (id, instance_id, email, role, aud, raw_app_meta_data, email_confirmed_at)
+VALUES ('${ADMIN}', '00000000-0000-0000-0000-000000000000', 'banc-prospection-admin@example.invalid', 'authenticated', 'authenticated', '{"role":"ADMIN_PLATEFORME"}', now());
+INSERT INTO public.equipe_admin (user_id, nom, prenom, email, actif, acces_groupes)
+VALUES ('${ADMIN}', 'Banc', 'Admin', 'banc-prospection-admin@example.invalid', true, ARRAY[
+  'Dashboard', 'Utilisateurs', 'Missions', 'Litiges & contrats', 'Finances', 'Messagerie', 'Conformité & Technique', 'Fondateur']::text[]);
+INSERT INTO public.sales_contacts (id, type, nom, email, finess, departement, type_etab, statut, sequence_active, prochaine_action_le, derniere_action_type, sequence_etape, reponse, ne_plus_contacter)
+VALUES ('${CONTACT_SEQ}', 'ETABLISSEMENT', 'Banc séquence', 'sequence@banc-relance.test', 'BZ0000S01', '75', 'EHPAD', 'CONTACTE', true, now() - interval '1 day', 'EMAIL_ENVOYE', 1, 'EN_ATTENTE', false);
+INSERT INTO public.growth_brouillons (agent, canal, cible_type, cible_id, destinataire_email, sequence_etape, sujet, corps, statut, valide_le, envoye_le, idempotence_key)
+VALUES ('PROSPECTION_ETABLISSEMENT', 'EMAIL', 'PROSPECT_ETABLISSEMENT', 'BZ0000S01', 'sequence@banc-relance.test', 1, 'Étape 1', 'Étape 1', 'ENVOYE', now() - interval '9 days', now() - interval '8 days', 'banc:sequence:etape1'),
+       ('PROSPECTION_ETABLISSEMENT', 'EMAIL', 'CONTACT_CRM', '${CONTACT_SEQ}', 'sequence@banc-relance.test', 2, 'Relance', 'Relance', 'VALIDE', now(), NULL, 'banc:sequence:etape2');
+SELECT set_config('request.jwt.claim.sub', '${ADMIN}', true), set_config('request.jwt.claims', '{"sub":"${ADMIN}","role":"authenticated"}', true);
+${ranger('decision', "SELECT public.fn_admin_growth_brouillon_decider((SELECT id FROM public.growth_brouillons WHERE idempotence_key = 'banc:sequence:etape2'), 'MARQUER_ENVOYE')->>'statut'")}
+${ranger('contact', `SELECT sequence_etape || ':' || sequence_active || ':' || a_rappeler || ':' || (prochaine_action_le IS NULL) FROM public.sales_contacts WHERE id = '${CONTACT_SEQ}'`)}
+${ranger('ouvertes', `SELECT count(*) FROM public.sales_taches WHERE contact_id = '${CONTACT_SEQ}' AND statut IN ('A_FAIRE', 'EN_COURS')`)}
+UPDATE public.sales_contacts SET prochaine_action_le = COALESCE(prochaine_action_le, now()) - interval '30 days' WHERE id = '${CONTACT_SEQ}';
+${ranger('generees', `SELECT (public.fn_crm_generer_taches()->>'taches_creees') || ':' || (SELECT count(*) FROM public.sales_taches WHERE contact_id = '${CONTACT_SEQ}' AND statut IN ('A_FAIRE', 'EN_COURS'))`)}
+SELECT set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claims', '', true);
+${ranger('agent', 'private.fn_growth_agent_prospection()')}
+${ranger('relances', `SELECT count(*) FROM public.growth_brouillons WHERE cible_type = 'CONTACT_CRM' AND cible_id = '${CONTACT_SEQ}' AND statut = 'BROUILLON'`)}
+${LIRE}`;
+    // Contre-épreuve sur le décideur d'avant : la séquence reste active et une tâche « Rappeler » reste ouverte.
+    const sequenceAvant = await un(`BEGIN;
+${FIXTURES}
+${sequence}`);
+    assert.equal(sequenceAvant.decision, 'ENVOYE');
+    assert.equal(sequenceAvant.contact, '2:true:true:false', 'défaut non reproduit : séquence encore active après l\'étape 2');
+    assert.equal(sequenceAvant.ouvertes, '1');
+    const sequenceApres = await un(`BEGIN;
+${FIXTURES}
+${migration}
+${sequence}`);
+    assert.equal(sequenceApres.decision, 'ENVOYE');
+    assert.equal(sequenceApres.contact, '2:false:false:true', 'séquence fermée au constat de l\'étape 2');
+    assert.equal(sequenceApres.ouvertes, '0', 'tâche « Rappeler » annulée');
+    assert.equal(sequenceApres.generees, '0:0', 'aucune nouvelle tâche, même échéance dépassée');
+    assert.equal(JSON.parse(sequenceApres.agent).relances, 0);
+    assert.equal(sequenceApres.relances, '0', 'aucune nouvelle relance après l\'étape 2');
+
     // 6. Valeur changée à la main depuis l'écran : laissée telle quelle, le reste posé.
     const manuel = await un(`BEGIN;
 ${FIXTURES}
@@ -362,7 +416,7 @@ ${LIRE}`);
 ${FIXTURES}
 ${migration}
 ${migration}`, /PROSPECTION_ZONES_SOURCE_AVANT_DIVERGENTE/);
-    console.log('Banc prospection : rotation reproduite, préflight refusé, migration, six premiers contacts attendus, relance unique, zones, aucun envoi.');
+    console.log('Banc prospection : rotation reproduite, préflight refusé, migration, six premiers contacts attendus, relance unique, séquence fermée après l\'étape 2, zones, aucun envoi.');
   } finally {
     avant.nettoyer();
     await m.fermer?.();

@@ -2,11 +2,13 @@
 // Ne remplace ni le banc PostgreSQL (tests/postgres/prospection-zones-textes.pg17.mjs, exécution réelle) ni la suite
 // SQL du staging (tests/security/agents-croissance-brouillons.test.sql) ; verrouille ce qu'ils ne voient pas :
 //   * les empreintes du préflight sont celles des derniers corps du dépôt (relus égaux en production le 17/12/2026) ;
-//   * les anciennes phrases (agence, « Nous démarrons dans votre secteur », délai promis, montant de la mission) ont
-//     quitté les corps, et aucune n'y revient ;
-//   * la phrase de commission reprend mot pour mot les deux réponses publiées sur le site, et le contrat de service
-//     comme les CGV calculent la commission sur la même base ;
-//   * aucun envoi, aucun SECURITY DEFINER, aucun GRANT, aucune suppression ; brouillons expirés, jamais effacés ;
+//   * les anciennes phrases (agence, « Nous démarrons dans votre secteur », délai promis) ont quitté les corps, et
+//     aucune n'y revient ; aucun nom d'établissement dans l'email aux écoles ;
+//   * la phrase de commission est la réponse de la FAQ publiée sur /recruter-soignants, comparée à la source du site ;
+//   * le décideur des brouillons (SECURITY DEFINER) est le corps LIVE à un seul écart près (séquence fermée dès la
+//     relance), droits et inventaire rejoués ;
+//   * aucun envoi, aucun autre SECURITY DEFINER ni GRANT, aucune suppression hors du décideur ; brouillons expirés,
+//     jamais effacés, sauf ceux retouchés à la main, gardés ;
 //   * câblage CI du banc et de ce contrôle.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -53,6 +55,23 @@ const REDEFINIES = [
   ['private.fn_growth_script_appel', 'private.fn_growth_script_appel(text)', 'i'],
   ['private.fn_growth_agent_posts', 'private.fn_growth_agent_posts()', 'v'],
 ];
+const DECIDEUR = 'public.fn_admin_growth_brouillon_decider';
+const SIGNATURE_DECIDEUR = 'public.fn_admin_growth_brouillon_decider(uuid, text, text, text, text)';
+// Seul écart admis avec le corps LIVE : la séquence CRM se ferme dès la relance (étape 2), plus seulement à l'étape 3.
+const ECART_DECIDEUR = [
+  `      -- L'étape 3 annonce « je ne vous relancerai plus » : le CRM ne doit plus
+      -- programmer de relance ni garder de tâche ouverte.
+      IF v_b.sequence_etape = 3 THEN`,
+  `      -- La séquence s'arrête à la relance unique (étape 2 depuis le 18/12/2026 ;
+      -- étape 3 pour une ancienne file) : le CRM ne doit plus programmer de
+      -- relance ni garder de tâche ouverte.
+      IF v_b.sequence_etape >= 2 THEN`,
+];
+/** Code hors du corps du décideur (corps LIVE repris tel quel, qui contient sa propre suppression de brouillon). */
+const codeHorsDecideur = (() => {
+  const d = derniereDefinition(migration, DECIDEUR);
+  return sansCommentaires(migration.replace(d.corps, ''));
+})();
 const NEUVES = [
   ['private.fn_growth_motif_texte_remplace', 'private.fn_growth_motif_texte_remplace()'],
   ['private.fn_growth_phrase_commission', 'private.fn_growth_phrase_commission()'],
@@ -84,7 +103,7 @@ test('préflight : empreintes = derniers corps du dépôt, attributs et volatili
 });
 
 test('nouveaux corps : anciennes phrases retirées, aucune promesse ni comparaison', () => {
-  const INTERDIT = /(agence|intérim|interim|Nous démarrons dans votre secteur|en 2 minutes|en quelques minutes|montant de la mission|marge d)/i;
+  const INTERDIT = /(agence|intérim|interim|Nous démarrons dans votre secteur|en 2 minutes|en quelques minutes|marge d)/i;
   const ANCIENNES = ['sans passer par une agence', 'Nous démarrons dans votre secteur', 'Pas de marge d', 'en 2 minutes'];
   const avantTous = REDEFINIES.map(([nom]) => corpsAvant(nom).corps).join('\n');
   for (const phrase of ANCIENNES) assert.ok(avantTous.includes(phrase), `constat : « ${phrase} » absente des corps d'avant`);
@@ -99,17 +118,19 @@ test('nouveaux corps : anciennes phrases retirées, aucune promesse ni comparais
   }
 });
 
-test('phrase de commission : fragments publiés sur /recruter-soignants, sans détailler l\'assiette', () => {
+test('phrase de commission : réponse de la FAQ de /recruter-soignants, mot pour mot', () => {
   const corps = derniereDefinition(migration, 'private.fn_growth_phrase_commission').corps;
   const phrase = /'((?:[^']|'')+)'/.exec(corps)[1].replaceAll("''", "'");
-  assert.equal(phrase, 'Une commission de 15 % HT, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais d\'entrée. Vous ne payez que lorsque vous recrutez.');
-  // Deux fragments publiés mot pour mot (docs/COMMISSION_ASSIETTE_ECART.md : l'assiette n'est pas détaillée ici).
-  assert.ok(read('src/pages/RecruterSoignants.tsx').includes('Une commission de 15 % HT, soit 18 % TTC avec la TVA de 20 %, '));
-  assert.ok(read('src/lib/seo-contenu/recruter-soignants.ts').includes("sans abonnement ni frais d'entrée. Vous ne payez que lorsque vous recrutez."));
-  assert.doesNotMatch(phrase, /base|montant|honoraires|rémunération|majoration/i, 'assiette non détaillée');
-  // Une seule source : le script d'appel, l'email et la publication « combien ça coûte » l'appellent.
+  // Source du site : réponse à « Combien coûte le service ? » (FAQ_RECRUTER_SOIGNANTS).
+  const faq = /\{ q: "Combien coûte le service \?", r: "([^"]+)" \}/.exec(read('src/lib/seo-contenu/recruter-soignants.ts'));
+  assert.ok(faq, 'réponse de la FAQ introuvable dans src/lib/seo-contenu/recruter-soignants.ts');
+  assert.equal(phrase, faq[1], 'phrase de commission ≠ réponse publiée par la FAQ');
+  assert.equal(phrase, '15 % HT de commission sur le montant de la mission, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais d\'entrée. Vous ne payez que lorsque vous recrutez.');
+  // Une seule source : le script d'appel, l'email et la publication « combien ça coûte » l'appellent, sans la recopier.
   for (const nom of ['private.fn_growth_script_appel', 'private.fn_growth_agent_prospection', 'private.fn_growth_agent_posts']) {
-    assert.match(derniereDefinition(migration, nom).corps, /private\.fn_growth_phrase_commission\(\)/, `${nom} : phrase recopiée`);
+    const c = derniereDefinition(migration, nom).corps;
+    assert.match(c, /private\.fn_growth_phrase_commission\(\)/, `${nom} : phrase non appelée`);
+    assert.doesNotMatch(sansCommentaires(c), /15 % HT|18 % TTC/, `${nom} : commission recopiée`);
   }
 });
 
@@ -139,6 +160,11 @@ test('emails : un seul appel à l\'action, mention d\'opposition en dernier, lie
   const p = sansCommentaires(derniereDefinition(migration, 'private.fn_growth_agent_prospection').corps);
   assert.equal((p.match(/répondez simplement à ce message : je publie la mission avec vous/g) ?? []).length, 2, 'premier contact et relance');
   assert.equal((p.match(/Il suffit de répondre à ce message/g) ?? []).length, 1, 'école');
+  // École : aucun nom d'établissement dans le corps ; relance : « dont je vous ai parlé. », sans canal.
+  assert.ok(p.includes("aux jeunes diplômés de votre établissement. Accepteriez-vous"));
+  assert.doesNotMatch(p, /format\('Jolene démarre|jeunes diplômés de %s/);
+  assert.ok(p.includes('la plateforme de remplacements soignants dont je vous ai parlé. Si une absence se profile'));
+  assert.doesNotMatch(p, /parlé par email/);
   assert.doesNotMatch(p, /v_lien\s*\|\|\s*E'\\n/, 'le lien reste dans la colonne lien');
   // Relance unique : étape 1 constatée envoyée depuis au moins 7 jours, jamais d'étape 3.
   assert.match(p, /sc\.sequence_etape = 1/);
@@ -155,16 +181,38 @@ test('données : zones, quota et file posés sans écraser un réglage manuel ; 
   assert.match(migration, /\('agents_prospection_file_max', '60', '150'\)/);
   assert.match(code, /PROSPECTION_ZONES_CONFIG_LAISSEE/);
   assert.doesNotMatch(code, /automatisations_marketing_actives'\s*,\s*'true'|SET valeur = 'true'/);
-  assert.doesNotMatch(code, /\bDELETE\b|\bTRUNCATE\b|\bDROP\b/i);
-  const updates = [...code.matchAll(/\bUPDATE\s+([a-z_.]+)/gi)].map(m => m[1]);
+  assert.doesNotMatch(codeHorsDecideur, /\bDELETE\b|\bTRUNCATE\b|\bDROP\b/i);
+  // (Hors l'inventaire du décideur, réaligné par INSERT … ON CONFLICT DO UPDATE.)
+  const updates = [...codeHorsDecideur.matchAll(/\bUPDATE\s+((?:public|private)\.[a-z_]+)/gi)].map(m => m[1]);
   assert.deepEqual([...new Set(updates)].sort(), ['public.growth_brouillons', 'public.growth_config']);
   assert.match(code, /SET statut = 'EXPIRE'/);
   assert.match(code, /idempotence_key = b\.idempotence_key \|\| ':expire:' \|\| b\.id/);
-  assert.doesNotMatch(code, /\bGRANT\b/);
+  // Brouillon retouché à la main (MODIFIER : maj_le > cree_le) : gardé, à l'expiration comme à la post-condition.
+  assert.equal((code.match(/AND b\.maj_le <= b\.cree_le/g) ?? []).length, 2);
+  // Seul GRANT : les droits d'origine du décideur, rejoués.
+  assert.deepEqual([...code.matchAll(/\bGRANT\b[^;]*;/g)].map(m => m[0]),
+    [`GRANT EXECUTE ON FUNCTION ${SIGNATURE_DECIDEUR} TO authenticated, service_role;`]);
   assert.doesNotMatch(code, /net\.http_|cron\.schedule/);
   for (const [, signature] of [...REDEFINIES, ...NEUVES]) {
     assert.ok(code.includes(`REVOKE ALL ON FUNCTION ${signature} FROM PUBLIC, anon, authenticated;`), `${signature} : REVOKE absent`);
   }
+});
+
+test('décideur : corps LIVE à un écart près, attributs, droits et inventaire rejoués', () => {
+  const avant = corpsAvant(DECIDEUR);
+  assert.equal(avant.fichier, '20261124123500_prospection_zero_visible_liste_appels.sql');
+  assert.equal(md5(avant.corps), 'db09549ce03961bae2e18a89dad6a12b', 'corps du dépôt ≠ corps LIVE relu le 17/12/2026');
+  assert.ok(code.includes("pg_catalog.md5(p.prosrc) <> 'db09549ce03961bae2e18a89dad6a12b'"), 'préflight du décideur absent');
+  assert.match(code, /PROSPECTION_ZONES_ACL_DIVERGENTE/);
+  const d = derniereDefinition(migration, DECIDEUR);
+  assert.equal(migration.indexOf(`CREATE OR REPLACE FUNCTION ${DECIDEUR}(`), migration.lastIndexOf(`CREATE OR REPLACE FUNCTION ${DECIDEUR}(`));
+  assert.equal(d.entete, avant.entete, 'en-tête modifié (SECURITY DEFINER, search_path, signature)');
+  assert.match(d.entete, /SECURITY DEFINER\s+SET search_path TO ''/);
+  assert.equal(avant.corps.split(ECART_DECIDEUR[0]).length, 2, 'écart introuvable dans le corps LIVE');
+  assert.equal(d.corps, avant.corps.replace(ECART_DECIDEUR[0], ECART_DECIDEUR[1]), 'autre différence que la fermeture dès l\'étape 2');
+  assert.ok(code.includes(`REVOKE ALL ON FUNCTION ${SIGNATURE_DECIDEUR} FROM PUBLIC, anon;`));
+  assert.match(code, /INSERT INTO private\.security_definer_inventory \(signature, categorie, definition_md5, justification, recense_le\)\s+SELECT 'fn_admin_growth_brouillon_decider\(uuid,text,text,text,text\)', 'ADMIN_EST_ADMIN_VALIDE', pg_catalog\.md5\(p\.prosrc\)/);
+  assert.match(code, /i\.definition_md5 = pg_catalog\.md5\(f\.prosrc\)/, 'post-condition d\'inventaire absente');
 });
 
 test('câblage CI : banc PostgreSQL 17 dédié et ce contrôle', () => {

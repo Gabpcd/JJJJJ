@@ -24,10 +24,9 @@
 --      seul appel à l'action (répondre à l'email, ou écrire à la fondatrice),
 --      aucune promesse de délai ni de volume, aucune comparaison avec un autre
 --      type de prestataire. La commission est décrite par UNE phrase, la même
---      partout (private.fn_growth_phrase_commission), faite de deux fragments
---      publiés mot pour mot sur /recruter-soignants (src/pages/RecruterSoignants.tsx
---      et sa FAQ, src/lib/seo-contenu/recruter-soignants.ts), sans détailler
---      l'assiette (écart décrit dans docs/COMMISSION_ASSIETTE_ECART.md).
+--      partout (private.fn_growth_phrase_commission) : la réponse publiée mot
+--      pour mot par la FAQ de /recruter-soignants
+--      (src/lib/seo-contenu/recruter-soignants.ts, « Combien coûte le service ? »).
 --      Chiffres BMO : ceux que publie le baromètre du site, jamais la valeur
 --      brute de acquisition_territoires (private.fn_growth_bmo_publie, § 1 bis).
 --      « Nous démarrons dans votre secteur » devient « Jolene démarre et je
@@ -38,19 +37,27 @@
 --      de s'opposer (private.fn_growth_mention_opposition, inchangée, en dernier
 --      paragraphe), mêmes contrôles cible par cible.
 --   4. Relance : une seule (étape 2), au plus tôt 7 jours après l'envoi constaté
---      de l'étape 1, sans réponse ni opposition. L'étape 3 n'est plus préparée.
+--      de l'étape 1, sans réponse ni opposition. L'étape 3 n'est plus préparée :
+--      le constat d'envoi de l'étape 2 ferme donc la séquence CRM (plus de
+--      relance programmée ni de tâche « Rappeler » / « Relance » ouverte), comme
+--      le faisait celui de l'étape 3 (public.fn_admin_growth_brouillon_decider,
+--      seul changement de son corps). Réponse et opposition inchangées.
 --   5. Les brouillons en file (jamais validés) gardent l'ancien texte : ils
 --      expirent ici avec un motif dédié et leur clé est libérée, comme à
 --      l'expiration ordinaire ; ces expirations ne consomment ni le quota du
---      jour (email) ni celui de la semaine (appels). Aucune suppression.
+--      jour (email) ni celui de la semaine (appels). Aucune suppression. Un
+--      brouillon modifié à la main (maj_le > cree_le), même non validé, est
+--      gardé tel quel : le texte retouché par la fondatrice n'est pas perdu.
 --
--- Garde-fous 9.0 n°2 : les quatre corps redéfinis sont ceux de la production
+-- Garde-fous 9.0 n°2 : les cinq corps redéfinis sont ceux de la production
 -- (md5(prosrc) relus le 17/12/2026, identiques aux derniers fichiers du dépôt :
 -- fn_growth_agent_prospection et fn_growth_agent_appels de 20261124170000,
--- fn_growth_script_appel de 20261124123500, fn_growth_agent_posts de
--- 20261120150000). Préflight fail-closed ci-dessous.
--- Toutes les fonctions restent SECURITY INVOKER dans le schéma private, sans
--- droit pour anon ni authenticated. Aucun envoi, aucun cron, aucune activation
+-- fn_growth_script_appel et public.fn_admin_growth_brouillon_decider de
+-- 20261124123500, fn_growth_agent_posts de 20261120150000). Préflight
+-- fail-closed ci-dessous, ACL du décideur comprises.
+-- Les fonctions private restent SECURITY INVOKER, sans droit pour anon ni
+-- authenticated ; le décideur garde SECURITY DEFINER, search_path vide, ses
+-- droits (authenticated et service_role, jamais anon) et son inventaire. Aucun envoi, aucun cron, aucune activation
 -- de automatisations_marketing_actives.
 -- Aucun BEGIN/COMMIT : la CLI ou le banc appelant possède la transaction.
 SET LOCAL lock_timeout = '5s';
@@ -82,6 +89,26 @@ BEGIN
         p.signature, COALESCE(pg_catalog.md5(p.prosrc), 'fonction absente'), p.prosecdef, p.provolatile, p.empreinte;
     END IF;
   END LOOP;
+
+  -- Décideur (SECURITY DEFINER) : corps, attributs et droits LIVE.
+  SELECT f.prosrc, f.prosecdef, f.provolatile, f.proconfig INTO p
+  FROM pg_catalog.pg_proc f
+  WHERE f.oid = pg_catalog.to_regprocedure('public.fn_admin_growth_brouillon_decider(uuid,text,text,text,text)');
+  IF p.prosrc IS NULL
+    OR pg_catalog.md5(p.prosrc) <> 'db09549ce03961bae2e18a89dad6a12b'
+    OR p.prosecdef IS DISTINCT FROM true
+    OR p.provolatile::text <> 'v'
+    OR p.proconfig IS DISTINCT FROM ARRAY['search_path=""']::text[]
+  THEN
+    RAISE EXCEPTION 'PROSPECTION_ZONES_SOURCE_AVANT_DIVERGENTE : public.fn_admin_growth_brouillon_decider en base (md5 %, prosecdef %) ne correspond plus au corps du dépôt (md5 db09549ce03961bae2e18a89dad6a12b). Redéfinition refusée : repartir de la définition LIVE (CLAUDE.md, garde-fous 9.0 n°2).',
+      COALESCE(pg_catalog.md5(p.prosrc), 'fonction absente'), p.prosecdef;
+  END IF;
+  IF NOT pg_catalog.has_function_privilege('authenticated', 'public.fn_admin_growth_brouillon_decider(uuid,text,text,text,text)', 'EXECUTE')
+    OR NOT pg_catalog.has_function_privilege('service_role', 'public.fn_admin_growth_brouillon_decider(uuid,text,text,text,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'public.fn_admin_growth_brouillon_decider(uuid,text,text,text,text)', 'EXECUTE')
+  THEN
+    RAISE EXCEPTION 'PROSPECTION_ZONES_ACL_DIVERGENTE : public.fn_admin_growth_brouillon_decider (EXECUTE attendu pour authenticated et service_role, refusé à anon). Redéfinition refusée : repartir de la définition LIVE (CLAUDE.md, garde-fous 9.0 n°2).';
+  END IF;
 
   IF pg_catalog.to_regprocedure('private.fn_growth_motif_texte_remplace()') IS NOT NULL
     OR pg_catalog.to_regprocedure('private.fn_growth_phrase_commission()') IS NOT NULL
@@ -118,13 +145,9 @@ AS $body$
 $body$;
 
 -- La phrase de commission, la même dans l'email, la fiche d'appel et la
--- publication, faite de deux fragments publiés sur /recruter-soignants :
--- « Une commission de 15 % HT, soit 18 % TTC avec la TVA de 20 %, » (page,
--- src/pages/RecruterSoignants.tsx) et « sans abonnement ni frais d'entrée. Vous
--- ne payez que lorsque vous recrutez. » (FAQ, src/lib/seo-contenu/recruter-soignants.ts).
--- L'assiette n'est pas détaillée : l'écart entre les pages publiques est décrit
--- dans docs/COMMISSION_ASSIETTE_ECART.md et relève de la décision de la
--- fondatrice. Mot pour mot : garde tests/node/prospection-zones-textes.node.mjs.
+-- publication : la réponse de la FAQ de /recruter-soignants à « Combien coûte
+-- le service ? » (src/lib/seo-contenu/recruter-soignants.ts), mot pour mot.
+-- Garde tests/node/prospection-zones-textes.node.mjs : comparée à la source du site.
 -- La modifier, c'est modifier un texte à portée contractuelle (CLAUDE.md, HARD STOP n°4).
 CREATE OR REPLACE FUNCTION private.fn_growth_phrase_commission()
 RETURNS text
@@ -132,7 +155,7 @@ LANGUAGE sql
 IMMUTABLE
 SET search_path TO ''
 AS $body$
-  SELECT 'Une commission de 15 % HT, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais d''entrée. Vous ne payez que lorsque vous recrutez.'::text;
+  SELECT '15 % HT de commission sur le montant de la mission, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais d''entrée. Vous ne payez que lorsque vous recrutez.'::text;
 $body$;
 
 -- Zones de démarrage, lues dans la configuration : « en Île-de-France, en
@@ -430,7 +453,7 @@ BEGIN
       v_corps := concat_ws(E'\n\n',
         'Bonjour,',
         'Je suis Gabrielle, fondatrice de Jolene, une plateforme qui met en relation des soignants et des établissements de santé pour des vacations, des CDD courts et des remplacements. L''inscription est gratuite pour les soignants.',
-        format('Jolene démarre et j''aimerais la faire connaître aux jeunes diplômés de %s. Accepteriez-vous un échange de quinze minutes pour voir comment la présenter à vos promotions ? Il suffit de répondre à ce message.', r.nom),
+        'Jolene démarre et j''aimerais la faire connaître aux jeunes diplômés de votre établissement. Accepteriez-vous un échange de quinze minutes pour voir comment la présenter à vos promotions ? Il suffit de répondre à ce message.',
         'Bien cordialement,' || E'\n' || v_signature,
         v_mention_cible);
     ELSE
@@ -539,7 +562,7 @@ BEGIN
     v_sujet := 'Vos remplacements de soignants (relance)';
     v_corps := concat_ws(E'\n\n',
       'Bonjour,',
-      'Je me permets de revenir vers vous au sujet de Jolene, la plateforme de remplacements soignants dont je vous ai parlé par email. Si une absence se profile, répondez simplement à ce message : je publie la mission avec vous.',
+      'Je me permets de revenir vers vous au sujet de Jolene, la plateforme de remplacements soignants dont je vous ai parlé. Si une absence se profile, répondez simplement à ce message : je publie la mission avec vous.',
       'Bien cordialement,' || E'\n' || v_signature,
       v_mention_cible);
 
@@ -873,12 +896,251 @@ END;
 $prospection_zones_config$;
 
 -- ---------------------------------------------------------------------------
+-- 6 bis. Constat d'envoi de la relance (étape 2) : la séquence CRM se ferme
+-- ---------------------------------------------------------------------------
+-- L'agent ne prépare plus d'étape 3. Sans ce changement, le constat d'envoi de
+-- l'étape 2 laissait la séquence active (sequence_active et a_rappeler à true,
+-- relance programmée à 7 jours par fn_crm_enregistrer_email_envoye) : le CRM
+-- aurait continué de créer des tâches « Rappeler » / « Relance ». Corps LIVE
+-- (md5 db09549ce03961bae2e18a89dad6a12b, relu le 17/12/2026 = 20261124123500),
+-- seul changement : la fermeture se fait dès l'étape 2 (« >= 2 » au lieu de
+-- « = 3 »). Réponse, opposition, fiches d'appel et parcours prospect inchangés.
+CREATE OR REPLACE FUNCTION public.fn_admin_growth_brouillon_decider(
+  p_id uuid,
+  p_action text,
+  p_sujet text DEFAULT NULL,
+  p_corps text DEFAULT NULL,
+  p_motif text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path TO ''
+AS $body$
+DECLARE
+  v_action text := upper(btrim(COALESCE(p_action, '')));
+  v_b public.growth_brouillons%ROWTYPE;
+  v_contact_id uuid;
+  v_crm jsonb;
+  v_motif text;
+  v_sujet text := NULLIF(btrim(COALESCE(p_sujet, '')), '');
+  v_corps text := NULLIF(btrim(COALESCE(p_corps, '')), '');
+  -- Fiche d'appel : résultat noté par la fondatrice, lu dans p_motif.
+  v_resultat text := upper(btrim(COALESCE(p_motif, '')));
+  v_tache_id uuid;
+  v_consigne text;
+  v_prospect record;
+BEGIN
+  IF auth.uid() IS NULL OR public.est_admin() IS NOT TRUE THEN
+    RAISE EXCEPTION 'Accès admin requis' USING ERRCODE = '42501';
+  END IF;
+  IF v_action NOT IN ('MODIFIER', 'VALIDER', 'REJETER', 'MARQUER_ENVOYE') THEN
+    RAISE EXCEPTION 'Action invalide : %', v_action;
+  END IF;
+
+  SELECT * INTO v_b FROM public.growth_brouillons WHERE id = p_id FOR UPDATE;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Brouillon introuvable';
+  END IF;
+
+  IF v_action IN ('MODIFIER', 'VALIDER', 'REJETER') AND v_b.statut NOT IN ('BROUILLON', 'VALIDE') THEN
+    RAISE EXCEPTION 'Brouillon déjà traité (%)', v_b.statut;
+  END IF;
+  IF v_action = 'MARQUER_ENVOYE' AND v_b.statut <> 'VALIDE' THEN
+    RAISE EXCEPTION 'Seul un brouillon validé peut être marqué envoyé (statut actuel : %)', v_b.statut;
+  END IF;
+  IF v_corps IS NOT NULL AND char_length(v_corps) > 8000 THEN
+    RAISE EXCEPTION 'Corps trop long';
+  END IF;
+  IF v_sujet IS NOT NULL AND char_length(v_sujet) > 300 THEN
+    RAISE EXCEPTION 'Sujet trop long';
+  END IF;
+  -- Un appel ne se note pas sans son résultat (mêmes valeurs que « Actions du jour »).
+  IF v_action = 'MARQUER_ENVOYE' AND v_b.canal = 'TELEPHONE'
+     AND v_resultat NOT IN ('APPEL_REPONDU', 'SANS_REPONSE', 'INTERESSE', 'A_RAPPELER', 'PAS_INTERESSE', 'STOP') THEN
+    RAISE EXCEPTION 'Résultat d''appel requis : APPEL_REPONDU, SANS_REPONSE, INTERESSE, A_RAPPELER, PAS_INTERESSE ou STOP';
+  END IF;
+
+  -- Joignabilité revérifiée à chaque validation et au constat d'envoi : une
+  -- opposition, un refus d'emails ou une suppression de compte a pu arriver.
+  -- Pas de RAISE ici : il annulerait le rejet, qui doit persister.
+  IF v_action IN ('VALIDER', 'MARQUER_ENVOYE') AND v_b.canal IN ('EMAIL', 'TELEPHONE') THEN
+    IF v_b.canal = 'TELEPHONE' THEN
+      -- Fiche d'appel. VALIDER est rejouable : l'écran le rappelle à chaque
+      -- demande d'appel, pour que rien ne soit composé sur une fiche périmée.
+      v_consigne := CASE WHEN v_action = 'VALIDER' THEN 'ne pas appeler' ELSE 'appel non enregistré au CRM' END;
+      SELECT btrim(p.email) AS email, p.telephone, p.statut_sourcing INTO v_prospect
+        FROM public.prospects_etablissements p WHERE p.finess = v_b.cible_id;
+      IF NOT FOUND OR v_b.cible_type <> 'PROSPECT_ETABLISSEMENT' THEN
+        v_motif := 'CIBLE_INVALIDE';
+      ELSE
+        -- Mêmes interdits que l'email, sans le motif MSSANTE.
+        v_motif := private.fn_growth_appel_bloque(v_b.cible_id, v_prospect.email, v_b.contexte->>'telephone');
+        -- Avant l'appel comme au constat, la cible doit encore se traiter depuis
+        -- cette fiche : ni écartée du sourcing, ni entrée au CRM, ni inscrite
+        -- (sinon noter un résultat réécrirait le suivi d'un contact existant).
+        IF v_motif IS NULL AND (
+             v_prospect.statut_sourcing = 'IGNORE'
+             OR EXISTS (SELECT 1 FROM public.sales_contacts sc WHERE sc.finess = v_b.cible_id)
+             OR EXISTS (SELECT 1 FROM public.etablissements e WHERE e.finess = v_b.cible_id)) THEN
+          v_motif := 'DEJA_SUIVI';
+        END IF;
+        IF v_motif IS NULL AND v_action = 'VALIDER' THEN
+          IF private.fn_growth_telephone_national(v_prospect.telephone) IS NULL THEN
+            v_motif := 'CIBLE_INVALIDE';
+          ELSIF private.fn_growth_telephone_national(v_prospect.telephone)
+                IS DISTINCT FROM private.fn_growth_telephone_national(v_b.contexte->>'telephone') THEN
+            -- Numéro modifié dans l'annuaire : la fiche le suit, et les
+            -- interdits sont relus sur le nouveau numéro.
+            UPDATE public.growth_brouillons
+               SET contexte = contexte || jsonb_build_object('telephone', btrim(v_prospect.telephone)), maj_le = now()
+             WHERE id = p_id;
+            v_motif := private.fn_growth_appel_bloque(v_b.cible_id, v_prospect.email, v_prospect.telephone);
+          END IF;
+        END IF;
+      END IF;
+    ELSE
+      v_consigne := 'aucun envoi possible';
+      v_motif := private.fn_growth_destinataire_bloque(
+        v_b.cible_type, v_b.cible_id, v_b.destinataire_email,
+        v_b.contexte->>'telephone', v_b.contexte->>'finess');
+    END IF;
+    IF v_motif = 'COMPTE_SUPPRIME' THEN
+      DELETE FROM public.growth_brouillons WHERE id = p_id;
+      RETURN jsonb_build_object('success', false, 'id', p_id, 'statut', 'SUPPRIME',
+        'raison', 'Compte supprimé : brouillon effacé, aucun envoi possible');
+    ELSIF v_motif IN ('STOP', 'DEJA_SUIVI') AND v_b.canal = 'TELEPHONE' AND v_action = 'MARQUER_ENVOYE'
+          AND v_resultat IN ('PAS_INTERESSE', 'STOP') THEN
+      -- L'appel a eu lieu et l'établissement a refusé : ce refus s'enregistre
+      -- toujours (il protège), même si une opposition, un contact CRM ou une
+      -- inscription sont arrivés entre-temps.
+      v_motif := NULL;
+    ELSIF v_motif IS NOT NULL THEN
+      UPDATE public.growth_brouillons
+         SET statut = 'REJETE', maj_le = now(),
+             motif_rejet = CASE v_motif
+               WHEN 'STOP' THEN 'Opposition (STOP) ou contact perdu'
+               WHEN 'EMAILS_DESACTIVES' THEN 'Emails désactivés par le destinataire'
+               WHEN 'DEJA_SUIVI' THEN 'Établissement déjà suivi au CRM, déjà inscrit ou écarté'
+               ELSE 'Destinataire invalide' END,
+             -- Un appel déjà passé garde son résultat sur la fiche, même refusé au CRM.
+             contexte = CASE WHEN v_b.canal = 'TELEPHONE' AND v_action = 'MARQUER_ENVOYE'
+                             THEN contexte || jsonb_build_object('resultat_appel', v_resultat)
+                             ELSE contexte END
+       WHERE id = p_id;
+      RETURN jsonb_build_object('success', false, 'id', p_id, 'statut', 'REJETE',
+        'raison', CASE v_motif
+          WHEN 'STOP' THEN 'Contact en opposition (STOP) ou perdu : ' || v_consigne
+          WHEN 'EMAILS_DESACTIVES' THEN 'Le destinataire a désactivé ces emails : ' || v_consigne
+          WHEN 'DEJA_SUIVI' THEN 'Établissement déjà suivi au CRM, déjà inscrit ou écarté : ' || v_consigne
+          ELSE 'Destinataire invalide : ' || v_consigne END);
+    END IF;
+  END IF;
+
+  IF v_action = 'MODIFIER' THEN
+    UPDATE public.growth_brouillons
+       SET sujet = COALESCE(v_sujet, sujet), corps = COALESCE(v_corps, corps), maj_le = now()
+     WHERE id = p_id;
+  ELSIF v_action = 'VALIDER' THEN
+    UPDATE public.growth_brouillons
+       SET sujet = COALESCE(v_sujet, sujet), corps = COALESCE(v_corps, corps),
+           statut = 'VALIDE', valide_par = auth.uid(), maj_le = now(),
+           -- Une fiche d'appel se revérifie à chaque demande d'appel : sa date de
+           -- validation reste celle de la première (elle ne gonfle pas l'entonnoir).
+           valide_le = CASE WHEN v_b.canal = 'TELEPHONE' AND v_b.valide_le IS NOT NULL THEN v_b.valide_le ELSE now() END
+     WHERE id = p_id;
+  ELSIF v_action = 'REJETER' THEN
+    UPDATE public.growth_brouillons
+       SET statut = 'REJETE', motif_rejet = left(COALESCE(NULLIF(btrim(p_motif), ''), 'Rejeté par l''admin'), 500),
+           maj_le = now()
+     WHERE id = p_id;
+  ELSE
+    -- Constat d'envoi : alimente le CRM et la séquence existants.
+    IF v_b.canal = 'EMAIL' AND v_b.cible_type = 'PROSPECT_ETABLISSEMENT' THEN
+      v_crm := public.fn_admin_sourcing_ajouter_crm('ETABLISSEMENT', v_b.cible_id, v_b.score);
+      v_contact_id := (v_crm->>'contact_id')::uuid;
+      PERFORM public.fn_crm_enregistrer_email_envoye(
+        v_contact_id, false, 'Brouillon agent ' || v_b.id || ' (étape ' || COALESCE(v_b.sequence_etape, 1) || ')');
+      UPDATE public.prospects_etablissements
+         SET email_envoye_le = COALESCE(email_envoye_le, now())
+       WHERE finess = v_b.cible_id;
+    ELSIF v_b.canal = 'EMAIL' AND v_b.cible_type = 'CONTACT_CRM' THEN
+      v_contact_id := v_b.cible_id::uuid;
+      PERFORM public.fn_crm_enregistrer_email_envoye(
+        v_contact_id, false, 'Brouillon agent ' || v_b.id || ' (étape ' || COALESCE(v_b.sequence_etape, 2) || ')');
+      -- La séquence s'arrête à la relance unique (étape 2 depuis le 18/12/2026 ;
+      -- étape 3 pour une ancienne file) : le CRM ne doit plus programmer de
+      -- relance ni garder de tâche ouverte.
+      IF v_b.sequence_etape >= 2 THEN
+        UPDATE public.sales_contacts
+           SET sequence_active = false, prochaine_action_le = NULL, a_rappeler = false, maj_le = now()
+         WHERE id = v_contact_id;
+        UPDATE public.sales_taches
+           SET statut = 'ANNULEE', maj_le = now()
+         WHERE contact_id = v_contact_id AND statut IN ('A_FAIRE', 'EN_COURS');
+      END IF;
+    ELSIF v_b.canal = 'TELEPHONE' AND v_b.cible_type = 'PROSPECT_ETABLISSEMENT' THEN
+      -- Constat d'appel : fiche CRM silencieuse, tâche « premier appel », puis
+      -- le résultat est traité par la logique CRM existante (rappel programmé
+      -- dans « Actions du jour », STOP et « pas intéressé » définitifs).
+      v_crm := public.fn_admin_sourcing_ajouter_crm('ETABLISSEMENT', v_b.cible_id, v_b.score);
+      v_contact_id := (v_crm->>'contact_id')::uuid;
+      INSERT INTO public.sales_taches (
+        contact_id, type, canal, priorite, titre, echeance_le, sequence_etape, origine, idempotence_key
+      ) VALUES (
+        v_contact_id, 'PREMIER_CONTACT', 'TELEPHONE', 'NORMALE',
+        left('Premier appel — ' || COALESCE(v_b.destinataire_nom, v_b.cible_id), 200),
+        now(), 0, 'MANUEL', 'growth:appel:' || v_b.id
+      )
+      RETURNING id INTO v_tache_id;
+      PERFORM public.fn_admin_crm_effectuer_action(
+        v_tache_id, v_resultat, 'Fiche d''appel agent ' || v_b.id, NULL);
+      -- Un refus est aussi porté par le prospect lui-même (fn_admin_sourcing_ajouter_crm
+      -- vient de le passer en QUALIFIE) : l'opposition ne dépend pas du seul contact CRM.
+      IF v_resultat IN ('PAS_INTERESSE', 'STOP') THEN
+        UPDATE public.prospects_etablissements SET statut_sourcing = 'OPPOSITION' WHERE finess = v_b.cible_id;
+      END IF;
+    END IF;
+    UPDATE public.growth_brouillons
+       SET statut = 'ENVOYE', envoye_par = auth.uid(), envoye_le = now(), maj_le = now(),
+           contexte = CASE WHEN v_b.canal = 'TELEPHONE'
+                           THEN contexte || jsonb_build_object('resultat_appel', v_resultat)
+                           ELSE contexte END
+     WHERE id = p_id;
+  END IF;
+
+  SELECT * INTO v_b FROM public.growth_brouillons WHERE id = p_id;
+  RETURN jsonb_build_object('success', true, 'id', v_b.id, 'statut', v_b.statut,
+    'contact_crm_id', v_contact_id,
+    -- Numéro de la fiche après revérification : c'est lui que l'écran compose.
+    'telephone', v_b.contexte->>'telephone');
+END;
+$body$;
+-- CREATE OR REPLACE conserve propriétaire et ACL ; droits d'origine rejoués.
+REVOKE ALL ON FUNCTION public.fn_admin_growth_brouillon_decider(uuid, text, text, text, text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION public.fn_admin_growth_brouillon_decider(uuid, text, text, text, text) TO authenticated, service_role;
+
+-- Inventaire SECURITY DEFINER : empreinte du décideur redéfini, catégorie et justification inchangées.
+INSERT INTO private.security_definer_inventory (signature, categorie, definition_md5, justification, recense_le)
+SELECT 'fn_admin_growth_brouillon_decider(uuid,text,text,text,text)', 'ADMIN_EST_ADMIN_VALIDE', pg_catalog.md5(p.prosrc),
+       'UID non NULL + est_admin() ; verrou FOR UPDATE, garde STOP fn_sales_outreach_est_interdit et préférences email, revérifiée aussi avant un appel et à son constat ; journalisation CRM existante (email : séquence, fermée au constat de la relance ; appel : fn_admin_crm_effectuer_action) ; n''envoie rien et n''appelle personne. Source : 20261218090000_prospection_zones_et_textes.sql',
+       pg_catalog.now()
+FROM pg_catalog.pg_proc p
+WHERE p.oid = 'public.fn_admin_growth_brouillon_decider(uuid,text,text,text,text)'::pg_catalog.regprocedure
+ON CONFLICT (signature) DO UPDATE
+SET categorie = EXCLUDED.categorie,
+    definition_md5 = EXCLUDED.definition_md5,
+    justification = EXCLUDED.justification,
+    recense_le = EXCLUDED.recense_le;
+
+-- ---------------------------------------------------------------------------
 -- 7. Brouillons à l'ancien texte : expirés, jamais supprimés
 -- ---------------------------------------------------------------------------
 -- Seuls les brouillons jamais validés : leur clé est libérée (comme à
 -- l'expiration ordinaire), l'agent les régénère avec le nouveau texte après les
 -- établissements jamais proposés. Un brouillon VALIDE a pu partir : il n'est pas
--- touché. Relances, réactivations et missions : non concernés.
+-- touché, ni un brouillon modifié à la main (maj_le > cree_le) : la fondatrice
+-- garde son texte retouché. Relances, réactivations et missions : non concernés.
 UPDATE public.growth_brouillons b
    SET statut = 'EXPIRE',
        maj_le = now(),
@@ -886,6 +1148,7 @@ UPDATE public.growth_brouillons b
        idempotence_key = b.idempotence_key || ':expire:' || b.id
  WHERE b.statut = 'BROUILLON'
    AND b.valide_le IS NULL
+   AND b.maj_le <= b.cree_le
    AND (b.agent IN ('APPEL_ETABLISSEMENT', 'POST_SOCIAL')
         OR (b.agent = 'PROSPECTION_ETABLISSEMENT' AND b.sequence_etape = 1));
 
@@ -944,7 +1207,7 @@ BEGIN
 
   -- Plus aucun brouillon à l'ancien texte en file.
   SELECT count(*) INTO v_n FROM public.growth_brouillons b
-  WHERE b.statut = 'BROUILLON' AND b.valide_le IS NULL
+  WHERE b.statut = 'BROUILLON' AND b.valide_le IS NULL AND b.maj_le <= b.cree_le
     AND (b.agent IN ('APPEL_ETABLISSEMENT', 'POST_SOCIAL')
          OR (b.agent = 'PROSPECTION_ETABLISSEMENT' AND b.sequence_etape = 1));
   IF v_n <> 0 THEN
@@ -957,6 +1220,25 @@ BEGIN
     OR private.fn_growth_script_appel('ECOLE_SANTE') ~ '[0-9]'
   THEN
     RAISE EXCEPTION 'PROSPECTION_ZONES_POSTCONDITION : script d''appel inattendu.';
+  END IF;
+
+  -- Décideur : attributs, droits et inventaire réalignés.
+  IF NOT EXISTS (
+      SELECT 1 FROM pg_catalog.pg_proc f
+      WHERE f.oid = 'public.fn_admin_growth_brouillon_decider(uuid,text,text,text,text)'::pg_catalog.regprocedure
+        AND f.prosecdef AND f.provolatile = 'v' AND f.proconfig = ARRAY['search_path=""']::text[]
+        AND position('IF v_b.sequence_etape >= 2 THEN' IN f.prosrc) > 0)
+    OR NOT pg_catalog.has_function_privilege('authenticated', 'public.fn_admin_growth_brouillon_decider(uuid,text,text,text,text)', 'EXECUTE')
+    OR NOT pg_catalog.has_function_privilege('service_role', 'public.fn_admin_growth_brouillon_decider(uuid,text,text,text,text)', 'EXECUTE')
+    OR pg_catalog.has_function_privilege('anon', 'public.fn_admin_growth_brouillon_decider(uuid,text,text,text,text)', 'EXECUTE')
+    OR NOT EXISTS (
+      SELECT 1 FROM private.security_definer_inventory i
+      JOIN pg_catalog.pg_proc f ON f.oid = 'public.fn_admin_growth_brouillon_decider(uuid,text,text,text,text)'::pg_catalog.regprocedure
+      WHERE i.signature = 'fn_admin_growth_brouillon_decider(uuid,text,text,text,text)'
+        AND i.categorie = 'ADMIN_EST_ADMIN_VALIDE'
+        AND i.definition_md5 = pg_catalog.md5(f.prosrc))
+  THEN
+    RAISE EXCEPTION 'PROSPECTION_ZONES_POSTCONDITION : décideur des brouillons (attributs, droits ou inventaire) inattendu.';
   END IF;
 END;
 $prospection_zones_apres$;
