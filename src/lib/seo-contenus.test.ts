@@ -7,6 +7,7 @@ import { ETAPES_PUBLICATION, RENVOI_COMMUN, TYPES_ETABLISSEMENT_SEO } from './se
 import { GUIDES_SEO } from './seo-contenu/guides';
 import { PHRASE_COMMISSION, TAUX_HT } from './seo-contenu/tarifs';
 import { METIERS_RECRUTEMENT_SEO } from './seo-contenu/recrutement-metiers';
+import { ANCRE_RAPPEL, BLOC_RAPPEL, MENTION_DONNEES_RAPPEL } from './seo-contenu/rappel';
 import { CODES_DEPARTEMENTS, DEPARTEMENTS } from './seo-departements';
 import {
   BMO_2026,
@@ -500,6 +501,24 @@ describe('commission sur les pages publiques', () => {
       expect(textes(p).join(' '), p.path).not.toMatch(/base financière|rémunération brute|honoraires HT|sur le montant|majorations et indemnités/i);
       expect((p.faq ?? []).map((f) => f.q).filter((q) => /combien coûte/i.test(q)), p.path).toEqual([]);
     }
+  });
+});
+
+describe('« Être rappelé(e) » sur les pages publiques', () => {
+  it('propose le formulaire sur le pilier, les pages par type, les pages par métier et les tarifs, et seulement là', () => {
+    const avec = toutesLesRoutesSeo().filter((p) => p.rappel).map((p) => p.path).sort();
+    expect(avec).toEqual([
+      '/recruter-soignants', '/tarifs',
+      ...TYPES_ETABLISSEMENT_SEO.map((t) => `/recruter-soignants/${t.slug}`),
+      ...METIERS_RECRUTEMENT_SEO.map((m) => `/recruter-soignants/${m.slug}`),
+    ].sort());
+    for (const p of toutesLesRoutesSeo().filter((x) => x.rappel)) expect(p.rappel, p.path).toBe(BLOC_RAPPEL);
+    expect(ANCRE_RAPPEL).toBe('etre-rappele');
+    expect(BLOC_RAPPEL.repli).toContain('support@jolene.app');
+  });
+
+  it('la mention d\'information ne restreint pas l\'usage par « uniquement » (revue de #1267 : les empreintes de quota existent aussi)', () => {
+    expect(MENTION_DONNEES_RAPPEL).not.toMatch(/uniquement|seulement|jamais/i);
   });
 });
 

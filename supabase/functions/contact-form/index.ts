@@ -1,10 +1,22 @@
 // Formulaire de contact public protege par Turnstile + quotas anti-spam.
+// Deux formes de corps, meme circuit (captcha, quotas, e-mail au support) :
+//  - message de contact : { nom, email, sujet, message } (page /contact, modale) ;
+//  - demande de rappel d'un etablissement : { type: 'rappel_etablissement', etablissement, nom,
+//    telephone et/ou email, ville, besoin, page, attribution } (pages publiques etablissements).
+// Rien n'est stocke en base hormis les empreintes de quota (fn_verifier_rate_limit).
 
 import { createClient } from 'npm:@supabase/supabase-js@2.99.2';
 import { jsonResponse, preflightResponse } from '../_shared/cors.ts';
 import { applyRateLimit, getClientIp } from '../_shared/rate-limit.ts';
 import { verifyTurnstileToken } from '../_shared/verify-turnstile.ts';
 import { cleSecrete } from '../_shared/cles-supabase.ts';
+import {
+  TYPE_RAPPEL_ETABLISSEMENT,
+  cleQuotaRappel,
+  corpsHtmlRappel,
+  sujetRappel,
+  validerDemandeRappel,
+} from '../_shared/demande-rappel.ts';
 
 const esc = (value: string) => value
   .replace(/&/g, '&amp;')
@@ -47,17 +59,42 @@ Deno.serve(async (req) => {
     );
     if (!captcha.success) return jsonResponse(req, { error: captcha.error }, 403);
 
-    const nom = String(body.nom || '').trim().slice(0, 120);
-    const email = String(body.email || '').trim().toLowerCase().slice(0, 160);
-    const sujet = String(body.sujet || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 160)
-      || 'Message via le formulaire de contact';
-    const message = String(body.message || '').trim().slice(0, 4000);
+    // Message a envoyer : cle de quota (email, ou telephone pour un rappel), objet, corps, reponse.
+    let envoi: { cleQuota: string; subject: string; html: string; replyTo: string | null };
+    if (body.type === TYPE_RAPPEL_ETABLISSEMENT) {
+      const resultat = validerDemandeRappel(body);
+      if (!resultat.ok) return jsonResponse(req, { error: resultat.erreur, champs: resultat.erreurs }, 400);
+      const demande = resultat.demande;
+      envoi = {
+        cleQuota: cleQuotaRappel(demande),
+        subject: sujetRappel(demande),
+        html: corpsHtmlRappel(demande, esc),
+        replyTo: demande.email || null,
+      };
+    } else {
+      const nom = String(body.nom || '').trim().slice(0, 120);
+      const email = String(body.email || '').trim().toLowerCase().slice(0, 160);
+      const sujet = String(body.sujet || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 160)
+        || 'Message via le formulaire de contact';
+      const message = String(body.message || '').trim().slice(0, 4000);
 
-    if (nom.length < 2 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || message.length < 5) {
-      return jsonResponse(req, { error: 'Nom, email valide et message requis.' }, 400);
+      if (nom.length < 2 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || message.length < 5) {
+        return jsonResponse(req, { error: 'Nom, email valide et message requis.' }, 400);
+      }
+      envoi = {
+        cleQuota: email,
+        subject: `[Contact] ${sujet}`,
+        html: `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.6;color:#1E293B">
+          <p><strong>De :</strong> ${esc(nom)} &lt;${esc(email)}&gt;</p>
+          <p><strong>Sujet :</strong> ${esc(sujet)}</p>
+          <hr style="border:none;border-top:1px solid #eee"/>
+          <p style="white-space:pre-wrap">${esc(message)}</p>
+        </div>`,
+        replyTo: email,
+      };
     }
 
-    const emailFingerprint = await fingerprint(email);
+    const emailFingerprint = await fingerprint(envoi.cleQuota);
     if (applyRateLimit('contact-form-email', emailFingerprint, { max: 3, windowMs: 24 * 60 * 60_000 })) {
       return jsonResponse(req, { error: 'Quota quotidien atteint pour cette adresse.' }, 429);
     }
@@ -102,14 +139,9 @@ Deno.serve(async (req) => {
       body: JSON.stringify({
         from: 'Formulaire Jolene <bonjour@jolene.app>',
         to: ['support@jolene.app'],
-        reply_to: email,
-        subject: `[Contact] ${sujet}`,
-        html: `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.6;color:#1E293B">
-          <p><strong>De :</strong> ${esc(nom)} &lt;${esc(email)}&gt;</p>
-          <p><strong>Sujet :</strong> ${esc(sujet)}</p>
-          <hr style="border:none;border-top:1px solid #eee"/>
-          <p style="white-space:pre-wrap">${esc(message)}</p>
-        </div>`,
+        ...(envoi.replyTo ? { reply_to: envoi.replyTo } : {}),
+        subject: envoi.subject,
+        html: envoi.html,
       }),
     });
     if (!response.ok) {
