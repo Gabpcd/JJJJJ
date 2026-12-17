@@ -4,7 +4,9 @@ import { SEOHead } from '@/components/SEOHead';
 import { SEOPageLayout } from '@/components/SEOPageLayout';
 import { ShieldCheck, Scale, PercentCircle, Receipt, PlusCircle, UserCheck, FileText, ArrowRight } from 'lucide-react';
 import { FAQ_RECRUTER_SOIGNANTS } from '@/lib/seo-contenu/recruter-soignants';
-import { jsonLdPage, metaRecruterSoignants, urlAbsolue } from '@/lib/seo-routes';
+import { cheminEtablissement, jsonLdPage, metaRecruterSoignants, urlAbsolue } from '@/lib/seo-routes';
+import { TYPES_ETABLISSEMENT_SEO } from '@/lib/seo-contenu/etablissements';
+import { METIERS_RECRUTEMENT_SEO } from '@/lib/seo-contenu/recrutement-metiers';
 
 /** Titre, description, H1, accroche et FAQ : mêmes valeurs que le HTML statique (`seo-routes`). */
 const meta = metaRecruterSoignants();
@@ -33,6 +35,7 @@ export default function RecruterSoignants() {
         heroSubtitle={meta.intro[0]}
         ctaText="Créer mon espace établissement"
         ctaHref="/inscription/etablissement"
+        ctaSecondaire={{ texte: 'Nous contacter', href: '/contact' }}
       >
         {/* Problème / Solution */}
         <section className="py-16 md:py-20">
@@ -111,6 +114,20 @@ export default function RecruterSoignants() {
               Voir nos tarifs <ArrowRight className="h-4 w-4" />
             </button>
           </div>
+        </section>
+
+        {/* Pages par type d'établissement et par métier recherché */}
+        <section className="py-16 md:py-20">
+          <nav className="max-w-5xl mx-auto px-4" aria-label="Recruter selon votre établissement ou le métier recherché">
+            <h2 className="text-2xl md:text-3xl font-bold text-foreground text-center mb-8">Selon votre établissement ou le métier recherché</h2>
+            <ul className="flex flex-wrap justify-center gap-3">
+              {[...TYPES_ETABLISSEMENT_SEO.map((t) => ({ href: cheminEtablissement(t.slug), label: t.h1 })), ...METIERS_RECRUTEMENT_SEO.map((m) => ({ href: cheminEtablissement(m.slug), label: m.h1 }))].map((l) => (
+                <li key={l.href}>
+                  <a href={l.href} className="inline-flex items-center min-h-[44px] bg-card border border-border rounded-lg px-4 py-2 text-sm font-medium text-foreground hover:border-primary/40 hover:text-primary transition-colors">{l.label}</a>
+                </li>
+              ))}
+            </ul>
+          </nav>
         </section>
 
         {/* FAQ */}
