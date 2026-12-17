@@ -132,6 +132,9 @@ jobs:
       - name: Exclusions posées côté établissement — auteur = établissement, migration, définitions d'avant et écrans, sans base
         run: node --test tests/node/exclusions-auteur-etablissement.node.mjs
 
+      - name: Écritures réservées aux fonctions serveur — migration, retour arrière et clients, sans base
+        run: node --test tests/node/ecritures-directes-serveur.node.mjs
+
       - name: Gardes du témoin seed Connect sans réseau
         run: node --test tests/node/connect-test-fixture-rollback.node.mjs
 
@@ -1189,6 +1192,19 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE exclusions_auteur_banc'
           PGDATABASE=exclusions_auteur_banc node --test tests/postgres/exclusions-auteur-etablissement.pg17.mjs
+      - name: Dump de schéma épinglé, antérieur aux écritures réservées aux fonctions serveur
+        # Re-baseline du 15/12/2026 (#1261), dump de main au 17/12/2026, avant 20261217230000
+        # (tests/postgres/schema-avant-migration.mjs, DUMP_AVANT_ECRITURES_DIRECTES).
+        run: git fetch --no-tags --depth=1 origin acd2f19266b0536ce9f3e8e950f00059e335f218
+      - name: Écritures réservées aux fonctions serveur — avant puis après la migration (base dédiée)
+        # Avant : constat sur l'état relu en production. Préflight refusé (politique, droits, fonction d'écriture sans
+        # SECURITY DEFINER). Puis 20261217230000 telle quelle et son rejeu : droits et politique attendus, écritures
+        # directes refusées, invitation d'établissement conservée ; candidature, swipe, proposition, urgence, pointage,
+        # pause, scan, clôture par l'établissement, réclamation, parrainage et notation identiques avant et après ;
+        # retour arrière ; aucun résidu.
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE ecritures_directes_banc'
+          PGDATABASE=ecritures_directes_banc node --test tests/postgres/ecritures-directes-serveur.pg17.mjs
       - name: Alignement staging — résolution des alias du catalogue
         run: node --test tests/postgres/align-staging-catalogue.pg17.mjs
       - name: Factures — émission atomique et reprise email PostgreSQL 17 isolé

@@ -100,6 +100,17 @@ export const DUMP_AVANT_CONTROLES_ACCES = Object.freeze({
   sha256: '6ea0d1e6c426e7a6e129adbf5733498e1215b6013ab942ee5222dbbeac63c41e',
 });
 
+/**
+ * Dump avant la migration 20261217230000 (écritures réservées aux fonctions serveur) : re-baseline du 15/12/2026 après
+ * #1258 et #1259 (#1261), toujours le dump de main au 17/12/2026 ; droits, politiques et déclencheurs des huit tables
+ * y sont ceux relus en production le 17/12/2026.
+ */
+export const DUMP_AVANT_ECRITURES_DIRECTES = Object.freeze({
+  commit: 'acd2f19266b0536ce9f3e8e950f00059e335f218',
+  blob: '789f8199f865f180b71e1508abb6590ebce63890',
+  sha256: 'eddf2fd7bf008267af8b75ecbb0103c569164242880f9f3ec635ce648e38ff99',
+});
+
 const git = args => execFileSync('git', args, { cwd: RACINE, encoding: 'utf8', maxBuffer: 1 << 28,
   stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' } });
 
