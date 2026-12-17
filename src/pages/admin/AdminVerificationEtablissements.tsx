@@ -604,7 +604,11 @@ export default function AdminVerificationEtablissements() {
                         }))}
                         placeholder="Expliquez précisément le motif (10 caractères minimum)"
                         className="mt-1 bg-background"
+                        aria-describedby={`motif-dossier-aide-${etab.id}`}
                       />
+                      <p id={`motif-dossier-aide-${etab.id}`} className="mt-1 text-xs text-muted-foreground">
+                        Ce motif sera montré tel quel à l’établissement sur sa page d’activation.
+                      </p>
                       <BoutonY2K
                         className="mt-2 min-h-[44px] gap-2"
                         variant="destructive"

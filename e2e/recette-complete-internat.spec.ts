@@ -38,7 +38,7 @@ test('inscription établissement — choix des internes sauvegardé, relu puis r
   await page.getByLabel(`Début du créneau 1 du ${jour}`, { exact: true }).fill('07:00');
   await page.getByLabel(`Fin du créneau 1 du ${jour}`, { exact: true }).fill('19:00');
   await page.getByLabel('Taux horaire brut * (€/h)', { exact: true }).fill('30');
-  await page.getByRole('button', { name: 'Publier la mission', exact: true }).click();
+  await page.getByRole('button', { name: 'Enregistrer et compléter mon établissement', exact: true }).click();
   await expect(page).toHaveURL(/\/inscription\/completer$/);
   expect(parcours.donnees.missionFormulaire).toMatchObject({ profession: 'MEDECIN', specialite: 'SM01', accepteInternes: true });
   expect(state.mission).toBeNull();
@@ -47,7 +47,7 @@ test('inscription établissement — choix des internes sauvegardé, relu puis r
   await stabiliserLectures(page); await page.reload();
   await expect(accueil).toBeChecked();
   await accueil.uncheck();
-  await page.getByRole('button', { name: 'Publier la mission', exact: true }).click();
+  await page.getByRole('button', { name: 'Enregistrer et compléter mon établissement', exact: true }).click();
   await expect(page).toHaveURL(/\/inscription\/completer$/);
   expect(parcours.donnees.missionFormulaire).not.toHaveProperty('accepteInternes');
   await allerA(page, '/etablissement/missions/creer');

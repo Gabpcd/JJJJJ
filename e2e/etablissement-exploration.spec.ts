@@ -108,7 +108,7 @@ for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     expect((await page.getByLabel(/Intitulé/).boundingBox())!.y).toBeLessThan(480);
     await conserverPreuve(page,`etablissement-formulaire-neuf-${viewport.width}`,testInfo);
     await page.getByLabel(/Intitulé/).fill('Mission conservée après exploration');
-    await page.getByRole('button',{name:/^Publier la mission/}).click();
+    await page.getByRole('button',{name:'Enregistrer et compléter mon établissement',exact:true}).click();
     await expect(page).toHaveURL(/inscription\/completer/);
     await page.getByRole('button',{name:'Retour',exact:true}).click();
     await expect(page).toHaveURL(/etablissement\/tableau-de-bord/);
@@ -176,7 +176,7 @@ test('brouillon établissement : titre et horaires conservés après création d
   await page.getByRole('button', {name:'Toutes les dates', exact:true}).click();
   await page.getByLabel(`Début du créneau 1 du ${date}`, {exact:true}).fill('07:00');
   await page.getByLabel(`Fin du créneau 1 du ${date}`, {exact:true}).fill('19:00');
-  await page.getByRole('button', {name:/^Publier la mission/}).click();
+  await page.getByRole('button', {name:'Enregistrer et compléter mon établissement', exact:true}).click();
   await expect(page).toHaveURL(/inscription\/completer/);
   await expect(page.getByRole('heading', {name:'Identifier votre établissement', exact:true})).toBeVisible();
 
