@@ -2,6 +2,7 @@ import { usePageTitle } from '@/hooks/usePageTitle';
 import React from 'react';
 import LayoutLegal from '@/components/LayoutLegal';
 import { ENTREPRISE } from '@/constantes/entreprise';
+import { DUREE_MAX_EMPREINTES_RAPPEL_HEURES } from '@/lib/seo-contenu/rappel';
 
 const TOC = [
   { id: 'art1', label: 'Article 1 — Responsable du traitement' },
@@ -17,7 +18,7 @@ export default function PageConfidentialite() {
   return (
     <LayoutLegal
       titre="Politique de Confidentialité"
-      dateMaj="10 décembre 2026"
+      dateMaj="18 décembre 2026"
       toc={TOC}
       seoDescription="Politique de confidentialité de Jolene : données collectées, sous-traitants, durées de conservation et exercice de vos droits RGPD."
     >
@@ -64,6 +65,18 @@ export default function PageConfidentialite() {
           <li>Sécurité, prévention de la fraude, preuve des opérations, modération et amélioration du service : intérêt légitime de Jolene et des utilisateurs (article 6.1.f), mis en balance avec leurs droits.</li>
           <li>Géolocalisation au pointage, localisation volontaire du profil ou de l'adresse, et communications facultatives : consentement lorsque celui-ci est requis (article 6.1.a), retirable pour l'avenir depuis les réglages concernés.</li>
           <li>Les déclarations professionnelles susceptibles de révéler une information liée à la santé ne sont traitées que pour la conformité d'exercice et dans le cadre d'une exception applicable de l'article 9.2 du RGPD. Jolene ne demande aucun certificat médical ni document mentionnant un diagnostic. Les champs de justificatif des écrans d'annulation et de réclamation sont réservés aux preuves non médicales ; l'utilisateur est expressément invité à ne pas y joindre d'information de santé.</li>
+        </ul>
+
+        {/* Texte validé par la fondatrice le 18/12/2026 (HARD STOP n°4) : formulaire « Être rappelé(e) » des pages établissement. */}
+        <h3 id="demandes-rappel" className="text-lg font-semibold text-foreground mt-6 mb-2">2.7 — Demandes de rappel des établissements</h3>
+        <p className="mb-3">Lorsque vous remplissez le formulaire « Être rappelé(e) », nous recevons le nom de l'établissement, votre nom, votre téléphone et/ou votre e-mail, la ville, le besoin que vous décrivez, la page d'où vous écrivez et, le cas échéant, le lien ou la campagne qui vous a amené(e) sur le site.</p>
+        <ul className="list-disc pl-6 space-y-2">
+          <li><strong>Finalité</strong> : vous recontacter au sujet de votre demande.</li>
+          <li><strong>Base légale</strong> : mesures précontractuelles prises à votre demande (art. 6 §1 b) RGPD).</li>
+          <li><strong>Destinataire</strong> : l'équipe Jolene, par un e-mail reçu sur support@jolene.app. L'envoi est assuré par notre prestataire d'e-mail Resend, sous-traitant au sens de l'article 28 du RGPD. Resend traite ces données aux États-Unis ; ce transfert est encadré par les clauses contractuelles types de la Commission européenne.</li>
+          <li><strong>Durée</strong> : 3 ans à compter du dernier contact.</li>
+          <li><strong>Prévention des abus</strong> : pour limiter les envois répétés, nous conservons pendant {DUREE_MAX_EMPREINTES_RAPPEL_HEURES} heures au plus une empreinte technique (condensat) de votre contact et de votre adresse IP, qui ne permet pas de lire ces données. Base légale : notre intérêt légitime à protéger le service (art. 6 §1 f) RGPD).</li>
+          <li><strong>Vos droits</strong> : accès, rectification, effacement, opposition et limitation (art. 15 à 21 RGPD), à exercer à support@jolene.app. Vous pouvez aussi saisir la CNIL.</li>
         </ul>
       </section>
 

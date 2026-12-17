@@ -79,5 +79,5 @@ it('garde les autres lignes du tableau et date la mise à jour', () => {
   expect(lignes).toContain('Factures | Année fiscale | 10 ans (obligation fiscale)');
   expect(lignes).toContain("Journaux d'audit | — | 5 ans");
   expect(lignes).toContain('Données de connexion | — | 1 an');
-  expect(screen.getByText(/Dernière mise à jour\s*:\s*10 décembre 2026/)).toBeInTheDocument();
+  expect(screen.getByText(/Dernière mise à jour\s*:\s*18 décembre 2026/)).toBeInTheDocument();
 });

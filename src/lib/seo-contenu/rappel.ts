@@ -30,13 +30,17 @@ export const BLOC_RAPPEL: BlocRappel = {
 };
 
 /**
- * Information au point de collecte : la finalité, en une phrase, et le lien vers la politique
- * de confidentialité. La politique ne décrit pas encore ce formulaire (voir la PR) : la phrase
- * se limite à ce qui est fait des coordonnées.
- */
-/**
- * Mention d'information au point de collecte. PROPOSITION soumise à la fondatrice (HARD STOP n°4) :
- * la PR qui l'introduit ne se merge pas sans son accord (voir sa description).
+ * Mention d'information au point de collecte, validée par la fondatrice le 18/12/2026 (HARD STOP
+ * n°4) : à garder mot pour mot. L'information complète est au § 2.7 de la politique de
+ * confidentialité (`src/pages/PageConfidentialite.tsx`).
  */
 export const MENTION_DONNEES_RAPPEL = 'Vos coordonnées servent à vous recontacter au sujet de cette demande. Elles nous parviennent par e-mail, avec la page d’où vous écrivez et le lien ou la campagne qui vous a amené(e) sur le site.';
 export const LIEN_CONFIDENTIALITE = { href: '/confidentialite', label: 'Politique de confidentialité' };
+
+/**
+ * Durée maximale, annoncée au § 2.7 de la politique de confidentialité, de conservation des empreintes
+ * techniques (condensats) du contact et de l'adresse IP qui limitent les envois répétés
+ * (`fn_verifier_rate_limit`, fenêtre de 24 h ; purge des compteurs). Borne haute volontaire : la purge
+ * des compteurs doit passer à 25 h. Seul endroit à changer si la durée annoncée change.
+ */
+export const DUREE_MAX_EMPREINTES_RAPPEL_HEURES = 48;

@@ -144,3 +144,25 @@ test('champ piège rempli (robot) : réponse neutre, aucun appel', async ({ page
   await preuve(page, info, 'rappel-piege');
   expect(state.unknown).toEqual([]); expect(state.errors).toEqual([]);
 });
+
+test('politique de confidentialité : le lien du formulaire mène au § 2.7, clause validée lisible', async ({ page }, info) => {
+  await simulerPublic(page);
+  await page.goto('/recruter-soignants');
+  const lien = formulaire(page).getByRole('link', { name: 'Politique de confidentialité' });
+  await expect(lien).toHaveAttribute('href', '/confidentialite');
+  await lien.click();
+  await expect(page).toHaveURL(/\/confidentialite$/);
+  await expect(page.getByText(/Dernière mise à jour\s*:\s*18 décembre 2026/)).toBeVisible();
+  const titre = page.getByRole('heading', { name: '2.7 — Demandes de rappel des établissements', level: 3 });
+  await titre.scrollIntoViewIfNeeded();
+  await expect(titre).toBeInViewport();
+  const liste = page.locator('#demandes-rappel ~ ul').first();
+  await expect(liste).toContainText('Durée : 3 ans à compter du dernier contact.');
+  await expect(liste).toContainText('Resend traite ces données aux États-Unis ; ce transfert est encadré par les clauses contractuelles types de la Commission européenne.');
+  await expect(liste).toContainText('nous conservons pendant 48 heures au plus une empreinte technique');
+  await info.attach('confidentialite-2-7.aria.yml', { body: `${await titre.ariaSnapshot()}\n${await page.locator('#demandes-rappel + p').ariaSnapshot()}\n${await liste.ariaSnapshot()}`, contentType: 'text/yaml' });
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), { message: 'confidentialité sans débordement horizontal' }).toBeLessThanOrEqual(2);
+  // Reprise après rechargement : la page se recharge sur le même texte.
+  await page.reload();
+  await expect(page.getByRole('heading', { name: '2.7 — Demandes de rappel des établissements', level: 3 })).toBeAttached();
+});
