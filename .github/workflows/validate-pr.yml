@@ -137,6 +137,7 @@ jobs:
 
       - name: Écritures réservées aux fonctions serveur — migration, retour arrière et clients, sans base
         run: node --test tests/node/ecritures-directes-serveur.node.mjs
+
       - name: Modifications réservées aux fonctions serveur — migration, retour arrière, clients et suites, sans base
         run: node --test tests/node/modifications-directes-serveur.node.mjs
 
@@ -1235,7 +1236,8 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE prospection_zones_banc'
           PGDATABASE=prospection_zones_banc node --test tests/postgres/prospection-zones-textes.pg17.mjs
       - name: Modifications réservées aux fonctions serveur — avant puis après la migration (base dédiée)
-        # Même dump épinglé que l'étape précédente (DUMP_AVANT_MODIFICATIONS_DIRECTES, déjà récupéré). État de départ
+        # Même dump épinglé que l'étape « Écritures réservées aux fonctions serveur » (DUMP_AVANT_MODIFICATIONS_DIRECTES,
+        # déjà récupéré). État de départ
         # relu en production. Préflight refusé (droits, droit par colonne, fonction d'écriture ou verrou de ligne sans
         # SECURITY DEFINER). Puis 20261219090000 et son rejeu : droits, droits par colonne et déclencheur attendus, règle
         # appliquée ; candidature, proposition, invitations (propriétaire, membre habilité, administrateur de groupe ;
