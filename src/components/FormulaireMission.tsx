@@ -229,7 +229,7 @@ function FormulaireMissionContenu({ missionSource, modeEdition }: FormulaireMiss
         if ([1, 2, 3].includes(f.niveauUrgence)) setNiveauUrgence(f.niveauUrgence);
         if (['PREMIER_ARRIVE', 'CANDIDATURE'].includes(f.modeAttribution)) setModeAttribution(f.modeAttribution);
         if (['TOUS', 'SALARIE', 'LIBERAL'].includes(f.contratPreference)) setContratPreference(f.contratPreference);
-        // Les conditions réglementaires sont recalculées avec le vrai établissement.
+        if (f.contratPreference !== 'SALARIE' && ['SOIN_THERAPEUTIQUE_EXONERE', 'PRESTATION_TAXABLE'].includes(f.natureTvaPrestation)) setNatureTvaPrestation(f.natureTvaPrestation); // Conditions réglementaires recalculées avec le vrai établissement.
       }
     }).catch(() => { if (active) setErreurBrouillonInscription('Votre brouillon n’a pas pu être chargé. Revenez à votre espace pour réessayer.'); }).finally(() => { if (active) setBrouillonCharge(true); });
     return () => { active = false; };
@@ -499,7 +499,7 @@ function FormulaireMissionContenu({ missionSource, modeEdition }: FormulaireMiss
           // Le formulaire entier remplace le précédent : l’absence efface aussi
           // un ancien choix et reste compatible avec les brouillons historiques.
           ...(profession === 'MEDECIN' && accepteInternes ? { accepteInternes: true } : {}),
-          tauxHoraire, estUrgente, niveauUrgence, modeAttribution, contratPreference,
+          tauxHoraire, estUrgente, niveauUrgence, modeAttribution, contratPreference, ...(contratPreference !== 'SALARIE' && natureTvaPrestation ? { natureTvaPrestation } : {}),
           creneaux: creneaux.map(({ debut, fin }) => ({ debut, fin })),
         } });
         navigate('/inscription/completer');

@@ -135,6 +135,9 @@ jobs:
       - name: E-mail de la suspension automatique — lecture de l'URL et de la clé, avertissement, charge et modèle, sans base
         run: node --test tests/node/email-suspension-absences.node.mjs
 
+      - name: Activation de l'établissement annoncée — brouillon TVA, annonces, droits, liens et retour arrière, sans base
+        run: node --test tests/node/activation-etablissement-annoncee.node.mjs
+
       - name: Gardes du témoin seed Connect sans réseau
         run: node --test tests/node/connect-test-fixture-rollback.node.mjs
 
@@ -1206,6 +1209,18 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE email_suspension_banc'
           PGDATABASE=email_suspension_banc node --test tests/postgres/email-suspension-absences.pg17.mjs
+      - name: Dump de schéma épinglé, antérieur à l'activation de l'établissement annoncée
+        # Re-baseline du 15/12/2026 (#1261), dump de main au 17/12/2026, avant 20261221090000
+        # (tests/postgres/schema-avant-migration.mjs, DUMP_AVANT_ACTIVATION_ETABLISSEMENT).
+        run: git fetch --no-tags --depth=1 origin acd2f19266b0536ce9f3e8e950f00059e335f218
+      - name: Activation de l'établissement annoncée — décisions, dossier complet et brouillon TVA avant puis après la migration (base dédiée)
+        # Avant : refus et validation par les RPC d'administration muets, dossier complet muet, nature TVA refusée ;
+        # contre-épreuve. Préflight refusé (corps, droit anon, inventaire, déclencheur homonyme). Puis 20261221090000
+        # et son rejeu : une notification et un PUSH_NOTIF par destinataire (compte et PROPRIETAIRE, ni RH ni inactif),
+        # dossier complet signalé une fois par administrateur, nature TVA gardée et validée ; retour arrière ; aucun résidu.
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE activation_etablissement_banc'
+          PGDATABASE=activation_etablissement_banc node --test tests/postgres/activation-etablissement-annoncee.pg17.mjs
       - name: Alignement staging — résolution des alias du catalogue
         run: node --test tests/postgres/align-staging-catalogue.pg17.mjs
       - name: Factures — émission atomique et reprise email PostgreSQL 17 isolé
