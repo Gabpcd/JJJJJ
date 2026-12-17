@@ -1,7 +1,8 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExclusionsContent } from './ExclusionsEtablissement';
+import { ANNONCE_DROITS_ECHEC, ANNONCE_DROITS_VERIFIES } from '@/hooks/useReessaiDroitsEtab';
 
 // Retrait d'une exclusion côté établissement (Paramètres → Opérations → ExclusionsContent) avec le VRAI hook
 // useEtabPermissions : lecture des droits réussie, refusée, en cours, en échec puis relue.
@@ -113,6 +114,35 @@ describe('ExclusionsContent — lecture des droits (vrai hook useEtabPermissions
     await waitFor(() => expect(bouton()).not.toBeNull());
     expect(message()).toBeNull();
     expect(mocks.permissions).toHaveBeenCalledTimes(2);
+  });
+
+  it('« Réessayer » : bloc gardé et bouton occupé pendant la relecture, puis focus au bouton de retrait et annonce', async () => {
+    let liberer!: (v: unknown) => void;
+    mocks.permissions.mockResolvedValueOnce(ECHEC).mockReturnValueOnce(new Promise((r) => { liberer = r; }));
+    await afficher();
+    const r = await screen.findByRole('button', { name: 'Réessayer' });
+    r.focus();
+    fireEvent.click(r);
+    await waitFor(() => expect(mocks.permissions).toHaveBeenCalledTimes(2));
+    expect(message()).not.toBeNull();
+    expect(r.getAttribute('aria-busy')).toBe('true');
+    expect(document.activeElement).toBe(r);
+    await act(async () => { liberer(lu('RH', true)); });
+    await waitFor(() => expect(document.activeElement).toBe(bouton()));
+    expect(screen.getByRole('status').textContent).toBe(ANNONCE_DROITS_VERIFIES);
+    expect(message()).toBeNull();
+  });
+
+  it('« Réessayer » de nouveau en échec : message gardé, focus sur « Réessayer », échec annoncé', async () => {
+    mocks.permissions.mockResolvedValue(ECHEC);
+    await afficher();
+    const r = await screen.findByRole('button', { name: 'Réessayer' });
+    r.focus();
+    fireEvent.click(r);
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe(ANNONCE_DROITS_ECHEC));
+    expect(message()).not.toBeNull();
+    expect(document.activeElement).toBe(r);
+    expect(bouton()).toBeNull();
   });
 
   it('échec sans aucune exclusion : rien à retirer, pas de message', async () => {

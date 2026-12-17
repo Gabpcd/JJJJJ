@@ -12,11 +12,12 @@ export function CommandeExclusionEtablissement({ soignantId }: { soignantId: str
   return (
     <SiPermissionEtab
       permission="candidatures"
-      siErreur={(reessayer) => (
+      siErreur={(reessayer, occupe) => (
         <div className="mt-2 pt-2 border-t border-border">
           <EchecLecturePermissionsEtab
             message="Vos droits d’accès n’ont pas pu être vérifiés : la commande « Ne plus travailler ensemble » est indisponible pour le moment."
             onReessayer={reessayer}
+            occupe={occupe}
           />
         </div>
       )}

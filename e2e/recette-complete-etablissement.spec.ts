@@ -587,6 +587,9 @@ test('détail de mission : lecture des droits en échec, message, « Réessayer 
  await expect(commande).toBeVisible();
  await expect(message).toHaveCount(0);
  await expect(reessayer).toHaveCount(0);
+ // Le focus va à la commande revenue et le résultat est annoncé (région role="status").
+ await expect(commande).toBeFocused();
+ await expect(main.getByRole('status').filter({hasText:'Vos droits d’accès ont été vérifiés.'})).toHaveCount(1);
  expect(etat.appels.filter(a=>a==='POST fn_mes_permissions_etab').length).toBeGreaterThan(lecturesAvant);
  await pasDeDebordement(page);
  await preuve(page,'detail-mission-exclusion-droits-relus',info);
@@ -626,6 +629,8 @@ test('exclusions : lecture des droits en échec, message, « Réessayer », le b
  await expect(bouton).toBeVisible();
  await expect(message).toHaveCount(0);
  await expect(reessayer).toHaveCount(0);
+ await expect(bouton).toBeFocused();
+ await expect(liste.getByRole('status').filter({hasText:'Vos droits d’accès ont été vérifiés.'})).toHaveCount(1);
  await pasDeDebordement(page);
  await preuve(page,'exclusions-droits-relus',info);
  await stabiliserLectures(page);await page.reload();

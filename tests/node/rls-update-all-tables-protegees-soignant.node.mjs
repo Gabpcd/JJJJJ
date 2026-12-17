@@ -1,10 +1,12 @@
-// Écriture directe d'un compte soignant sur missions, presences et contrats_mission : la RLS en est la protection.
+// Policies UPDATE et ALL de missions, presences et contrats_mission face à un compte soignant : la RLS en est la
+// protection. Portée : UPDATE et ALL seulement (les déclencheurs de protection de ces tables sont tous BEFORE UPDATE) ;
+// les policies INSERT et DELETE ne sont pas épinglées ici.
 //
 // Contexte (docs/GARDES_NULL_SECURITY_DEFINER.md §4) : est_admin_etablissement() vaut NULL pour un compte sans rôle
 // d'établissement, soignant compris ; les cinq déclencheurs de protection de ces trois tables qui testent
 // `NOT est_admin_etablissement()` ne s'appliquent donc pas à un soignant. Décision : ces déclencheurs ne sont pas
-// modifiés ici (lot dédié, B9). Ce qui protège ces tables contre une écriture directe d'un soignant, c'est la RLS
-// activée et forcée, et des policies UPDATE qui n'admettent que l'administration ou un membre habilité de
+// modifiés ici (lot dédié, B9). Ce qui protège ces tables contre un UPDATE direct d'un soignant, c'est la RLS
+// activée et forcée, et des policies UPDATE (et ALL) qui n'admettent que l'administration ou un membre habilité de
 // l'établissement. Ce test, statique et sans réseau, lit le relevé versionné supabase/schema/public.sql et échoue si
 // l'une des trois tables perd ENABLE ou FORCE ROW LEVEL SECURITY, ou si une policy UPDATE ou ALL ouverte à un rôle
 // client (authenticated, anon, public) change de texte, apparaît ou disparaît.
@@ -18,8 +20,8 @@ const RACINE = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const DUMP = readFileSync(join(RACINE, 'supabase/schema/public.sql'), 'utf8');
 const TABLES = ['missions', 'presences', 'contrats_mission'];
 const ROLES_CLIENTS = new Set(['authenticated', 'anon', 'public']);
-const POURQUOI = 'La protection de missions, presences et contrats_mission contre une écriture directe d\'un compte '
-  + 'soignant repose sur la RLS forcée et sur leurs policies UPDATE : les déclencheurs de protection qui testent '
+const POURQUOI = 'La protection de missions, presences et contrats_mission contre un UPDATE direct d\'un compte '
+  + 'soignant repose sur la RLS forcée et sur leurs policies UPDATE et ALL : les déclencheurs de protection qui testent '
   + '`NOT est_admin_etablissement()` ne s\'appliquent pas à un soignant (la fonction vaut NULL pour lui, '
   + 'docs/GARDES_NULL_SECURITY_DEFINER.md §4). Faire relire le changement avec ce point en tête (B9) avant de '
   + 'mettre à jour cet épinglage.';
@@ -95,5 +97,5 @@ test('policies épinglées : aucune n\'admet un compte par son identité de soig
 
 test('câblage : lancé par validate-pr', () => {
   const ci = readFileSync(join(RACINE, '.github/workflows/validate-pr.yml'), 'utf8');
-  assert.equal(occurrences(ci, 'node --test tests/node/rls-ecriture-soignant-tables-protegees.node.mjs'), 1);
+  assert.equal(occurrences(ci, 'node --test tests/node/rls-update-all-tables-protegees-soignant.node.mjs'), 1);
 });

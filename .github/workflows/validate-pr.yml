@@ -177,8 +177,8 @@ jobs:
       - name: Gardes NULL des SECURITY DEFINER — analyse statique du dump
         run: node --test tests/node/gardes-null-security-definer.node.mjs
 
-      - name: Écriture directe d'un soignant sur missions, presences, contrats_mission — RLS forcée et policies UPDATE/ALL épinglées
-        run: node --test tests/node/rls-ecriture-soignant-tables-protegees.node.mjs
+      - name: RLS forcée et policies UPDATE et ALL épinglées sur missions, presences, contrats_mission (compte soignant)
+        run: node --test tests/node/rls-update-all-tables-protegees-soignant.node.mjs
 
       - name: Visibilité établissement (B5b) — corps LIVE, empreintes et diff sans réseau
         run: node --test tests/node/visibilite-etablissement-permission.node.mjs

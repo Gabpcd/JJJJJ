@@ -1,5 +1,6 @@
 import { ReactNode } from 'react';
 import { useEtabPermissions, type PermissionsEtab } from '@/hooks/useEtabPermissions';
+import { useReessaiDroitsEtab } from '@/hooks/useReessaiDroitsEtab';
 
 interface Props {
   /** Permission requise (clé de PermissionsEtab) */
@@ -15,9 +16,11 @@ interface Props {
   /**
    * Affiché à la place de `fallback` quand la lecture des droits a échoué (réseau, serveur), avec de quoi relancer la
    * lecture. Absent (par défaut) : un échec de lecture se comporte comme un refus. Jamais affiché pour un compte qui
-   * n'a simplement pas la permission.
+   * n'a simplement pas la permission. `occupe` : relecture en cours après « Réessayer » ; le bloc reste monté (le
+   * focus reste sur son bouton), puis le résultat est annoncé dans une région `role="status"` et, si la lecture
+   * aboutit, le focus va à la commande revenue (useReessaiDroitsEtab).
    */
-  siErreur?: (reessayer: () => void) => ReactNode;
+  siErreur?: (reessayer: () => void, occupe: boolean) => ReactNode;
 }
 
 /**
@@ -46,13 +49,26 @@ interface Props {
  */
 export function SiPermissionEtab({ permission, permissions, mode = 'all', children, fallback = null, siErreur }: Props) {
   const { loading, permissions: perms, echecLecture, recharger } = useEtabPermissions();
-  if (loading) return null;
-  if (echecLecture && siErreur) return <>{siErreur(() => { void recharger(); })}</>;
+  const reessai = useReessaiDroitsEtab({ loading, echecLecture, recharger });
 
   const liste = permissions ?? [permission];
   const autorise = mode === 'all'
     ? liste.every((p) => perms[p])
     : liste.some((p) => perms[p]);
 
-  return <>{autorise ? children : fallback}</>;
+  // Sans siErreur : rendu historique, inchangé.
+  if (!siErreur) {
+    if (loading) return null;
+    return <>{autorise ? children : fallback}</>;
+  }
+
+  let contenu: ReactNode = null;
+  if (reessai.relance || (!loading && echecLecture)) contenu = siErreur(reessai.reessayer, reessai.relance);
+  else if (!loading) contenu = autorise ? <div ref={reessai.refCible} className="contents">{children}</div> : fallback;
+  return (
+    <>
+      {contenu}
+      <div ref={reessai.refStatut} role="status" tabIndex={-1} className="sr-only">{reessai.annonce}</div>
+    </>
+  );
 }

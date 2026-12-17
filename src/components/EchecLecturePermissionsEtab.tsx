@@ -4,8 +4,10 @@ import { RotateCw } from 'lucide-react';
 interface Props {
   /** Ce qui est indisponible tant que les droits ne sont pas relus (phrase courte, vouvoiement). */
   message: string;
-  /** Relance la lecture des droits (`recharger` de useEtabPermissions). */
+  /** Relance la lecture des droits (`reessayer` de useReessaiDroitsEtab). */
   onReessayer: () => void;
+  /** Relecture en cours : le bouton reste monté (le focus y reste), occupé et inactif. */
+  occupe?: boolean;
 }
 
 /**
@@ -13,7 +15,7 @@ interface Props {
  * (useEtabPermissions().echecLecture). Un simple défaut de permission ne l'affiche pas : la commande est alors
  * absente, sans explication, comme avant.
  */
-export function EchecLecturePermissionsEtab({ message, onReessayer }: Props) {
+export function EchecLecturePermissionsEtab({ message, onReessayer, occupe = false }: Props) {
   // Le message décrit le bouton : un autre bloc de la page peut porter son propre « Réessayer ».
   const idMessage = useId();
   return (
@@ -22,10 +24,13 @@ export function EchecLecturePermissionsEtab({ message, onReessayer }: Props) {
       <button
         type="button"
         aria-describedby={idMessage}
-        onClick={onReessayer}
-        className="inline-flex items-center gap-1 font-medium text-primary hover:underline underline-offset-2"
+        // aria-disabled plutôt que disabled : un bouton désactivé perd le focus.
+        aria-disabled={occupe || undefined}
+        aria-busy={occupe || undefined}
+        onClick={() => { if (!occupe) onReessayer(); }}
+        className="inline-flex items-center gap-1 font-medium text-primary hover:underline underline-offset-2 aria-disabled:cursor-wait aria-disabled:opacity-60"
       >
-        <RotateCw className="h-3.5 w-3.5" aria-hidden="true" /> Réessayer
+        <RotateCw className={`h-3.5 w-3.5${occupe ? ' animate-spin motion-reduce:animate-none' : ''}`} aria-hidden="true" /> Réessayer
       </button>
     </div>
   );

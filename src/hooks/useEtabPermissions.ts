@@ -1,4 +1,4 @@
-import { useEffect, useState, useCallback } from 'react';
+import { useEffect, useState, useCallback, useRef } from 'react';
 import { supabase } from '@/integrations/supabase/client';
 import { useAuth } from '@/contexts/AuthContext';
 
@@ -60,7 +60,9 @@ interface State {
  *
  * Aucun cache : chaque composant qui appelle le hook lit fn_mes_permissions_etab à son montage, puis à chaque
  * changement de compte, d'établissement ou de `enabled`. `recharger()` relance la lecture à la demande ; pendant une
- * lecture, `loading` vaut true et les permissions précédentes sont gardées.
+ * lecture, `loading` vaut true et les permissions précédentes sont gardées. Seule la DERNIÈRE lecture lancée écrit
+ * l'état : une réponse tardive (compte précédent, « Réessayer » doublé par une relecture, composant démonté) est
+ * ignorée.
  */
 export function useEtabPermissions(
   etablissementId?: string,
@@ -76,7 +78,11 @@ export function useEtabPermissions(
     echecLecture: false,
   });
 
+  // Numéro de la dernière lecture lancée : une réponse dont le numéro n'est plus le dernier est périmée.
+  const derniereLecture = useRef(0);
+
   const recharger = useCallback(async () => {
+    const lecture = ++derniereLecture.current;
     if (!enabled || !user) {
       setState({ loading: false, role: null, permissions: PERMISSIONS_VIDES, etablissementId: null, error: null, echecLecture: false });
       return;
@@ -85,6 +91,7 @@ export function useEtabPermissions(
     const { data, error } = await supabase.rpc('fn_mes_permissions_etab' as any, {
       p_etablissement_id: etablissementId ?? null,
     });
+    if (lecture !== derniereLecture.current) return;
     if (error) {
       setState({
         loading: false,
@@ -122,6 +129,8 @@ export function useEtabPermissions(
 
   useEffect(() => {
     void recharger();
+    // Changement de compte, d'établissement ou démontage : la lecture en cours devient périmée.
+    return () => { derniereLecture.current += 1; };
   }, [recharger]);
 
   return { ...state, recharger };

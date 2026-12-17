@@ -7,6 +7,7 @@ import { ModalConfirmation } from '@/components/ModalConfirmation';
 import { useEtablissementScope } from '@/hooks/useEtablissementScope';
 import { useEtabPermissions } from '@/hooks/useEtabPermissions';
 import { EchecLecturePermissionsEtab } from '@/components/EchecLecturePermissionsEtab';
+import { useReessaiDroitsEtab } from '@/hooks/useReessaiDroitsEtab';
 import { useNotification } from '@/contexts/NotificationContext';
 import { supabase } from '@/integrations/supabase/client';
 import { extraireMessageErreur } from '@/lib/erreurs';
@@ -33,7 +34,10 @@ export function ExclusionsContent() {
   // des droits en échec (réseau, serveur) : un message et de quoi relire ; un simple défaut de permission n'affiche rien.
   const { loading: permissionsLoading, permissions, echecLecture, recharger } = useEtabPermissions();
   const peutRetirer = !permissionsLoading && permissions.candidatures === true;
-  const lectureDroitsEnEchec = !permissionsLoading && echecLecture === true;
+  // Après « Réessayer », le message et son bouton restent montés pendant la relecture (focus gardé), puis le résultat
+  // est annoncé ; lecture aboutie : le focus va au premier bouton de retrait revenu.
+  const reessai = useReessaiDroitsEtab({ loading: permissionsLoading, echecLecture: echecLecture === true, recharger });
+  const lectureDroitsEnEchec = reessai.relance || (!permissionsLoading && echecLecture === true);
   const { afficherNotification } = useNotification();
   const [exclusions, setExclusions] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -99,11 +103,12 @@ export function ExclusionsContent() {
       {exclusions.length === 0 ? (
         <EmptyState illustration={<IllustrationBouclier />} titre="Aucune exclusion" description="Vous n'avez bloqué personne." />
       ) : (
-        <div className="space-y-3">
+        <div ref={reessai.refCible} className="space-y-3">
           {lectureDroitsEnEchec && (
             <EchecLecturePermissionsEtab
               message="Vos droits d’accès n’ont pas pu être vérifiés : le retrait d’une exclusion est indisponible pour le moment."
-              onReessayer={() => { void recharger(); }}
+              onReessayer={reessai.reessayer}
+              occupe={reessai.relance}
             />
           )}
           {exclusions.map((e: any) => (
@@ -124,6 +129,8 @@ export function ExclusionsContent() {
           ))}
         </div>
       )}
+
+      <div ref={reessai.refStatut} role="status" tabIndex={-1} className="sr-only">{reessai.annonce}</div>
 
       <ModalConfirmation
         ouvert={!!suppressionExcluId}

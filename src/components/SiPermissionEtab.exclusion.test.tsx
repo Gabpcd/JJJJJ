@@ -1,9 +1,10 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { SiPermissionEtab } from './SiPermissionEtab';
 import { BoutonExclusion } from './BoutonExclusion';
 import { CommandeExclusionEtablissement } from './CommandeExclusionEtablissement';
+import { ANNONCE_DROITS_ECHEC, ANNONCE_DROITS_VERIFIES } from '@/hooks/useReessaiDroitsEtab';
 
 // Montage du détail de mission (DetailMission.tsx → CommandeExclusionEtablissement) : la commande « Ne plus travailler
 // ensemble » côté établissement est enveloppée dans <SiPermissionEtab permission="candidatures" siErreur=…> ; le vrai
@@ -120,6 +121,122 @@ describe('Commande d’exclusion côté établissement — permission candidatur
   }
 });
 
+/** Réponse retenue : resolve(valeur) la libère. */
+function differee<T>() {
+  let resolve!: (v: T) => void;
+  const promesse = new Promise<T>((r) => { resolve = r; });
+  return { promesse, resolve };
+}
+const ECHEC = { data: null, error: { message: 'réseau' } };
+const statut = () => screen.getByRole('status');
+
+describe('Réponses périmées : seule la dernière lecture lancée écrit l’état', () => {
+  it('échec tardif du compte précédent après le succès du compte courant : ni message, la commande reste', async () => {
+    const lectureA = differee<unknown>();
+    mocks.rpc.mockReturnValueOnce(lectureA.promesse).mockResolvedValueOnce(reponse('RH', true));
+    const { rerender } = render(<CommandeExclusionEtablissement soignantId="soignant-id" />);
+    mocks.auth = { user: { id: 'membre-b' } };
+    rerender(<CommandeExclusionEtablissement soignantId="soignant-id" />);
+    await waitFor(() => expect(commande()).not.toBeNull());
+    await act(async () => { lectureA.resolve(ECHEC); await lectureA.promesse; });
+    expect(message()).toBeNull();
+    expect(commande()).not.toBeNull();
+  });
+
+  it('lectures croisées : « Réessayer » doublé par une relecture du nouveau compte, la réponse du réessai arrive après', async () => {
+    const reessai = differee<unknown>();
+    const nouveauCompte = differee<unknown>();
+    mocks.rpc
+      .mockResolvedValueOnce(ECHEC)
+      .mockReturnValueOnce(reessai.promesse)
+      .mockReturnValueOnce(nouveauCompte.promesse);
+    const { rerender } = render(<CommandeExclusionEtablissement soignantId="soignant-id" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Réessayer' }));
+    mocks.auth = { user: { id: 'membre-b' } };
+    rerender(<CommandeExclusionEtablissement soignantId="soignant-id" />);
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledTimes(3));
+    // La lecture du nouveau compte (la dernière) aboutit d'abord, puis le réessai (périmé) répond en échec.
+    await act(async () => { nouveauCompte.resolve(reponse('RH', true)); await nouveauCompte.promesse; });
+    await waitFor(() => expect(commande()).not.toBeNull());
+    await act(async () => { reessai.resolve(ECHEC); await reessai.promesse; });
+    expect(message()).toBeNull();
+    expect(commande()).not.toBeNull();
+  });
+
+  it('lectures croisées dans l’autre ordre : le succès périmé n’écrase pas l’échec de la dernière lecture', async () => {
+    const lectureA = differee<unknown>();
+    const lectureB = differee<unknown>();
+    mocks.rpc.mockReturnValueOnce(lectureA.promesse).mockReturnValueOnce(lectureB.promesse);
+    const { rerender } = render(<CommandeExclusionEtablissement soignantId="soignant-id" />);
+    mocks.auth = { user: { id: 'membre-b' } };
+    rerender(<CommandeExclusionEtablissement soignantId="soignant-id" />);
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledTimes(2));
+    await act(async () => { lectureB.resolve(ECHEC); await lectureB.promesse; });
+    expect(await screen.findByText(MESSAGE_ECHEC)).toBeTruthy();
+    await act(async () => { lectureA.resolve(reponse('RH', true)); await lectureA.promesse; });
+    expect(message()).not.toBeNull();
+    expect(commande()).toBeNull();
+  });
+});
+
+describe('« Réessayer » : bloc gardé pendant la relecture, focus et annonce', () => {
+  it('relecture en cours : message et bouton restent montés, bouton occupé et toujours focalisé', async () => {
+    const relecture = differee<unknown>();
+    mocks.rpc.mockResolvedValueOnce(ECHEC).mockReturnValueOnce(relecture.promesse);
+    monter();
+    const bouton = await screen.findByRole('button', { name: 'Réessayer' });
+    bouton.focus();
+    fireEvent.click(bouton);
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledTimes(2));
+    expect(message()).not.toBeNull();
+    expect(bouton.isConnected).toBe(true);
+    expect(bouton.getAttribute('aria-busy')).toBe('true');
+    expect(bouton.getAttribute('aria-disabled')).toBe('true');
+    expect(document.activeElement).toBe(bouton);
+    // Second appui pendant la relecture : ignoré.
+    fireEvent.click(bouton);
+    expect(mocks.rpc).toHaveBeenCalledTimes(2);
+    await act(async () => { relecture.resolve(reponse('RH', true)); await relecture.promesse; });
+  });
+
+  it('relecture aboutie : la commande revient, reçoit le focus, « droits vérifiés » est annoncé', async () => {
+    mocks.rpc.mockResolvedValueOnce(ECHEC).mockResolvedValueOnce(reponse('RH', true));
+    monter();
+    const bouton = await screen.findByRole('button', { name: 'Réessayer' });
+    bouton.focus();
+    fireEvent.click(bouton);
+    await waitFor(() => expect(commande()).not.toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(commande()));
+    expect(statut().textContent).toBe(ANNONCE_DROITS_VERIFIES);
+    expect(message()).toBeNull();
+  });
+
+  it('relecture qui lit un refus : ni commande ni message, le focus va à l’annonce', async () => {
+    mocks.rpc.mockResolvedValueOnce(ECHEC).mockResolvedValueOnce(reponse('LECTURE_SEULE', false));
+    monter();
+    const bouton = await screen.findByRole('button', { name: 'Réessayer' });
+    bouton.focus();
+    fireEvent.click(bouton);
+    await waitFor(() => expect(statut().textContent).toBe(ANNONCE_DROITS_VERIFIES));
+    await waitFor(() => expect(document.activeElement).toBe(statut()));
+    expect(commande()).toBeNull();
+    expect(message()).toBeNull();
+  });
+
+  it('relecture de nouveau en échec : le bouton garde le focus, l’échec est annoncé', async () => {
+    mocks.rpc.mockResolvedValueOnce(ECHEC).mockResolvedValueOnce(ECHEC);
+    monter();
+    const bouton = await screen.findByRole('button', { name: 'Réessayer' });
+    bouton.focus();
+    fireEvent.click(bouton);
+    await waitFor(() => expect(statut().textContent).toBe(ANNONCE_DROITS_ECHEC));
+    expect(message()).not.toBeNull();
+    expect(document.activeElement).toBe(bouton);
+    expect(bouton.getAttribute('aria-busy')).toBeNull();
+    expect(commande()).toBeNull();
+  });
+});
+
 describe('SiPermissionEtab sans siErreur — rendu par défaut inchangé pour ses autres usages', () => {
   it('lecture des permissions en échec : rien n’est affiché (ni enfant ni message)', async () => {
     mocks.rpc.mockResolvedValue({ data: null, error: { message: 'réseau' } });
@@ -132,6 +249,7 @@ describe('SiPermissionEtab sans siErreur — rendu par défaut inchangé pour se
     await new Promise((r) => setTimeout(r, 0));
     expect(commande()).toBeNull();
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByRole('status')).toBeNull();
   });
 
   it('lecture des permissions en échec : le fallback est affiché', async () => {
