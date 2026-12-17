@@ -97,3 +97,44 @@ export function getAttribution(): Attribution {
     return {};
   }
 }
+
+const CHAMPS_ATTRIBUTION = [
+  'utm_source', 'utm_medium', 'utm_campaign', 'utm_content', 'utm_term',
+  'referrer', 'ref_code', 'landing_path', 'captured_at',
+] as const;
+
+function nettoyer(valeur: unknown): Attribution {
+  if (!valeur || typeof valeur !== 'object') return {};
+  const source = valeur as Record<string, unknown>;
+  const propre: Attribution = {};
+  for (const champ of CHAMPS_ATTRIBUTION) {
+    const v = source[champ];
+    if (typeof v === 'string' && v.trim()) propre[champ] = v.trim().slice(0, champ === 'referrer' ? 500 : 255);
+  }
+  return propre;
+}
+
+function porteUnSignal(a: Attribution): boolean {
+  return !!(a.utm_source || a.utm_medium || a.utm_campaign || a.utm_content || a.utm_term || a.ref_code || a.referrer);
+}
+
+/**
+ * Copie de l'attribution jointe à la création du compte (métadonnées Auth) :
+ * le lien de confirmation s'ouvre souvent dans un autre navigateur (webmail,
+ * navigateur intégré d'une messagerie), qui n'a pas ce localStorage.
+ * Renvoie `undefined` pour une arrivée directe (rien à garder).
+ */
+export function attributionPourMetadonnees(): Attribution | undefined {
+  const a = nettoyer(getAttribution());
+  return porteUnSignal(a) ? a : undefined;
+}
+
+/**
+ * Attribution envoyée à l'enregistrement du profil. Premier contact : celle
+ * notée à la création du compte l'emporte (elle est antérieure) ; à défaut,
+ * celle de ce navigateur.
+ */
+export function attributionInscription(metadonnees: unknown): Attribution {
+  const duCompte = nettoyer((metadonnees as { attribution?: unknown } | null | undefined)?.attribution);
+  return porteUnSignal(duCompte) ? duCompte : getAttribution();
+}

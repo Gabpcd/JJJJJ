@@ -213,7 +213,7 @@ test('complétion depuis mission : brouillon conservé, garde publication, créa
   await page.getByLabel(`Début du créneau 1 du ${jour}`, { exact: true }).fill('07:00');
   await page.getByLabel(`Fin du créneau 1 du ${jour}`, { exact: true }).fill('19:00');
   await page.getByLabel('Taux horaire brut * (€/h)', { exact: true }).fill('30');
-  await page.getByRole('button', { name: 'Publier la mission', exact: true }).click();
+  await page.getByRole('button', { name: 'Enregistrer et compléter mon établissement', exact: true }).click();
   await expect(page).toHaveURL(/\/inscription\/completer$/);
   expect(state.mission).toBeNull();
   expect(parcours.donnees.missionFormulaire).toMatchObject({ intitule: titre, profession: 'IDE', contratPreference: 'SALARIE', tauxHoraire: '30', creneaux: [{ debut: '2030-10-15T05:00:00.000Z', fin: '2030-10-15T17:00:00.000Z' }] });

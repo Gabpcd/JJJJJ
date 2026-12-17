@@ -33,7 +33,15 @@ vi.mock("@/integrations/supabase/client", () => ({
   },
 }));
 vi.mock("@/hooks/useRole", () => ({ reinitialiserCacheRole: vi.fn() }));
-vi.mock("@/lib/attribution", () => ({ getAttribution: () => ({}) }));
+const attribution = vi.hoisted(() => ({
+  pourMetadonnees: vi.fn(),
+  inscription: vi.fn(),
+}));
+vi.mock("@/lib/attribution", () => ({
+  getAttribution: () => ({}),
+  attributionPourMetadonnees: attribution.pourMetadonnees,
+  attributionInscription: attribution.inscription,
+}));
 const input = {
   type: "SOIGNANT" as const,
   email: "  TEST@example.org ",
@@ -209,6 +217,24 @@ describe("inscription progressive", () => {
     expect(m.signUp).not.toHaveBeenCalled();
     expect(m.signIn).not.toHaveBeenCalled();
     expect(m.rpc).toHaveBeenCalledWith("fn_demarrer_inscription", expect.anything());
+  });
+  it("joint l’attribution d’arrivée au compte créé, pour un lien de confirmation ouvert ailleurs", async () => {
+    attribution.pourMetadonnees.mockReturnValue({ utm_source: "prospection", utm_medium: "email" });
+    m.signUp.mockResolvedValue({ data: { session: null, user: { identities: [{}] } }, error: null });
+    expect(await creerCompteRapide({ ...input, type: "ETABLISSEMENT" })).toBe("confirmation");
+    expect(m.signUp.mock.calls[0][0].options.data).toEqual({
+      inscription_progressive: expect.objectContaining({ type: "ETABLISSEMENT" }),
+      attribution: { utm_source: "prospection", utm_medium: "email" },
+    });
+  });
+  it("envoie au profil l’attribution reprise des métadonnées du compte", async () => {
+    const user_metadata = { attribution: { utm_source: "prospection" } };
+    attribution.inscription.mockReturnValue({ utm_source: "prospection" });
+    m.getSession.mockResolvedValue({ data: { session: { access_token: "token", user: { email: "test@example.org", user_metadata } } } });
+    m.invoke.mockResolvedValue({ data: { ok: false, code: "X", message: "refus" }, error: null });
+    await expect(finaliserProfil("ETABLISSEMENT", { nom: "Résidence", siret: "1", type: "EHPAD", ville: "Lyon" })).rejects.toBeTruthy();
+    expect(attribution.inscription).toHaveBeenCalledWith(user_metadata);
+    expect(m.invoke.mock.calls[0][1].body.attribution).toEqual({ utm_source: "prospection" });
   });
   it("ne prétend pas finaliser sans session", async () => {
     m.getSession.mockResolvedValue({ data: { session: null } });

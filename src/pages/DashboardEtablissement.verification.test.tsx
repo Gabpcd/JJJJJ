@@ -7,6 +7,8 @@ import DashboardEtablissement from './DashboardEtablissement';
 const mocks = vi.hoisted(() => ({
   publication: undefined as boolean | null | undefined,
   bloqueLe: null as string | null,
+  contrat: null as boolean | null,
+  statut: 'EN_COURS' as string | null,
   query: vi.fn(),
   lireScope: vi.fn(),
   scope: {
@@ -19,7 +21,7 @@ vi.mock('@tanstack/react-query', () => ({
   useQuery: (options: { enabled: boolean }) => {
     mocks.query(options);
     return { isLoading: false, data: options.enabled ? {
-      etab: { nom: 'Établissement de recette', peut_publier_missions: mocks.publication, bloque_auto_le: mocks.bloqueLe },
+      etab: { nom: 'Établissement de recette', peut_publier_missions: mocks.publication, bloque_auto_le: mocks.bloqueLe, contrat_service_signe: mocks.contrat, statut_verification: mocks.statut },
       aDejaPublie: false,
     } : undefined };
   },
@@ -35,6 +37,8 @@ beforeEach(() => {
   mocks.lireScope.mockReset().mockImplementation(() => mocks.scope);
   mocks.publication = undefined;
   mocks.bloqueLe = null;
+  mocks.contrat = null;
+  mocks.statut = 'EN_COURS';
   Object.assign(mocks.scope, { etablissementId: 'recette', parcours: { type_compte: 'ETABLISSEMENT' }, loading: false, resolved: true, error: null });
 });
 
@@ -115,9 +119,45 @@ describe('Cohérence de la vérification sur la première mission', () => {
     mocks.bloqueLe = null;
     render(<MemoryRouter><DashboardEtablissement /></MemoryRouter>);
     expect(screen.getByText('Votre compte est en cours de vérification')).toBeInTheDocument();
-    expect(screen.getByText('Vérification en cours')).toBeInTheDocument();
     expect(screen.queryByText('Validé', { exact: true })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Publier une mission' })).toBeEnabled();
+    // Ce qui reste à faire est nommé, avec l'action qui y mène.
+    expect(screen.getByTestId('activation-contrat')).toHaveTextContent('Contrat de serviceÀ signer');
+    expect(screen.getByTestId('activation-verification')).toHaveTextContent('Vérification de l’établissementFINESS de l’établissement, identité et habilitation du représentant, puis validation par l’équipe Jolene');
+    expect(screen.getByRole('button', { name: 'Signer le contrat' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Voir mon dossier' })).toBeEnabled();
+    // Le bouton principal ne promet pas une publication que le serveur refusera.
+    expect(screen.queryByRole('button', { name: 'Publier une mission' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Préparer ma mission' })).toBeEnabled();
+    expect(screen.getByText(/elle reste en brouillon d’ici là/)).toBeInTheDocument();
+  });
+
+  it('dossier refusé : l’étape dit qu’il est à corriger, pas qu’il reste des pièces à déposer', () => {
+    mocks.publication = false;
+    mocks.contrat = true;
+    mocks.statut = 'REJETE';
+    render(<MemoryRouter><DashboardEtablissement /></MemoryRouter>);
+    expect(screen.getByTestId('activation-verification')).toHaveTextContent('Dossier à corriger : le motif est indiqué sur la page d’activation');
+    expect(screen.getByRole('button', { name: 'Corriger mon dossier' })).toBeEnabled();
+    expect(screen.queryByRole('button', { name: 'Voir mon dossier' })).not.toBeInTheDocument();
+  });
+
+  it('mène à la page d’activation depuis chaque étape restante', () => {
+    mocks.publication = false;
+    render(<MemoryRouter><Routes>
+      <Route path="/" element={<DashboardEtablissement />} />
+      <Route path="/etablissement/activer" element={<h1>Activation</h1>} />
+    </Routes></MemoryRouter>);
+    fireEvent.click(screen.getByRole('button', { name: 'Signer le contrat' }));
+    expect(screen.getByRole('heading', { name: 'Activation' })).toBeInTheDocument();
+  });
+
+  it('contre-épreuve : un contrat signé est affiché comme fait, sans bouton de signature', () => {
+    mocks.publication = false;
+    mocks.contrat = true;
+    render(<MemoryRouter><DashboardEtablissement /></MemoryRouter>);
+    expect(screen.getByTestId('activation-contrat')).toHaveTextContent('Contrat de serviceSigné');
+    expect(screen.queryByRole('button', { name: 'Signer le contrat' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Voir mon dossier' })).toBeInTheDocument();
   });
 
   it('confirme la vérification seulement lorsque la publication est autorisée explicitement', () => {
@@ -127,5 +167,7 @@ describe('Cohérence de la vérification sur la première mission', () => {
     expect(screen.getByText('Validé', { exact: true })).toBeInTheDocument();
     expect(screen.queryByText('Votre compte est en cours de vérification')).not.toBeInTheDocument();
     expect(screen.queryByText('Vérification en cours')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('activation-contrat')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Publier une mission' })).toBeEnabled();
   });
 });

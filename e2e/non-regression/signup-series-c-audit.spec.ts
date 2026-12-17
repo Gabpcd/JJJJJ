@@ -835,7 +835,7 @@ test.describe('inscriptions mobile Série C', () => {
       const savedDraftResponse = page.waitForResponse(
         (response) => new URL(response.url()).pathname.endsWith('/rpc/fn_enregistrer_parcours_inscription'),
       );
-      await page.getByRole('button', { name: /^Publier la mission/ }).click();
+      await page.getByRole('button', { name: 'Enregistrer et compléter mon établissement', exact: true }).click();
       expect((await savedDraftResponse).ok(), 'le brouillon doit être enregistré en SQL').toBe(true);
       await expect(page).toHaveURL(/\/inscription\/completer$/);
       await page.getByRole('button', { name: 'Retour', exact: true }).click();
@@ -846,7 +846,7 @@ test.describe('inscriptions mobile Série C', () => {
       await expect(page.getByLabel('Intitulé *', { exact: true })).toHaveValue('Renfort IDE — audit inscription');
       await expect(page.getByLabel(`Début du créneau 1 du ${missionDate}`, { exact: true })).toHaveValue('07:00');
       await expect(page.getByLabel(`Fin du créneau 1 du ${missionDate}`, { exact: true })).toHaveValue('19:00');
-      await page.getByRole('button', { name: /^Publier la mission/ }).click();
+      await page.getByRole('button', { name: 'Enregistrer et compléter mon établissement', exact: true }).click();
       await expect(page).toHaveURL(/\/inscription\/completer$/);
       await fillEtablissementProfile(page, uniqueValidSiret());
       await expectMobileFormIntegrity(page, '/inscription/etablissement-profil', testInfo);

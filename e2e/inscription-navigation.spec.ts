@@ -149,7 +149,7 @@ for (const viewport of [{width:390,height:844},{width:1440,height:900}]) {
     await expect(page.getByText(/Veuillez compléter votre SIRET/)).toHaveCount(0);
     await expect(page.getByText(/Votre contrat de service n.est pas encore signé/)).toHaveCount(0);
     await preuve(page,`etablissement-brouillon-${viewport.width}`,testInfo,page.getByRole('heading',{name:'Publier une mission',exact:true}));
-    await page.getByRole('button',{name:/^Publier la mission/}).click();
+    await page.getByRole('button',{name:'Enregistrer et compléter mon établissement',exact:true}).click();
     await expect(page).toHaveURL(/inscription\/completer/);
     expect((parcours.donnees.missionFormulaire as any)?.intitule).toBe('Renfort de nuit');
     expect(mutations).toEqual([]); expect(errors).toEqual([]);
