@@ -2,6 +2,7 @@
 -- opposition, idempotence, décisions admin et entonnoir de la cohorte réelle.
 -- §9 : adresses MSSanté exclues et brouillons MSSanté expirés (20261116143942).
 -- §11 : zéro visible (décompte des cibles) et liste d'appels hebdomadaire (20261124123500).
+-- §13 : zones, textes, rotation et relance unique (20261218090000).
 -- Staging uniquement ; toutes les fixtures et mutations sont annulées.
 BEGIN;
 SET LOCAL statement_timeout = '60s';
@@ -104,7 +105,9 @@ BEGIN
   IF position('(répertoire FINESS et Annuaire Santé)' IN v_corps) = 0
      OR position('« STOP »' IN v_corps) = 0
      OR position('15 % HT' IN v_corps) = 0
-     OR position('utm_campaign=agent-prospection' IN v_corps) = 0 THEN
+     -- Depuis 20261218090000, le lien reste dans la colonne lien, hors du corps.
+     OR NOT EXISTS (SELECT 1 FROM public.growth_brouillons
+                    WHERE id = v_id AND position('utm_campaign=agent-prospection' IN lien) > 0) THEN
     RAISE EXCEPTION 'Corps de prospection incomplet (mention d''opposition, tarif ou lien UTM)';
   END IF;
   IF (SELECT statut FROM public.growth_brouillons WHERE id = v_id) <> 'BROUILLON' THEN
@@ -152,11 +155,14 @@ BEGIN
       WHERE idempotence_key = 'posts:' || to_char(now() AT TIME ZONE 'Europe/Paris', 'IYYY-"S"IW') || ':linkedin') <> 1 THEN
     RAISE EXCEPTION 'Posts : un seul LinkedIn attendu pour la semaine courante';
   END IF;
-  -- Phrase BMO : préposition élidée (20261120150000), et jamais de catégorie agrégée.
+  -- Chiffres BMO (20261218090000) : seulement ceux que publie le baromètre du site
+  -- (private.fn_growth_bmo_publie). Le marché fictif ZZ n'y figure pas : aucun
+  -- chiffre, même si acquisition_territoires en porte un (120, 40 %).
   SELECT corps INTO v_corps FROM public.growth_brouillons
    WHERE agent = 'POST_SOCIAL' AND departement = 'ZZ' AND profession = 'AS';
-  IF COALESCE(position('France Travail recense 120 projets de recrutement d''aides-soignants dans le ZZ en 2026, dont 40 % jugés difficiles par les employeurs (enquête BMO).' IN v_corps), 0) = 0 THEN
-    RAISE EXCEPTION 'Post aides-soignants : phrase BMO absente ou mal accordée — %', v_corps;
+  IF v_corps IS NULL OR position('France Travail' IN v_corps) > 0 OR position('120 projets' IN v_corps) > 0
+     OR position('40 %' IN v_corps) > 0 THEN
+    RAISE EXCEPTION 'Post aides-soignants : un chiffre BMO non publié par le baromètre est cité — %', v_corps;
   END IF;
   IF EXISTS (SELECT 1 FROM public.growth_brouillons
              WHERE agent = 'POST_SOCIAL' AND departement = 'ZZ' AND profession = 'IDE'
@@ -427,9 +433,10 @@ BEGIN
     sequence_etape, corps, statut, valide_le, envoye_le, idempotence_key)
   VALUES
     ('PROSPECTION_ETABLISSEMENT', 'EMAIL', 'PROSPECT_ETABLISSEMENT', 'ZZGROW020', 'direction@ch-recette.mssante.fr',
-     1, 'Recette', 'ENVOYE', now(), now(), 'recette-mssante:ZZGROW020:etape1'),
+     -- Envoi constaté il y a 8 jours : la relance unique part au plus tôt 7 jours après (20261218090000).
+     1, 'Recette', 'ENVOYE', now(), now() - interval '8 days', 'recette-mssante:ZZGROW020:etape1'),
     ('PROSPECTION_ETABLISSEMENT', 'EMAIL', 'PROSPECT_ETABLISSEMENT', 'ZZGROW021', 'direction@ch-recette-classique.test',
-     1, 'Recette', 'ENVOYE', now(), now(), 'recette-mssante:ZZGROW021:etape1');
+     1, 'Recette', 'ENVOYE', now(), now() - interval '8 days', 'recette-mssante:ZZGROW021:etape1');
 
   v_res := private.fn_growth_agent_prospection();
   IF EXISTS (SELECT 1 FROM public.growth_brouillons
@@ -774,9 +781,9 @@ BEGIN
      OR (SELECT contexte->'score' ? 'email' FROM public.growth_brouillons WHERE id = v_id_tel) IS NOT FALSE THEN
     RAISE EXCEPTION 'Appels : score (type 40, sans part email), numéro ou source absents de la fiche 001';
   END IF;
-  -- Script : la phrase de commission de la FAQ de l'accueil, la possibilité de
+  -- Script : la phrase de commission unique (20261218090000), la possibilité de
   -- ne plus être rappelé, aucune comparaison avec un autre prestataire.
-  IF COALESCE(position('Jolene facture à l''établissement une commission de 15 % HT sur la base financière validée : honoraires HT pour une mission libérale ou rémunération brute contractuelle pour une mission salariée' IN v_corps), 0) = 0
+  IF COALESCE(position('Une commission de 15 % HT, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais d''entrée.' IN v_corps), 0) = 0
      OR COALESCE(position('publié dans les annuaires publics des établissements de santé (répertoire FINESS et Annuaire Santé)' IN v_corps), 0) = 0
      OR COALESCE(position('Jolene ne vous rappellera plus' IN v_corps), 0) = 0
      OR v_corps ~* '(intérim|agence)' THEN
@@ -1317,6 +1324,15 @@ BEGIN
      OR (SELECT email FROM public.sales_contacts WHERE id = v_contact_pub) IS DISTINCT FROM 'contact@ehpad-public-un.test' THEN
     RAISE EXCEPTION 'Adresses publiques : le constat d''envoi doit copier l''adresse de l''annuaire sur la fiche CRM — %', v_res;
   END IF;
+  -- Relance unique (20261218090000) : jamais moins de 7 jours après l'envoi constaté, même échue côté CRM.
+  UPDATE public.sales_contacts SET prochaine_action_le = now() - interval '1 minute' WHERE id = v_contact_pub;
+  v_res := private.fn_growth_agent_prospection();
+  IF (v_res->>'relances')::integer IS DISTINCT FROM 0
+     OR EXISTS (SELECT 1 FROM public.growth_brouillons b
+                WHERE b.cible_type = 'CONTACT_CRM' AND b.cible_id = v_contact_pub::text) THEN
+    RAISE EXCEPTION 'Relance : aucune relance avant 7 jours après l''envoi constaté — %', v_res;
+  END IF;
+  UPDATE public.growth_brouillons SET envoye_le = now() - interval '8 days' WHERE id = v_id_pub;
   UPDATE public.prospects_etablissements SET email = 'nouvelle@ehpad-public-un.test' WHERE finess = 'ZXPUB001';
   IF private.fn_growth_mention_opposition('ZXPUB001', 'nouvelle@ehpad-public-un.test') IS NOT NULL THEN
     RAISE EXCEPTION 'Adresses publiques : une adresse écrite après l''import, sans provenance à elle, ne doit recevoir aucune mention (ni celle de l''annuaire, ni l''historique)';
@@ -1348,6 +1364,105 @@ BEGIN
          FROM public.growth_brouillons b
          WHERE b.cible_type = 'CONTACT_CRM' AND b.cible_id = v_contact_pub::text) IS NOT FALSE THEN
     RAISE EXCEPTION 'Adresses publiques : la relance doit porter la mention et l''origine de l''annuaire — %', v_res;
+  END IF;
+
+  -- 13. Zones, textes, rotation et relance unique (20261218090000).
+  -- 13.a Droits : les trois fonctions neuves restent fermées à anon et authenticated.
+  IF has_function_privilege('anon', 'private.fn_growth_phrase_commission()', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'private.fn_growth_phrase_commission()', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'private.fn_growth_zones_libelle(text[])', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'private.fn_growth_motif_texte_remplace()', 'EXECUTE') THEN
+    RAISE EXCEPTION 'Zones et textes : une fonction neuve est exécutable par anon ou authenticated';
+  END IF;
+  -- 13.b Sources uniques : zones nommées seulement si toutes sont connues ; commission
+  -- sur la base financière validée, sans comparaison.
+  IF private.fn_growth_zones_libelle(ARRAY['75','77','78','91','92','93','94','95','22','29','35','56','44'])
+       IS DISTINCT FROM 'en Île-de-France, en Bretagne et en Loire-Atlantique'
+     OR private.fn_growth_zones_libelle(ARRAY['75','92','56'])
+       IS DISTINCT FROM 'à Paris, dans les Hauts-de-Seine et dans le Morbihan'
+     OR private.fn_growth_zones_libelle(ARRAY['75','13']) IS NOT NULL
+     OR private.fn_growth_phrase_commission() IS DISTINCT FROM
+        'Une commission de 15 % HT, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais d''entrée. Vous ne payez que lorsque vous recrutez.'
+     -- Chiffres BMO du baromètre : « au moins » et aucune part pour le Morbihan
+     -- (valeur masquée), part pour Paris ; rien hors des treize départements.
+     OR private.fn_growth_bmo_phrase('56', 'AS') IS DISTINCT FROM
+        'Dans le département 56, les employeurs déclarent au moins 971 projets de recrutement d’aides-soignants en 2026 (Enquête BMO 2026, France Travail).'
+     OR (private.fn_growth_bmo_publie('75', 'AS')->>'difficulte_pct')::integer IS DISTINCT FROM 28
+     OR private.fn_growth_bmo_publie('ZZ', 'AS') IS NOT NULL
+     OR private.fn_growth_bmo_publie('75', 'IDE') IS NOT NULL THEN
+    RAISE EXCEPTION 'Zones et textes : libellé des zones, phrase de commission ou chiffres BMO inattendus';
+  END IF;
+  IF has_function_privilege('authenticated', 'private.fn_growth_bmo_publie(text,text)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'private.fn_growth_bmo_phrase(text,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'Zones et textes : fonction BMO exécutable par authenticated';
+  END IF;
+  -- 13.c Aucun brouillon en file avec l'ancien texte (données réelles du staging et fixtures).
+  IF EXISTS (SELECT 1 FROM public.growth_brouillons
+             WHERE statut = 'BROUILLON'
+               AND corps ~ '(sans passer par une agence|Nous démarrons dans votre secteur|Pas de marge d|en 2 minutes)') THEN
+    RAISE EXCEPTION 'Zones et textes : un brouillon à l''ancien texte est encore en file';
+  END IF;
+  -- 13.d Rotation : marché fictif ZW, une seule place. « Alpha » passe en tête par son
+  -- nom mais a déjà un brouillon expiré jamais validé : la place va à l'établissement
+  -- jamais proposé ; Alpha vient ensuite, compté comme reproposé.
+  UPDATE public.growth_config SET valeur = 'ZW' WHERE cle = 'agents_departements_cibles';
+  UPDATE public.growth_config SET valeur = '500' WHERE cle = 'agents_prospection_quota_jour';
+  INSERT INTO public.prospects_etablissements (finess, nom, type_jolene, email, ville, departement, statut_sourcing)
+  VALUES
+    ('ZWROT001', 'EHPAD Recette Alpha', 'EHPAD', 'contact@ehpad-recette-alpha.test', 'Recetteville', 'ZW', 'A_QUALIFIER'),
+    ('ZWROT002', 'EHPAD Recette Beta', 'EHPAD', 'contact@ehpad-recette-beta.test', 'Recetteville', 'ZW', 'A_QUALIFIER');
+  INSERT INTO public.growth_brouillons (agent, canal, cible_type, cible_id, destinataire_email, departement,
+    sequence_etape, corps, statut, idempotence_key, cree_le, maj_le, expire_le)
+  VALUES ('PROSPECTION_ETABLISSEMENT', 'EMAIL', 'PROSPECT_ETABLISSEMENT', 'ZWROT001', 'contact@ehpad-recette-alpha.test', 'ZW',
+    1, 'Recette', 'EXPIRE', 'recette-rotation:ZWROT001:etape1:expire', now() - interval '20 days', now() - interval '6 days',
+    now() - interval '6 days');
+  SELECT count(*) INTO v_n FROM public.growth_brouillons WHERE agent = 'PROSPECTION_ETABLISSEMENT' AND statut = 'BROUILLON';
+  UPDATE public.growth_config SET valeur = (v_n + 1)::text WHERE cle = 'agents_prospection_file_max';
+  v_res := private.fn_growth_agent_prospection();
+  IF (v_res->>'premiers_contacts')::integer IS DISTINCT FROM 1
+     OR (v_res->>'cibles_reproposees')::integer IS DISTINCT FROM 0
+     OR NOT EXISTS (SELECT 1 FROM public.growth_brouillons
+                    WHERE cible_id = 'ZWROT002' AND statut = 'BROUILLON' AND (contexte->>'deja_proposes')::integer = 0)
+     OR EXISTS (SELECT 1 FROM public.growth_brouillons WHERE cible_id = 'ZWROT001' AND statut = 'BROUILLON') THEN
+    RAISE EXCEPTION 'Rotation : la place doit aller à l''établissement jamais proposé — %', v_res;
+  END IF;
+  UPDATE public.growth_config SET valeur = (v_n + 2)::text WHERE cle = 'agents_prospection_file_max';
+  v_res := private.fn_growth_agent_prospection();
+  IF (v_res->>'cibles_reproposees')::integer IS DISTINCT FROM 1
+     OR NOT EXISTS (SELECT 1 FROM public.growth_brouillons
+                    WHERE cible_id = 'ZWROT001' AND statut = 'BROUILLON' AND (contexte->>'deja_proposes')::integer = 1) THEN
+    RAISE EXCEPTION 'Rotation : un établissement déjà proposé revient après les jamais proposés — %', v_res;
+  END IF;
+  -- 13.e Texte : sujet court, un seul appel à l'action, mention d'opposition en dernier.
+  SELECT corps INTO v_corps FROM public.growth_brouillons WHERE cible_id = 'ZWROT002' AND statut = 'BROUILLON';
+  IF (SELECT sujet FROM public.growth_brouillons WHERE cible_id = 'ZWROT002' AND statut = 'BROUILLON')
+       IS DISTINCT FROM 'Vos remplacements de soignants'
+     OR position(private.fn_growth_phrase_commission() IN v_corps) = 0
+     OR v_corps ~* '(agence|intérim|Nous démarrons|minutes)'
+     OR (SELECT count(*) FROM regexp_matches(v_corps, 'répondez simplement à ce message', 'g')) <> 1
+     OR right(v_corps, char_length(private.fn_growth_config('prospection_mention_opposition', NULL)))
+        IS DISTINCT FROM private.fn_growth_config('prospection_mention_opposition', NULL) THEN
+    RAISE EXCEPTION 'Zones et textes : email de premier contact inattendu';
+  END IF;
+  -- 13.f Relance unique : une fiche CRM déjà relancée (étape 2), échue, n'en reçoit pas une troisième.
+  INSERT INTO public.sales_contacts (type, nom, email, finess, departement, type_etab, statut,
+    sequence_active, prochaine_action_le, derniere_action_type, sequence_etape, reponse)
+  VALUES ('ETABLISSEMENT', 'Contact relancé recette', 'direction@ehpad-recette-relance.test', 'ZWROT003', 'ZW', 'EHPAD',
+    'RELANCE', true, now() - interval '1 day', 'EMAIL_ENVOYE', 2, 'EN_ATTENTE')
+  RETURNING id INTO v_contact;
+  INSERT INTO public.growth_brouillons (agent, canal, cible_type, cible_id, destinataire_email,
+    sequence_etape, corps, statut, valide_le, envoye_le, idempotence_key)
+  VALUES ('PROSPECTION_ETABLISSEMENT', 'EMAIL', 'PROSPECT_ETABLISSEMENT', 'ZWROT003', 'direction@ehpad-recette-relance.test',
+    1, 'Recette', 'ENVOYE', now() - interval '30 days', now() - interval '30 days', 'recette-rotation:ZWROT003:etape1');
+  v_res := private.fn_growth_agent_prospection();
+  IF EXISTS (SELECT 1 FROM public.growth_brouillons WHERE cible_type = 'CONTACT_CRM' AND cible_id = v_contact::text) THEN
+    RAISE EXCEPTION 'Relance unique : aucune étape 3 — %', v_res;
+  END IF;
+  -- 13.g Aucun envoi : rien n'est validé ni envoyé par les agents ; automatisations inactives.
+  IF EXISTS (SELECT 1 FROM public.growth_brouillons
+             WHERE cible_id IN ('ZWROT001', 'ZWROT002') AND statut <> 'BROUILLON' AND idempotence_key NOT LIKE 'recette-rotation:%')
+     OR (SELECT valeur FROM public.growth_config WHERE cle = 'automatisations_marketing_actives') = 'true' THEN
+    RAISE EXCEPTION 'Zones et textes : un brouillon a été validé ou envoyé sans décision, ou les automatisations sont actives';
   END IF;
 
 END;

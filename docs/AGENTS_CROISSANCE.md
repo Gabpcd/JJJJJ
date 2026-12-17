@@ -119,7 +119,7 @@ ou non.
 | Rapport hebdomadaire | lundi à 05:15 UTC | Entonnoir de la semaine ISO écoulée figé dans `growth_rapports_hebdo` |
 
 Détail de l'agent de prospection :
-- Cible : 75/92/56, types EHPAD, HANDICAP, DOMICILE, CENTRE_SANTE, HOPITAL, DIALYSE, ECOLE_SANTE.
+- Cible : 75/92/56 jusqu'au 18/12/2026, puis Île-de-France, Bretagne et Loire-Atlantique (§ 4 quater), types EHPAD, HANDICAP, DOMICILE, CENTRE_SANTE, HOPITAL, DIALYSE, ECOLE_SANTE.
 - Score explicable : type d'établissement, email générique, téléphone, signal BOAMP sur 90 jours, tension BMO.
 - Les départements alternent dans la file.
 - Donnée BMO citée dans les brouillons (prospection et posts) : uniquement quand la part des projets
@@ -243,7 +243,7 @@ Limites connues, non traitées dans ce lot :
 
 | Phrase du script | Source publiée |
 |---|---|
-| « Jolene facture à l'établissement une commission de 15 % HT sur la base financière validée : honoraires HT pour une mission libérale ou rémunération brute contractuelle pour une mission salariée, majorations et indemnités incluses lorsqu'elles entrent dans cette base. » | FAQ de l'accueil, « Comment fonctionne la commission ? » (`src/lib/seo-contenu/accueil.ts`), mot pour mot |
+| Remplacée le 18/12/2026 (§ 4 quater) — « Jolene facture à l'établissement une commission de 15 % HT sur la base financière validée : honoraires HT pour une mission libérale ou rémunération brute contractuelle pour une mission salariée, majorations et indemnités incluses lorsqu'elles entrent dans cette base. » | FAQ de l'accueil, « Comment fonctionne la commission ? » (`src/lib/seo-contenu/accueil.ts`), mot pour mot |
 | « Il n'y a ni abonnement ni frais d'entrée : vous ne payez que lorsque vous recrutez. » | Guide, « Combien coûte la publication d'une mission ? » (`src/lib/seo-contenu/guides.ts`), mot pour mot |
 | « plateforme de mise en relation directe », « vous publiez votre besoin, des soignants vérifiés candidatent » | FAQ de `/recruter-soignants` (`src/lib/seo-contenu/recruter-soignants.ts`) |
 | « le contrat est signé en ligne » | Accroche de l'accueil (« Contrat signé en ligne ») |
@@ -409,6 +409,44 @@ lui-même dès qu'une adresse est utilisable.
   refusée par `dec_verifier_profession_etablissement`, le formulaire la désactive, et les pages
   publiques de missions les excluent).
 
+### 4 quater. Zones, textes, rotation et relance unique (`20261218090000_prospection_zones_et_textes.sql`)
+
+- **Zones** : `agents_departements_cibles` = 75, 77, 78, 91, 92, 93, 94, 95, 22, 29, 35, 56, 44 ;
+  `agents_prospection_quota_jour` = 40 ; `agents_prospection_file_max` = 150. La migration ne change
+  une valeur que si elle vaut encore l'ancienne (75,92,56 / 20 / 60) : un réglage fait à la main est
+  laissé tel quel (avis `PROSPECTION_ZONES_CONFIG_LAISSEE`). Adresses ouvertes relevées le 17/12 : 866
+  sur les treize départements, soit environ 22 jours de génération à 40 par jour. Le quota règle la
+  préparation des brouillons, pas l'envoi : la file de 150 couvre une semaine d'envois à la main
+  (20 à 30 par jour) et les brouillons expirent à 14 jours. Liste d'appels inchangée (30 par semaine,
+  60 en file). Les publications Facebook passent à 26 par semaine (13 départements × AS, IDE).
+- **Rotation** : les établissements jamais proposés passent avant ceux dont un brouillon a déjà
+  expiré (email et appel), compteur `cibles_reproposees` dans le résultat de l'agent. Constat du 17/12 :
+  120 établissements avaient reçu deux ou trois brouillons, le reste de la réserve jamais.
+- **Textes** : un seul appel à l'action (répondre à l'email), aucune promesse de délai ni de volume,
+  aucune comparaison avec un autre prestataire, « Jolene démarre » au lieu de « Nous démarrons dans
+  votre secteur », zones de la publication LinkedIn tirées de la configuration
+  (`private.fn_growth_zones_libelle`, phrase omise si un département n'a pas de libellé). Le lien suivi
+  reste dans la colonne `lien`, hors du corps. Commission : une seule phrase
+  (`private.fn_growth_phrase_commission`), deux fragments publiés sur `/recruter-soignants`, sans
+  détailler l'assiette (écart décrit dans `docs/COMMISSION_ASSIETTE_ECART.md`).
+- **Chiffres BMO** : uniquement ceux du baromètre du site (`private.fn_growth_bmo_publie` et
+  `private.fn_growth_bmo_phrase`, valeurs de `src/lib/seo-bmo-2026.json` pour les aides-soignants
+  des treize départements, égalité gardée par `tests/node/prospection-zones-textes.node.mjs`) :
+  « au moins N » quand une valeur de bassin est masquée, part seulement quand elle est calculable,
+  aucun chiffre hors de cette table. `acquisition_territoires` (ancienne méthode) ne sert plus qu'au
+  score de sélection. Constat du 17/12 : 21 emails et 1 publication du Morbihan citaient « 74 % ».
+- **Relance** : une seule (étape 2), au plus tôt 7 jours après l'envoi constaté de l'étape 1 et
+  seulement sans réponse ni opposition ; plus d'étape 3.
+- **File** : les brouillons jamais validés à l'ancien texte (emails d'étape 1, fiches d'appel,
+  publications) expirent avec un motif dédié ; ces expirations ne consomment pas le quota. Aucune
+  suppression.
+- **Preuves** : banc `tests/postgres/prospection-zones-textes.pg17.mjs` (PostgreSQL 17 de la CI ou
+  PGlite en local), garde `tests/node/prospection-zones-textes.node.mjs`, suite du staging § 13.
+- **Retour arrière** : une migration qui restaure les quatre corps de fonctions des migrations
+  `20261124170000` (agents email et appels), `20261124123500` (script) et `20261120150000`
+  (publications), supprime les cinq fonctions neuves et remet les trois réglages. Les brouillons
+  expirés ne reviennent pas : l'agent en prépare de nouveaux au passage suivant.
+
 ## 5. Conformité — HARD STOP n°4 (validation de Gabrielle requise avant merge)
 
 Wording exposé aux prospects, ajouté en pied de chaque email de prospection :
@@ -504,7 +542,7 @@ Garde-fous du code :
 - La visibilité d'une mission vient de `fn_mission_publique`.
 - Les brouillons d'un compte supprimé sont effacés.
 - Un brouillon non envoyé, même validé, expire.
-- Après le dernier email (étape 3), la séquence CRM s'arrête.
+- Après le dernier email (étape 3), la séquence CRM s'arrête. Depuis le 18/12/2026 (§ 4 quater), l'agent ne prépare plus qu'une relance (étape 2).
 - Écart connu (A4, non bloquant) : quand un compte est supprimé, ses brouillons sont effacés au
   passage suivant des agents (quotidien une fois activés, ou « Préparer maintenant »). D'ici là, ils
   restent visibles des seuls admins, et aucun envoi n'est possible : la validation revérifie le compte

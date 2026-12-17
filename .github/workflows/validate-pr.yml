@@ -198,6 +198,9 @@ jobs:
       - name: Adresses publiques de l'annuaire des établissements pour personnes âgées — tri sans adresse nominative, bloc de données, mention par origine, sans réseau
         run: node --test tests/node/prospection-adresses-publiques.node.mjs
 
+      - name: Prospection — zones, textes et relance unique (B9) — préflight, anciennes phrases retirées, commission sourcée, aucun envoi, sans réseau
+        run: node --test tests/node/prospection-zones-textes.node.mjs
+
       - name: Litiges auto-créés (B9, HARD STOP n°4) — textes de délai dérivés, corps LIVE et empreintes sans réseau
         run: node --test tests/node/litiges-auto-textes-delais.node.mjs
 
@@ -1189,6 +1192,15 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE exclusions_auteur_banc'
           PGDATABASE=exclusions_auteur_banc node --test tests/postgres/exclusions-auteur-etablissement.pg17.mjs
+      - name: Prospection — zones, textes, rotation et relance unique avant puis après 20261218090000 (base dédiée)
+        # Dump courant (la migration ne touche que des fonctions private, la configuration et les brouillons) et fonctions
+        # private relues dans les migrations antérieures. Avant : un établissement déjà proposé repasse en tête et le texte
+        # parle d'agence. Préflight refusé (corps inattendu), migration : zones, quota et file posés, brouillons à l'ancien
+        # texte expirés sans suppression ; zones, adresses fermées, opposés, contactés, clients, CRM, STOP exclus ; jamais
+        # proposés d'abord ; textes exacts ; relance unique à 7 jours ; aucun envoi ; rejeu refusé.
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE prospection_zones_banc'
+          PGDATABASE=prospection_zones_banc node --test tests/postgres/prospection-zones-textes.pg17.mjs
       - name: Alignement staging — résolution des alias du catalogue
         run: node --test tests/postgres/align-staging-catalogue.pg17.mjs
       - name: Factures — émission atomique et reprise email PostgreSQL 17 isolé
