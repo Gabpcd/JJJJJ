@@ -30,7 +30,7 @@ import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
-import { charger, moteurPsql, parametresRequis, RACINE } from '../../scripts/mobile/staging-lot5-banc-sql.mjs';
+import { charger, decouper, moteurPsql, parametresRequis, RACINE } from '../../scripts/mobile/staging-lot5-banc-sql.mjs';
 import { spawnSync } from 'node:child_process';
 import { DUMP_AVANT_ACTIVATION_ETABLISSEMENT, racineAvant } from './schema-avant-migration.mjs';
 
@@ -58,6 +58,8 @@ async function moteur() {
     const db = await PGlite.create({ extensions });
     const executer = async sql => {
       const resultats = await db.exec(sql);
+      // Même règle que le moteur psql de la CI : seule une dernière instruction SELECT/WITH est relue.
+      if (!/^(SELECT|WITH)\b/i.test((decouper(sql).at(-1) ?? '').trim())) return [];
       const avecLignes = resultats.filter(r => Array.isArray(r.rows) && r.fields?.length);
       return avecLignes.length ? avecLignes.at(-1).rows : [];
     };
@@ -154,11 +156,12 @@ ${sous(BROUILLON)}
 SELECT public.fn_enregistrer_parcours_inscription('${JSON.stringify({ brouillonMission: true, missionFormulaire: mission }).replace(/'/g, "''")}'::jsonb)
   #> '{donnees,missionFormulaire}' AS mission;`;
 
+// Ancien brouillon (sans nature TVA) : un nouvel enregistrement d'une autre clé le rend intact.
+// Aucun commentaire SQL devant le SELECT final : le moteur psql de la CI ne relit qu'une instruction qui commence par SELECT.
 const ANCIEN = `
 BEGIN;
 ${FIXTURES}
 ${sous(BROUILLON)}
--- Ancien brouillon (sans nature TVA) : un nouvel enregistrement d'une autre clé le rend intact.
 SELECT public.fn_enregistrer_parcours_inscription('{"missionVille":"Lyon"}'::jsonb) #> '{donnees,missionFormulaire}' AS mission;`;
 
 const NOTIF_REJET = Object.freeze({
