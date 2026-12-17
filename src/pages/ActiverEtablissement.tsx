@@ -23,7 +23,7 @@ import { messageErreurEdgeFn } from '@/lib/erreurs';
 import {
   FileText, CheckCircle, CheckCircle2, Loader2, ArrowLeft, Shield, Upload,
   Building2, UserCheck, Mail, AlertTriangle, Clock, CreditCard, ChevronRight,
-  Check,
+  Check, MessageCircle,
 } from 'lucide-react';
 import { usePageTitle } from '@/hooks/usePageTitle';
 import { LayoutApp } from '@/components/LayoutApp';
@@ -41,6 +41,7 @@ import { toast } from 'sonner';
 import SignatureCanvas from '@/components/SignatureCanvas';
 import { buildContratServiceTexte, CONTRAT_SERVICE_VERSION, hashContratTexte } from '@/constantes/contratServiceEtablissement';
 import { libelleSignatureContrat } from '@/lib/contratEtablissement';
+import { ModalContacterJolene } from '@/components/ModalContacterJolene';
 
 /* ─── Markdown léger (repris de FinaliserInscriptionEtab) ─────────────────── */
 function renderMarkdown(texte: string) {
@@ -100,6 +101,10 @@ type EtabState = {
   email_contact_verifie: boolean | null;
   rattachement_methode: string | null;
   rattachement_verifie: boolean | null;
+  // Pièces déposées en attente d'examen, motif d'un refus (affichage seul).
+  representant_piece_s3_key?: string | null;
+  justificatif_fonction_s3_key?: string | null;
+  motif_rejet?: string | null;
   // 7c — préfinancement (mandat SEPA) + prévisibilité paie
   mode_paiement_commission?: string | null;
   stripe_sepa_payment_method_id?: string | null;
@@ -153,6 +158,7 @@ export default function ActiverEtablissement() {
 
   // Étape actuellement dépliée (1 = contrat, 2 = vérif, 3 = paiement)
   const [etapeOuverte, setEtapeOuverte] = useState<1 | 2 | 3 | null>(null);
+  const [contactOuvert, setContactOuvert] = useState(false);
   // Version de la signature active (lecture RLS css_select), pas celle du modèle courant.
   const [versionSignee, setVersionSignee] = useState<string | null>(null);
 
@@ -160,7 +166,7 @@ export default function ActiverEtablissement() {
     if (!etablissementId) return;
     const { data } = await supabase
       .from('etablissements')
-      .select('verification_source_version, nom, siret, siret_verifie, statut_verification, peut_publier_missions, type, adresse_rue, adresse_code_postal, adresse_ville, email_contact, contrat_service_signe, contrat_service_signe_le, finess, finess_verifie, finess_raison_sociale, representant_nom, representant_prenom, representant_identite_verifiee, justificatif_fonction_verifie, email_contact_verifie, rattachement_methode, rattachement_verifie, mode_paiement_commission, stripe_sepa_payment_method_id, jour_paie_habituel')
+      .select('verification_source_version, nom, siret, siret_verifie, statut_verification, peut_publier_missions, type, adresse_rue, adresse_code_postal, adresse_ville, email_contact, contrat_service_signe, contrat_service_signe_le, finess, finess_verifie, finess_raison_sociale, representant_nom, representant_prenom, representant_identite_verifiee, justificatif_fonction_verifie, email_contact_verifie, rattachement_methode, rattachement_verifie, representant_piece_s3_key, justificatif_fonction_s3_key, motif_rejet, mode_paiement_commission, stripe_sepa_payment_method_id, jour_paie_habituel')
       .eq('id', etablissementId)
       .maybeSingle();
     if (data) {
@@ -214,6 +220,11 @@ export default function ActiverEtablissement() {
   const justifOk = !!etab?.justificatif_fonction_verifie;
   const estDirigeant = etab?.rattachement_methode === 'AUTO_DIRIGEANT';
   const emailOk = !!etab?.email_contact_verifie;
+  // Une pièce déposée mais non validée attend l'examen de l'équipe : le dire
+  // aussi après rechargement (le toast de dépôt, lui, disparaît).
+  const pieceRecue = !identiteOk && !!etab?.representant_piece_s3_key;
+  const justifRecu = !justifOk && !estDirigeant && !!etab?.justificatif_fonction_s3_key;
+  const dossierRefuse = etab?.statut_verification === 'REJETE';
   // Même prédicat que le verrou backend de publication. Une validation FINESS
   // seule ne doit jamais afficher l'établissement comme activé.
   const verificationEtablissementOk = siretOk && finessOk && identiteOk && rattachOk;
@@ -576,21 +587,43 @@ export default function ActiverEtablissement() {
             <p className="text-sm text-muted-foreground mt-1">
               {toutActive
                 ? 'Votre contrat est signé et votre établissement est vérifié. Vous pouvez publier des missions. Le RIB vous sera demandé à la première facturation.'
-                : premiereEtapeIncomplete === 1
-                  ? 'Étape 1 — contrat de service à compléter.'
-                  : verificationEtablissementOk
-                    ? 'Le dossier est complet. La validation finale Jolene est en cours ; la publication reste bloquée jusque-là.'
-                    : 'Étape 2 — vérification de l’établissement à compléter.'}
+                : dossierRefuse
+                  ? `Votre dossier n’a pas été validé${etab?.motif_rejet ? ` : ${etab.motif_rejet}` : '.'} Corrigez l’élément concerné ci-dessous ou contactez l’équipe Jolene.`
+                  : premiereEtapeIncomplete === 1
+                    ? 'Étape 1 — contrat de service à compléter.'
+                    : verificationEtablissementOk
+                      ? 'Le dossier est complet. L’équipe Jolene fait la validation finale ; la publication reste bloquée jusque-là.'
+                      : 'Étape 2 — vérification de l’établissement à compléter.'}
             </p>
             {!toutActive && (
-              <BoutonY2K size="sm" className="mt-3 gap-1" onClick={avancerVersProchaineEtape} iconeDroite={<ChevronRight className="h-4 w-4" />}>
-                {premiereEtapeIncomplete === 1 ? 'Signer le contrat' : 'Vérifier mon établissement'}
-              </BoutonY2K>
+              <p className="text-xs text-muted-foreground mt-1">
+                Vous pouvez déjà préparer votre mission : elle reste en brouillon jusqu’à la fin de l’activation.
+              </p>
+            )}
+            {!toutActive && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {(!verificationEtablissementOk || dossierRefuse) && (
+                  <BoutonY2K size="sm" className="gap-1" onClick={avancerVersProchaineEtape} iconeDroite={<ChevronRight className="h-4 w-4" />}>
+                    {premiereEtapeIncomplete === 1 ? 'Signer le contrat' : 'Vérifier mon établissement'}
+                  </BoutonY2K>
+                )}
+                <BoutonY2K size="sm" variant="secondary" onClick={() => navigate('/etablissement/missions/creer')}>
+                  Préparer ma mission
+                </BoutonY2K>
+                <BoutonY2K size="sm" variant="ghost" className="gap-1" onClick={() => setContactOuvert(true)} iconeGauche={<MessageCircle className="h-4 w-4" />}>
+                  Contacter l’équipe Jolene
+                </BoutonY2K>
+              </div>
             )}
             {toutActive && (
-              <BoutonY2K size="sm" variant="secondary" className="mt-3" onClick={() => navigate('/etablissement/tableau-de-bord')}>
-                Aller au tableau de bord
-              </BoutonY2K>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <BoutonY2K size="sm" onClick={() => navigate('/etablissement/missions/creer')}>
+                  Publier une mission
+                </BoutonY2K>
+                <BoutonY2K size="sm" variant="secondary" onClick={() => navigate('/etablissement/tableau-de-bord')}>
+                  Aller au tableau de bord
+                </BoutonY2K>
+              </div>
             )}
           </div>
         </div>
@@ -689,9 +722,11 @@ export default function ActiverEtablissement() {
               <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 flex items-center gap-3" role="status">
                 <Clock className="h-5 w-5 text-amber-700 shrink-0" />
                 <div className="flex-1">
-                  <p className="text-sm font-medium text-foreground">Dossier complet — validation finale en cours</p>
+                  <p className="text-sm font-medium text-foreground">{dossierRefuse ? 'Dossier non validé' : 'Dossier complet — validation finale en cours'}</p>
                   <p className="text-xs text-muted-foreground">
-                    Les justificatifs sont reçus. Le statut final est « {etab?.statut_verification || 'EN_COURS'} » et la publication sera débloquée uniquement après validation Jolene.
+                    {dossierRefuse
+                      ? 'Le motif est indiqué en haut de page. Contactez l’équipe Jolene pour corriger le dossier.'
+                      : 'Les justificatifs sont reçus. L’équipe Jolene examine le dossier ; la publication sera débloquée après sa validation.'}
                   </p>
                 </div>
               </div>
@@ -701,6 +736,27 @@ export default function ActiverEtablissement() {
               </p>
             ) : etapeOuverte === 2 ? (
               <div className="space-y-4 pt-1">
+                {/* SIRET : contrôlé à l'inscription, exigé pour publier. Rien à
+                    saisir ici, mais l'écran doit dire s'il bloque. */}
+                <section className="rounded-xl border border-border bg-card p-4 space-y-2" data-testid="activation-siret">
+                  <p className="text-sm font-semibold text-foreground flex items-center gap-2">
+                    <Building2 className="h-4 w-4 text-primary" /> SIRET
+                    {siretOk && <CheckCircle2 className="h-4 w-4 text-jolene-cyan-700" />}
+                  </p>
+                  {siretOk ? (
+                    <p className="text-sm text-muted-foreground">Vérifié auprès de l’INSEE — SIRET {etab?.siret}.</p>
+                  ) : (
+                    <>
+                      <p className="text-xs text-muted-foreground">
+                        Le SIRET {etab?.siret} n’a pas pu être vérifié automatiquement à l’inscription (nom différent de la raison sociale, activité hors santé ou registre indisponible). Cette vérification est nécessaire pour publier : contactez l’équipe Jolene pour la faire aboutir.
+                      </p>
+                      <BoutonY2K size="sm" variant="secondary" onClick={() => setContactOuvert(true)}>
+                        Contacter l’équipe Jolene
+                      </BoutonY2K>
+                    </>
+                  )}
+                </section>
+
                 {/* 2a. FINESS */}
                 <section className="rounded-xl border border-border bg-card p-4 space-y-3">
                   <p className="text-sm font-semibold text-foreground flex items-center gap-2">
@@ -749,6 +805,11 @@ export default function ActiverEtablissement() {
                     </p>
                   ) : (
                     <>
+                      {pieceRecue && (
+                        <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-foreground" role="status">
+                          Pièce d’identité reçue. Si l’analyse automatique n’a pas abouti, l’équipe Jolene l’examine. Vous pouvez en envoyer une autre si elle était illisible.
+                        </p>
+                      )}
                       <p className="text-xs text-muted-foreground">
                         Renseignez l'identité de la personne habilitée et téléversez sa pièce d'identité (CNI, passeport ou titre de séjour). Pour les petites structures, une correspondance automatique avec le dirigeant déclaré valide le rattachement.
                       </p>
@@ -821,6 +882,11 @@ export default function ActiverEtablissement() {
                     <p className="text-sm text-muted-foreground">Votre nom, votre fonction et l'établissement ont été vérifiés sur le justificatif.</p>
                   ) : (
                     <>
+                      {justifRecu && (
+                        <p className="rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-foreground" role="status">
+                          Justificatif reçu. Si l’analyse automatique n’a pas abouti, l’équipe Jolene l’examine. Vous pouvez en envoyer un autre.
+                        </p>
+                      )}
                       <p className="text-xs text-muted-foreground">
                         Si vous êtes RH, chef de service ou délégataire, ajoutez un document officiel qui mentionne votre nom et l'établissement.
                       </p>
@@ -896,9 +962,14 @@ export default function ActiverEtablissement() {
 
                 <div className="rounded-xl border border-border bg-muted/20 p-3 flex items-start gap-3">
                   <AlertTriangle className="h-4 w-4 text-muted-foreground shrink-0 mt-0.5" />
-                  <p className="text-xs text-muted-foreground">
-                    Si aucune de ces méthodes n'aboutit, un administrateur Jolene validera manuellement votre rattachement après examen de votre dossier.
-                  </p>
+                  <div className="space-y-2">
+                    <p className="text-xs text-muted-foreground">
+                      Si aucune de ces méthodes n'aboutit, un administrateur Jolene validera manuellement votre rattachement après examen de votre dossier.
+                    </p>
+                    <button type="button" className="text-xs font-medium text-primary underline" onClick={() => setContactOuvert(true)}>
+                      Une question sur votre dossier ? Contacter l’équipe Jolene
+                    </button>
+                  </div>
                 </div>
               </div>
             ) : (
@@ -1018,6 +1089,7 @@ export default function ActiverEtablissement() {
           </div>
         </CardY2K>
       </div>
+      <ModalContacterJolene open={contactOuvert} onClose={() => setContactOuvert(false)} source="activation-etablissement" />
     </LayoutApp>
   );
 }

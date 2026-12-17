@@ -317,7 +317,7 @@ export default function InscriptionEtablissement({ parcours }: { parcours?: Parc
                 {coherenceNom === 'INCOHERENT' && inseeCheck?.raison_sociale && (
                   <div className="mt-1.5 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg p-2">
                     <p><AlertTriangle className="inline-block h-3.5 w-3.5 mr-1 align-text-bottom" aria-hidden="true" />Ce nom ne correspond pas à la raison sociale officielle du SIRET : <strong>{inseeCheck.raison_sociale}</strong>.</p>
-                    <p className="mt-0.5">Corrigez-le, ou utilisez le nom officiel. Sinon votre compte passera en validation manuelle (24-48 h).</p>
+                    <p className="mt-0.5">Corrigez-le, ou utilisez le nom officiel. Sinon la vérification automatique du SIRET échouera et l’équipe Jolene devra la reprendre avant toute publication.</p>
                     <button type="button" onClick={() => maj('nom', inseeCheck!.raison_sociale!)} className="mt-1 text-primary underline font-medium">
                       Utiliser « {inseeCheck.raison_sociale} »
                     </button>
@@ -382,10 +382,10 @@ export default function InscriptionEtablissement({ parcours }: { parcours?: Parc
                       'text-red-800 dark:text-red-300'
                     }`}>{inseeCheck.message}</p>
                     {inseeCheck.statut === 'VERIFIE' && (
-                      <p className="text-xs text-green-600 dark:text-green-400 mt-1"><CheckCircle2 className="inline-block h-3.5 w-3.5 mr-1 align-text-bottom" aria-hidden="true" />Votre établissement pourra publier des missions immédiatement.</p>
+                      <p className="text-xs text-green-600 dark:text-green-400 mt-1"><CheckCircle2 className="inline-block h-3.5 w-3.5 mr-1 align-text-bottom" aria-hidden="true" />Avant de publier, il restera à signer le contrat de service et à vérifier le représentant (FINESS, pièce d’identité, habilitation).</p>
                     )}
                     {inseeCheck.statut === 'ALERTE' && (
-                      <p className="text-xs text-amber-600 dark:text-amber-400 mt-1"><Clock className="inline-block h-3.5 w-3.5 mr-1 align-text-bottom" aria-hidden="true" />Votre inscription sera en attente de validation par Jolene (24-48h).</p>
+                      <p className="text-xs text-amber-600 dark:text-amber-400 mt-1"><Clock className="inline-block h-3.5 w-3.5 mr-1 align-text-bottom" aria-hidden="true" />Le SIRET sera contrôlé par l’équipe Jolene avant toute publication.</p>
                     )}
                     {inseeCheck.statut === 'INTROUVABLE' && (
                       <p className="text-xs text-red-600 dark:text-red-400 mt-1"><XCircle className="inline-block h-3.5 w-3.5 mr-1 align-text-bottom" aria-hidden="true" />Veuillez vérifier votre numéro SIRET. Vous pouvez tout de même vous inscrire, une vérification manuelle sera effectuée.</p>

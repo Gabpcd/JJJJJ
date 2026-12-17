@@ -60,10 +60,11 @@ test('dashboard établissement : vérification cohérente pour autorisation abse
    await expect(main.getByText('Votre compte est en cours de vérification',{exact:true})).toHaveCount(0);
   }else{
    await expect(main.getByText('Votre compte est en cours de vérification',{exact:true})).toBeVisible();
-   await expect(main.getByText('Vérification en cours',{exact:true})).toBeVisible();
+   await expect(main.getByTestId('activation-contrat')).toBeVisible();
+   await expect(main.getByTestId('activation-verification')).toContainText('validation par l’équipe Jolene');
    await expect(main.getByText('Validé',{exact:true})).toHaveCount(0);
   }
-  await expect(main.getByRole('button',{name:'Publier une mission',exact:true})).toBeEnabled();
+  await expect(main.getByRole('button',{name:publication===true?'Publier une mission':'Préparer ma mission',exact:true})).toBeEnabled();
   await pasDeDebordement(page);await stabiliserLectures(page);
   await preuve(page,`dashboard-verification-${String(publication)}`,info);
  }

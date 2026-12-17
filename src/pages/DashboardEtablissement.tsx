@@ -98,7 +98,7 @@ export default function DashboardEtablissement() {
     taux_commission_effectif?: number | null;
     groupes_sante?: { nom: string; taux_commission_negocie?: number | null } | null;
     groupe_sante_id?: string | null;
-    peut_publier_missions?: boolean;
+    peut_publier_missions?: boolean; contrat_service_signe?: boolean | null;
     bloque_auto_le?: string | null;
     bloque_auto_raisons?: {
       paiements_retard_nb?: number;
@@ -573,6 +573,13 @@ export default function DashboardEtablissement() {
   // F1 — Mode « première mission » : une seule section hero focalisée.
   if (premiereMission) {
     const etabVerifie = !!etab && etab.peut_publier_missions === true && !etab.bloque_auto_le;
+    // Les deux étapes que l'établissement doit faire lui-même avant de publier
+    // (même source que la page d'activation et que le verrou serveur).
+    const contratSigne = etab?.contrat_service_signe === true;
+    const etapesActivation = compteEnPreparation || etabVerifie || etab?.bloque_auto_le ? [] : [
+      { cle: 'contrat', fait: contratSigne, titre: 'Contrat de service', detail: contratSigne ? 'Signé' : 'À signer', action: 'Signer le contrat' },
+      { cle: 'verification', fait: false, titre: 'Vérification de l’établissement', detail: 'Pièces à déposer (FINESS, identité et habilitation du représentant), puis validation par l’équipe Jolene', action: 'Voir mon dossier' },
+    ];
     return (
       <LayoutApp role="ADMIN_ETABLISSEMENT">
         <span data-testid="dashboard-etablissement-ready" className="sr-only" aria-hidden="true" />
@@ -595,13 +602,33 @@ export default function DashboardEtablissement() {
                 <p className="text-sm text-muted-foreground mt-2 max-w-md mx-auto">
                   {compteEnPreparation
                     ? 'Décrivez votre besoin, puis complétez votre établissement avant de publier.'
-                    : 'Décrivez votre besoin et publiez votre mission. Les soignants pourront ensuite candidater.'}
+                    : etabVerifie || etab?.bloque_auto_le
+                      ? 'Décrivez votre besoin et publiez votre mission. Les soignants pourront ensuite candidater.'
+                      : 'Terminez l’activation pour publier. Vous pouvez déjà préparer votre mission : elle reste en brouillon d’ici là.'}
                 </p>
               </div>
 
               {/* Checklist d'activation */}
               <div className="w-full max-w-sm space-y-2 text-left mt-2">
-                <div className="flex items-center gap-3 rounded-xl border border-border bg-card/50 p-3">
+                {etapesActivation.map(etape => (
+                  <div key={etape.cle} className="flex items-center gap-3 rounded-xl border border-border bg-card/50 p-3" data-testid={`activation-${etape.cle}`}>
+                    {etape.fait ? (
+                      <CheckCircle className="h-5 w-5 text-success flex-shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ShieldAlert className="h-5 w-5 text-amber-500 flex-shrink-0" aria-hidden="true" />
+                    )}
+                    <div className="flex-1 min-w-0">
+                      <p className="text-sm font-medium text-foreground">{etape.titre}</p>
+                      <p className="text-xs text-muted-foreground">{etape.detail}</p>
+                    </div>
+                    {!etape.fait && (
+                      <BoutonY2K size="sm" variant="secondary" onClick={() => navigate('/etablissement/activer')}>
+                        {etape.action}
+                      </BoutonY2K>
+                    )}
+                  </div>
+                ))}
+                {etapesActivation.length === 0 && <div className="flex items-center gap-3 rounded-xl border border-border bg-card/50 p-3">
                   {etabVerifie ? (
                     <CheckCircle className="h-5 w-5 text-success flex-shrink-0" />
                   ) : (
@@ -613,7 +640,7 @@ export default function DashboardEtablissement() {
                       {compteEnPreparation ? 'À compléter avant publication' : etabVerifie ? 'Validé' : 'Vérification en cours'}
                     </p>
                   </div>
-                </div>
+                </div>}
                 <div className="flex items-center gap-3 rounded-xl border border-border bg-card/50 p-3">
                   <ClipboardList className="h-5 w-5 text-muted-foreground flex-shrink-0" />
                   <div className="flex-1 min-w-0">
@@ -629,7 +656,7 @@ export default function DashboardEtablissement() {
                 iconeGauche={<FileText className="h-4 w-4" />}
                 className="mt-2"
               >
-                {compteEnPreparation ? 'Préparer une mission' : 'Publier une mission'}
+                {compteEnPreparation ? 'Préparer une mission' : etabVerifie || etab?.bloque_auto_le ? 'Publier une mission' : 'Préparer ma mission'}
               </BoutonY2K>
               {compteEnPreparation && (
                 <BoutonY2K variant="secondary" onClick={() => navigate('/inscription/completer')}>

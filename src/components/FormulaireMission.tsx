@@ -486,6 +486,13 @@ function FormulaireMissionContenu({ missionSource, modeEdition }: FormulaireMiss
     }
   };
 
+  // Le formulaire entier remplace le précédent : l’absence efface aussi un ancien choix (brouillons historiques compris).
+  const donneesBrouillon = () => donneesBrouillonMission({ intitule, description, profession, specialite: specialiteMedicaleRequise, service, accepteInternes, tauxHoraire, estUrgente, niveauUrgence, modeAttribution, contratPreference, creneaux });
+  // Établissement pas encore activé : la saisie va dans le brouillon d'inscription, jamais dans une mission.
+  const [brouillonEnregistre, setBrouillonEnregistre] = useState(false);
+  const enregistrerBrouillonEnAttente = async () => { setLoading(true); setBrouillonEnregistre(false); try { await enregistrerParcours(donneesBrouillon()); setBrouillonEnregistre(true); } catch { afficherNotification({ type: 'erreur', message: 'Le brouillon n’a pas pu être enregistré. Réessayez ou contactez l’équipe Jolene.' }); } finally { setLoading(false); } };
+  const etatPublication = () => ({ parcours: !!parcours, chargement: publicationEnCours || contratNonValide === null, siretInvalide, contratNonSigne: contratNonValide === true, verificationEnCours: !!blocageVerification, facturesImpayees: erreurFactureImpayee, intitule, profession, taux: tauxCreation, tauxSousMinimum, natureTvaManquante: contratPreference !== 'SALARIE' && !natureTvaPrestation, creneauxValides: !!recurrenceValide, erreurInternes: !!erreurInternes, creation: !modeEdition && !missionSource && !republicationDemandee });
+
   // Création et édition passent toutes les deux par le même récapitulatif exact.
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -494,14 +501,7 @@ function FormulaireMissionContenu({ missionSource, modeEdition }: FormulaireMiss
     if (parcours) {
       setLoading(true);
       try {
-        await enregistrerParcours({ brouillonMission: true, missionFormulaire: {
-          intitule, description, profession, specialite: specialiteMedicaleRequise, service,
-          // Le formulaire entier remplace le précédent : l’absence efface aussi
-          // un ancien choix et reste compatible avec les brouillons historiques.
-          ...(profession === 'MEDECIN' && accepteInternes ? { accepteInternes: true } : {}),
-          tauxHoraire, estUrgente, niveauUrgence, modeAttribution, contratPreference,
-          creneaux: creneaux.map(({ debut, fin }) => ({ debut, fin })),
-        } });
+        await enregistrerParcours(donneesBrouillon());
         navigate('/inscription/completer');
       } catch {
         afficherNotification({ type: 'erreur', message: 'Votre brouillon n’a pas pu être enregistré. Réessayez.' });
@@ -1043,12 +1043,39 @@ function FormulaireMissionContenu({ missionSource, modeEdition }: FormulaireMiss
         </p>
 
         {/* Submit */}
-        <button type="submit" disabled={!canSubmit}
+        <button type="submit" disabled={!canSubmit} aria-describedby={manquesPublicationMission(etatPublication()).length > 0 ? 'mission-manques-publication' : undefined}
           className="btn-primary w-full flex items-center justify-center gap-2 disabled:opacity-50">
           {loading && <Loader2 className="h-4 w-4 animate-spin" />}
           {modeEdition ? <><Save aria-hidden="true" className="h-4 w-4" />Enregistrer les modifications</> :
+            parcours ? <><Save aria-hidden="true" className="h-4 w-4" />Enregistrer et compléter mon établissement</> :
             <><Send aria-hidden="true" className="h-4 w-4" />Publier la mission{creneaux.length > 1 ? ` (${creneaux.length} créneaux)` : ''}</>}
         </button>
+        {parcours && (
+          <p className="text-xs text-muted-foreground text-center">
+            Rien n’est publié à cette étape : la mission est gardée en brouillon pendant que vous complétez votre établissement.
+          </p>
+        )}
+        {manquesPublicationMission(etatPublication()).length > 0 && (
+          <p id="mission-manques-publication" className="text-sm text-muted-foreground" role="status">
+            Pour publier, il reste : {manquesPublicationMission(etatPublication()).join(' ; ')}.
+          </p>
+        )}
+        {brouillonEnAttenteActivation(etatPublication()) && (
+          <div className="rounded-xl border border-border bg-muted/20 p-3 space-y-2">
+            <p className="text-sm text-foreground">
+              Votre établissement n’est pas encore activé. Enregistrez votre saisie : vous la retrouverez sur cette page pour la publier une fois l’activation terminée.
+            </p>
+            <button type="button" onClick={() => void enregistrerBrouillonEnAttente()} disabled={loading}
+              className="btn-secondary w-full flex items-center justify-center gap-2 disabled:opacity-50">
+              <Save aria-hidden="true" className="h-4 w-4" />Enregistrer le brouillon
+            </button>
+            {brouillonEnregistre && (
+              <p className="text-sm text-success" role="status">
+                Brouillon enregistré. Il vous attend sur cette page.
+              </p>
+            )}
+          </div>
+        )}
         {/* Lot 11 : plus de doublon d'erreur ici — la zone unique d'erreurs 48h
             vit dans le bloc récurrence (scroll auto), le bouton est désactivé. */}
       </form>
@@ -1095,4 +1122,54 @@ export function FormulaireMission(props: FormulaireMissionProps) {
       <FormulaireMissionContenu {...props} />
     </FournisseurCacheEstimationFrais>
   );
+}
+
+/** Saisie du formulaire gardée dans le brouillon d'inscription (clés acceptées par fn_enregistrer_parcours_inscription). */
+function donneesBrouillonMission(f: {
+  intitule: string; description: string; profession: string; specialite: string; service: string;
+  accepteInternes: boolean; tauxHoraire: string; estUrgente: boolean; niveauUrgence: number;
+  modeAttribution: string; contratPreference: string; creneaux: { debut: unknown; fin: unknown }[];
+}) {
+  return { brouillonMission: true, missionFormulaire: {
+    intitule: f.intitule, description: f.description, profession: f.profession, specialite: f.specialite, service: f.service,
+    // Le formulaire entier remplace le précédent : l’absence efface aussi
+    // un ancien choix et reste compatible avec les brouillons historiques.
+    ...(f.profession === 'MEDECIN' && f.accepteInternes ? { accepteInternes: true } : {}),
+    tauxHoraire: f.tauxHoraire, estUrgente: f.estUrgente, niveauUrgence: f.niveauUrgence,
+    modeAttribution: f.modeAttribution, contratPreference: f.contratPreference,
+    creneaux: f.creneaux.map(({ debut, fin }) => ({ debut, fin })),
+  } };
+}
+
+type EtatPublicationMission = {
+  parcours: boolean; chargement: boolean; siretInvalide: boolean; contratNonSigne: boolean;
+  verificationEnCours: boolean; facturesImpayees: boolean; intitule: string; profession: string;
+  taux: number; tauxSousMinimum: boolean; natureTvaManquante: boolean; creneauxValides: boolean;
+  erreurInternes: boolean; creation: boolean;
+};
+
+/**
+ * Ce qui manque encore pour publier, dérivé des mêmes conditions que le bouton
+ * « Publier la mission » (aucune règle nouvelle) : un bouton grisé dit pourquoi.
+ */
+function manquesPublicationMission(e: EtatPublicationMission): string[] {
+  if (e.parcours || e.chargement) return [];
+  const manques: string[] = [];
+  if (e.contratNonSigne) manques.push('signer le contrat de service');
+  if (e.verificationEnCours) manques.push('terminer la vérification de l’établissement');
+  if (e.siretInvalide) manques.push('renseigner le SIRET de l’établissement');
+  if (e.facturesImpayees) manques.push('régler les factures en retard');
+  if (!e.intitule) manques.push('l’intitulé');
+  if (!e.profession) manques.push('la profession');
+  if (!(e.taux > 0)) manques.push('le taux horaire');
+  else if (e.tauxSousMinimum) manques.push('un taux horaire au moins égal au minimum indiqué');
+  if (e.natureTvaManquante) manques.push('la nature TVA de la prestation');
+  if (!e.creneauxValides) manques.push('au moins un créneau valide');
+  if (e.erreurInternes) manques.push('le choix concernant les internes');
+  return manques;
+}
+
+/** Création bloquée par l'activation (contrat ou vérification) : la saisie peut aller dans le brouillon. */
+function brouillonEnAttenteActivation(e: EtatPublicationMission): boolean {
+  return !e.parcours && e.creation && !e.chargement && (e.contratNonSigne || e.verificationEnCours);
 }
