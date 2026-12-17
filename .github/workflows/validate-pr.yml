@@ -1210,13 +1210,14 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE email_suspension_banc'
           PGDATABASE=email_suspension_banc node --test tests/postgres/email-suspension-absences.pg17.mjs
       - name: Modifications réservées aux fonctions serveur — avant puis après la migration (base dédiée)
-        # Même dump épinglé que l'étape précédente (DUMP_AVANT_MODIFICATIONS_DIRECTES, déjà récupéré). Avant : constat
-        # sur l'état relu en production. Préflight refusé (droits, droit par colonne, fonction d'écriture ou verrou de
-        # ligne sans SECURITY DEFINER). Puis 20261219090000 et son rejeu : droits, droits par colonne et déclencheur
-        # attendus, modifications directes refusées ; candidature, proposition, invitations (propriétaire, membre habilité,
-        # administrateur de groupe ; membre sans l'habilitation refusé), réponse, scan, clôture, notation, paiement et
-        # audit par fonction serveur identiques avant et après ; retour arrière ; même preuve après 20261217230000 si
-        # elle est dans le dépôt ; aucun résidu.
+        # Même dump épinglé que l'étape précédente (DUMP_AVANT_MODIFICATIONS_DIRECTES, déjà récupéré). État de départ
+        # relu en production. Préflight refusé (droits, droit par colonne, fonction d'écriture ou verrou de ligne sans
+        # SECURITY DEFINER). Puis 20261219090000 et son rejeu : droits, droits par colonne et déclencheur attendus, règle
+        # appliquée ; candidature, proposition, invitations (propriétaire, membre habilité, administrateur de groupe ;
+        # membre sans l'habilitation refusé), upsert sans date, dates explicites des contextes exemptés (service_role,
+        # administration, fonction SECURITY DEFINER), réponse, scan, clôture, notation, paiement et audit par fonction
+        # serveur identiques avant et après ; retour arrière ; même preuve après 20261217230000 si elle est dans le
+        # dépôt ; aucun résidu.
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE modifications_directes_banc'
           PGDATABASE=modifications_directes_banc node --test tests/postgres/modifications-directes-serveur.pg17.mjs

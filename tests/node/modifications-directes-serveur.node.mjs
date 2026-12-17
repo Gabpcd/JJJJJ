@@ -228,8 +228,17 @@ test('suites SQL du staging : écritures de ces tables sous authenticated connue
   const blocNotation = anonymisation.slice(anonymisation.indexOf('UPDATE public.notations_missions SET notateur_id=NULL'));
   assert.match(blocNotation.slice(0, 400), /EXCEPTION WHEN insufficient_privilege THEN/);
   const paiements = lire('tests/security/paiements-liberaux-facture.test.sql');
-  const blocPaiement = paiements.slice(paiements.indexOf("EXECUTE format('UPDATE public.paiements_soignant"));
-  assert.match(blocPaiement.slice(0, 1200), /EXCEPTION WHEN insufficient_privilege THEN NULL;\n\s+WHEN check_violation THEN IF SQLERRM<>'PAIEMENT_FINANCIER_IMMUABLE' THEN RAISE; END IF; END;/);
+  // Deux boucles : refus par le droit de table pour un compte connecté, puis déclencheur d'immuabilité sous service.
+  const debut = paiements.indexOf("EXECUTE format('UPDATE public.paiements_soignant");
+  const second = paiements.indexOf("EXECUTE format('UPDATE public.paiements_soignant", debut + 1);
+  assert.ok(debut > 0 && second > debut);
+  const compte = paiements.slice(debut, second);
+  assert.match(compte, /EXCEPTION WHEN insufficient_privilege THEN NULL; END;/);
+  assert.doesNotMatch(compte, /check_violation/);
+  assert.match(compte, /EXECUTE 'RESET ROLE';[\s\S]*'request\.jwt\.claim\.role','service_role'/);
+  const service = paiements.slice(second, second + 1200);
+  assert.match(service, /EXCEPTION WHEN check_violation THEN IF SQLERRM<>'PAIEMENT_FINANCIER_IMMUABLE' THEN RAISE; END IF; END;/);
+  assert.doesNotMatch(service.slice(0, service.indexOf('END LOOP;')), /insufficient_privilege/);
 });
 
 test('câblage : test statique et banc lancés par validate-pr, dump d\'avant épinglé', () => {

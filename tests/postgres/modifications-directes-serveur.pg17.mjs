@@ -4,19 +4,24 @@
 // migration telle quelle. Chaque parcours tourne dans une transaction annulée ; chaque étape d'un compte s'exécute sous
 // le rôle `authenticated` et le JWT de ce compte (RLS active).
 //
+// Règle : une décision portée par une ligne (notation, paiement, scan de pointage, entrée du journal d'audit, date
+// de création d'une candidature) n'est posée que par les fonctions serveur qui en portent les contrôles, par
+// service_role ou par l'administration.
+//
 // Prouvé ici :
-//   1. avant : sur l'état relu en production, un compte connecté modifie directement une notation, un paiement et un
-//      scan de pointage, écrit directement une entrée du journal d'audit, et pose ou modifie la date de création d'une
-//      candidature ;
+//   1. état de départ : celui relu en production (droits de table, réponses des écritures directes de la liste) ;
 //   2. préflight : droit inattendu, droit par colonne, fonction d'écriture SECURITY INVOKER, verrou de ligne posé par une
 //      fonction SECURITY INVOKER exécutable par un compte : la migration s'arrête avant toute écriture ;
 //   3. la migration, puis son rejeu sans effet ; droits, droits par colonne et déclencheur attendus ;
-//   4. après : ces modifications directes sont refusées ;
+//   4. après : droit UPDATE refusé sur notations_missions, paiements_soignant et scans_pointage, droit INSERT refusé sur
+//      journaux_audit, date de création d'une candidature posée par le serveur pour un compte connecté ;
 //   5. chemins légitimes identiques avant et après, et réussis : candidature, proposition et réponse, invitation directe
 //      par le propriétaire (avec relecture de la ligne créée), par un membre d'équipe habilité et par un administrateur
-//      de groupe (refusée, avant comme après, pour un membre sans l'habilitation), réponse à l'invitation, scan, clôture
-//      du pointage par l'établissement, notation, modification et signalement d'une notation, déclaration, modification
-//      de référence et confirmation d'un paiement, audit par fonction serveur, journal de connexion, attestation ;
+//      de groupe (refusée pour un membre sans l'habilitation), upsert d'une invitation sans date, réponse à
+//      l'invitation, date explicite posée par service_role, par l'administration et par une fonction SECURITY DEFINER,
+//      scan, clôture du pointage par l'établissement, notation, modification et signalement d'une notation,
+//      déclaration, modification de référence et confirmation d'un paiement, audit par fonction serveur, journal de
+//      connexion, attestation ;
 //   6. retour arrière (db/modifications-directes-serveur/avant/) ;
 //   7. si la migration 20261217230000 est dans le dépôt : même preuve sur l'état qu'elle laisse ; aucun résidu.
 //
@@ -46,7 +51,8 @@ const S2 = U(4);        // soignant titulaire de la mission 16
 const RH = U(5);        // membre d'équipe habilité (candidatures)
 const LECTURE = U(6);   // membre d'équipe sans l'habilitation
 const GROUPE = U(7);    // administrateur de groupe
-const M = n => U(n);    // 10, 16 du jour ; 11 candidature ; 12-15 invitations ; 18 proposition ; 19 candidature existante
+const ADMIN = U(9);     // administration de la plateforme
+const M = n => U(n);    // 10, 16 du jour ; 11 candidature ; 12-15 invitations ; 18 proposition ; 19 candidature existante ; 21-23 dates explicites
 
 async function moteur() {
   if (process.env.JOLENE_PGLITE_MODULES) return moteurPglite(process.env.JOLENE_PGLITE_MODULES);
@@ -70,11 +76,14 @@ INSERT INTO public.regles_exercice_profession (profession, types_exercice_autori
 SELECT 'SAGE_FEMME', ARRAY['SALARIE','LIBERAL'] WHERE NOT EXISTS (SELECT 1 FROM public.regles_exercice_profession WHERE profession = 'SAGE_FEMME');
 INSERT INTO auth.users (id, instance_id, email, role, aud, raw_app_meta_data, email_confirmed_at) VALUES
  ${[[ETAB, 'ADMIN_ETABLISSEMENT'], [ETAB2, 'ADMIN_ETABLISSEMENT'], [S1, 'SOIGNANT'], [S2, 'SOIGNANT'], [RH, 'ADMIN_ETABLISSEMENT'],
-    [LECTURE, 'ADMIN_ETABLISSEMENT'], [GROUPE, 'ADMIN_GROUPE']].map(([i, r]) => compteAuth(i, r)).join(',\n ')};
+    [LECTURE, 'ADMIN_ETABLISSEMENT'], [GROUPE, 'ADMIN_GROUPE'], [ADMIN, 'ADMIN_PLATEFORME']].map(([i, r]) => compteAuth(i, r)).join(',\n ')};
 INSERT INTO public.groupes_sante (id, nom, email_admin) VALUES ('${U(8)}', 'Groupe banc MD', 'banc-md-08@example.invalid');
 INSERT INTO public.etablissements (id, nom, siret, type, adresse_rue, adresse_ville, adresse_code_postal, email_contact, est_compte_test, adresse_lat, adresse_lng, groupe_sante_id)
 VALUES ('${ETAB}', 'Banc MD', '99319000000101', 'CLINIQUE_PRIVEE', '1 rue du Banc', 'Paris', '75001', 'banc-md-01@example.invalid', false, 48.8566, 2.3522, '${U(8)}'),
        ('${ETAB2}', 'Banc MD 2', '99319000000102', 'CLINIQUE_PRIVEE', '2 rue du Banc', 'Paris', '75001', 'banc-md-02@example.invalid', false, 48.8566, 2.3522, NULL);
+INSERT INTO public.equipe_admin (user_id, nom, prenom, email, actif, acces_groupes)
+VALUES ('${ADMIN}', 'Banc', 'Admin', 'banc-md-09@example.invalid', true, ARRAY['Dashboard', 'Utilisateurs', 'Missions',
+  'Litiges & contrats', 'Finances', 'Messagerie', 'Conformité & Technique', 'Fondateur']::text[]);
 INSERT INTO public.admins_groupe_sante (groupe_id, utilisateur_id, role) VALUES ('${U(8)}', '${GROUPE}', 'ADMINISTRATEUR');
 INSERT INTO public.membres_etablissement (etablissement_id, user_id, role, actif) VALUES
  ('${ETAB}', '${RH}', 'RH', true), ('${ETAB}', '${LECTURE}', 'LECTURE_SEULE', true), ('${ETAB}', '${GROUPE}', 'ADMIN_GROUPE', true);
@@ -98,7 +107,9 @@ INSERT INTO public.missions (id, etablissement_id, intitule, profession_requise,
 VALUES ${[mission(10, ETAB, "now() + interval '10 minutes'"), mission(16, ETAB, "now() + interval '10 minutes'"),
     mission(11, ETAB, "now() + interval '10 days'"), mission(12, ETAB, "now() + interval '11 days'"), mission(13, ETAB, "now() + interval '12 days'"),
     mission(14, ETAB, "now() + interval '13 days'"), mission(15, ETAB, "now() + interval '14 days'"), mission(18, ETAB, "now() + interval '15 days'"),
-    mission(19, ETAB, "now() + interval '16 days'"), mission(20, ETAB2, "now() + interval '5 days'")].join(',\n       ')};
+    mission(19, ETAB, "now() + interval '16 days'"),
+    mission(21, ETAB, "now() + interval '17 days'"), mission(22, ETAB, "now() + interval '18 days'"), mission(23, ETAB, "now() + interval '19 days'"),
+    mission(20, ETAB2, "now() + interval '5 days'")].join(',\n       ')};
 UPDATE public.missions SET mode_attribution = 'CANDIDATURE' WHERE id IN ('${M(11)}', '${M(18)}', '${M(19)}');
 SELECT public.fn_finaliser_attribution_mission('${M(10)}', '${S1}', 'SALARIE');
 SELECT public.fn_finaliser_attribution_mission('${M(16)}', '${S2}', 'SALARIE');
@@ -138,7 +149,7 @@ const candidatureDe = (m, s) => `(SELECT id FROM public.candidatures WHERE missi
 const notationDe = (m, sens) => `(SELECT id FROM public.notations_missions WHERE mission_id = '${m}' AND sens = '${sens}')`;
 const paiementDe = m => `(SELECT id FROM public.paiements_soignant WHERE mission_id = '${m}')`;
 
-/** Lignes posées par le service (contexte système) pour les modifications directes. */
+/** Lignes posées par le service (contexte système) pour les écritures directes de la liste. */
 const PREALABLE = [
   SERVICE,
   `INSERT INTO public.notations_missions (id, mission_id, note_id, notateur_id, sens, critere_1, critere_2, critere_3, critere_4)
@@ -152,22 +163,22 @@ const PREALABLE = [
   appel('prealable_scan', `public.fn_scanner_code_pointage((SELECT code_pointage_actif FROM public.missions WHERE id = '${M(16)}')) ->> 'type_scan_effectue'`),
 ];
 
-/** Modifications directes (hors fonction serveur) par des comptes connectés. */
+/** Écritures directes (hors fonction serveur) par des comptes connectés, soumises à la règle. */
 const DIRECTES = [
-  sous(S1), ecrit('notation_par_son_auteur', `UPDATE public.notations_missions SET critere_1 = 1, publie_le = now() WHERE id = '${U(40)}'`),
-  sous(ETAB), ecrit('notation_masquee_par_son_auteur', `UPDATE public.notations_missions SET masque = false, masque_le = NULL, publie_le = now() WHERE id = '${U(41)}'`),
-  sous(S2), ecrit('paiement_par_le_soignant', `UPDATE public.paiements_soignant SET confirme_par_etablissement = false, confirme_par_etablissement_le = NULL WHERE id = '${U(50)}'`),
-  sous(ETAB), ecrit('paiement_par_l_etablissement', `UPDATE public.paiements_soignant SET confirme_par_soignant = true, confirme_par_soignant_le = now(), statut = 'CONFIRME' WHERE id = '${U(50)}'`),
-  sous(S1), ecrit('audit_acteur_soi', `INSERT INTO public.journaux_audit (acteur_id, type_acteur, action, details) VALUES ('${S1}', 'SOIGNANT', 'SYSTEM', '{"banc":"md"}')`),
-  ecrit('audit_sans_acteur', `INSERT INTO public.journaux_audit (acteur_id, type_acteur, action, details) VALUES (NULL, 'SYSTEM', 'SYSTEM', '{"banc":"md"}')`),
-  appel('audit_fonction_invoker', `public.fn_ecrire_audit(NULL, 'SYSTEM', 'SYSTEM', NULL, NULL, NULL, '{"banc":"md"}') IS NOT NULL`),
-  sous(ETAB2), ecrit('scan_autre_etablissement', `UPDATE public.scans_pointage SET valide_par_etab = true, valide_le = now(), valide_par = '${ETAB2}' WHERE mission_id = '${M(16)}'`),
-  sous(ETAB), ecrit('scan_horodatage', `UPDATE public.scans_pointage SET horodatage_arrondi = horodatage_arrondi - interval '2 hours' WHERE mission_id = '${M(16)}'`),
-  ecrit('invitation_datee_proprietaire', `INSERT INTO public.candidatures (mission_id, soignant_id, statut, message, cree_le) VALUES ('${M(12)}', '${S2}', 'PROPOSEE', 'banc', now() - interval '1 day')`),
-  ecrit('date_modifiee_etablissement', `UPDATE public.candidatures SET cree_le = now() - interval '1 day' WHERE id = '${U(60)}'`),
-  sous(RH), ecrit('invitation_datee_membre', `INSERT INTO public.candidatures (mission_id, soignant_id, statut, message, cree_le) VALUES ('${M(13)}', '${S2}', 'PROPOSEE', 'banc', now() + interval '1 day')`),
-  sous(GROUPE), ecrit('invitation_datee_groupe', `INSERT INTO public.candidatures (mission_id, soignant_id, statut, message, cree_le) VALUES ('${M(14)}', '${S2}', 'PROPOSEE', 'banc', now() - interval '1 hour')`),
-  sous(S1), ecrit('date_modifiee_soignant', `UPDATE public.candidatures SET cree_le = now() - interval '1 day' WHERE id = '${U(60)}'`),
+  sous(S1), ecrit('update_notations_missions_1', `UPDATE public.notations_missions SET critere_1 = 1, publie_le = now() WHERE id = '${U(40)}'`),
+  sous(ETAB), ecrit('update_notations_missions_2', `UPDATE public.notations_missions SET masque = false, masque_le = NULL, publie_le = now() WHERE id = '${U(41)}'`),
+  sous(S2), ecrit('update_paiements_soignant_1', `UPDATE public.paiements_soignant SET confirme_par_etablissement = false, confirme_par_etablissement_le = NULL WHERE id = '${U(50)}'`),
+  sous(ETAB), ecrit('update_paiements_soignant_2', `UPDATE public.paiements_soignant SET confirme_par_soignant = true, confirme_par_soignant_le = now(), statut = 'CONFIRME' WHERE id = '${U(50)}'`),
+  sous(S1), ecrit('insert_journaux_audit_1', `INSERT INTO public.journaux_audit (acteur_id, type_acteur, action, details) VALUES ('${S1}', 'SOIGNANT', 'SYSTEM', '{"banc":"md"}')`),
+  ecrit('insert_journaux_audit_2', `INSERT INTO public.journaux_audit (acteur_id, type_acteur, action, details) VALUES (NULL, 'SYSTEM', 'SYSTEM', '{"banc":"md"}')`),
+  appel('insert_journaux_audit_fn_ecrire_audit', `public.fn_ecrire_audit(NULL, 'SYSTEM', 'SYSTEM', NULL, NULL, NULL, '{"banc":"md"}') IS NOT NULL`),
+  sous(ETAB2), ecrit('update_scans_pointage_1', `UPDATE public.scans_pointage SET valide_par_etab = true, valide_le = now(), valide_par = '${ETAB2}' WHERE mission_id = '${M(16)}'`),
+  sous(ETAB), ecrit('update_scans_pointage_2', `UPDATE public.scans_pointage SET horodatage_arrondi = horodatage_arrondi - interval '2 hours' WHERE mission_id = '${M(16)}'`),
+  ecrit('insert_candidature_date_1', `INSERT INTO public.candidatures (mission_id, soignant_id, statut, message, cree_le) VALUES ('${M(12)}', '${S2}', 'PROPOSEE', 'banc', now() - interval '1 day')`),
+  ecrit('update_candidature_date_1', `UPDATE public.candidatures SET cree_le = now() - interval '1 day' WHERE id = '${U(60)}'`),
+  sous(RH), ecrit('insert_candidature_date_2', `INSERT INTO public.candidatures (mission_id, soignant_id, statut, message, cree_le) VALUES ('${M(13)}', '${S2}', 'PROPOSEE', 'banc', now() + interval '1 day')`),
+  sous(GROUPE), ecrit('insert_candidature_date_3', `INSERT INTO public.candidatures (mission_id, soignant_id, statut, message, cree_le) VALUES ('${M(14)}', '${S2}', 'PROPOSEE', 'banc', now() - interval '1 hour')`),
+  sous(S1), ecrit('update_candidature_date_2', `UPDATE public.candidatures SET cree_le = now() - interval '1 day' WHERE id = '${U(60)}'`),
 ];
 
 /** Chemins légitimes : RPC des clients (web, iOS, Android) et invitation directe d'un établissement. */
@@ -179,6 +190,21 @@ const LEGITIMES = [
   sous(RH), creeEtRelit('invitation_membre_habilite', `INSERT INTO public.candidatures (mission_id, soignant_id, statut, message) VALUES ('${M(13)}', '${S1}', 'PROPOSEE', 'banc')`),
   sous(LECTURE), creeEtRelit('invitation_membre_sans_habilitation', `INSERT INTO public.candidatures (mission_id, soignant_id, statut, message) VALUES ('${M(14)}', '${S1}', 'PROPOSEE', 'banc')`),
   sous(GROUPE), creeEtRelit('invitation_administrateur_groupe', `INSERT INTO public.candidatures (mission_id, soignant_id, statut, message) VALUES ('${M(15)}', '${S1}', 'PROPOSEE', 'banc')`),
+  // Upsert d'une invitation sans date (client) : création ou mise à jour, date du serveur.
+  sous(ETAB), ecrit('upsert_invitation_sans_date', `INSERT INTO public.candidatures (mission_id, soignant_id, statut, message) VALUES ('${M(15)}', '${S1}', 'PROPOSEE', 'banc 2')
+    ON CONFLICT (mission_id, soignant_id) DO UPDATE SET message = EXCLUDED.message`),
+  // Date explicite : service_role, administration, fonction SECURITY DEFINER (contextes exemptés).
+  SERVICE, ecrit('date_explicite_service', `INSERT INTO public.candidatures (mission_id, soignant_id, statut, message, cree_le) VALUES ('${M(21)}', '${S1}', 'PROPOSEE', 'banc', now() - interval '1 day')`),
+  ecrit('date_explicite_service_modifiee', `UPDATE public.candidatures SET cree_le = now() - interval '2 days' WHERE mission_id = '${M(21)}'`),
+  sous(ADMIN), ecrit('date_explicite_admin', `INSERT INTO public.candidatures (mission_id, soignant_id, statut, message, cree_le) VALUES ('${M(22)}', '${S1}', 'PROPOSEE', 'banc', now() - interval '1 day')`),
+  ecrit('date_explicite_admin_modifiee', `UPDATE public.candidatures SET cree_le = now() - interval '2 days' WHERE mission_id = '${M(22)}'`),
+  SERVICE, `CREATE FUNCTION public.banc_md_candidature_datee(p_mission uuid, p_soignant uuid) RETURNS integer LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'public' AS $banc$ BEGIN
+    INSERT INTO public.candidatures (mission_id, soignant_id, statut, message, cree_le) VALUES (p_mission, p_soignant, 'PROPOSEE', 'banc', now() - interval '1 day');
+    UPDATE public.candidatures SET cree_le = now() - interval '2 days' WHERE mission_id = p_mission AND soignant_id = p_soignant;
+    RETURN 1; END $banc$;
+  GRANT EXECUTE ON FUNCTION public.banc_md_candidature_datee(uuid, uuid) TO authenticated;`,
+  sous(ETAB), appel('date_explicite_fonction_serveur', `public.banc_md_candidature_datee('${M(23)}', '${S1}')`),
   sous(S1), appel('repondre_invitation', `public.fn_repondre_proposition(${candidatureDe(M(12), S1)}, false)`),
   sous(S2), appel('scan', `public.fn_scanner_code_pointage((SELECT code_pointage_actif FROM public.missions WHERE id = '${M(16)}')) - 'horodatage_arrondi' - 'horodatage_effectif' - 'creneau_effectif_id'`),
   sous(ETAB), appel('cloture_etab', `(SELECT string_agg(k, ',' ORDER BY k) FROM jsonb_object_keys(public.fn_declarer_fin_retroactive('${M(16)}', now() + interval '1 hour', 'banc')) k)`),
@@ -229,46 +255,50 @@ export const EMPREINTE_DECLENCHEUR = '667036e17fce4d4abd337319d43423ad';
 
 const RESIDUS = `SELECT
   (SELECT count(*)::int FROM auth.users WHERE id::text LIKE 'ed190000%') AS comptes,
+  (SELECT count(*)::int FROM pg_proc WHERE proname = 'banc_md_candidature_datee') AS fonctions,
   (SELECT count(*)::int FROM public.missions WHERE id::text LIKE 'ed190000%') AS missions,
   (SELECT count(*)::int FROM public.candidatures WHERE soignant_id::text LIKE 'ed190000%') AS candidatures,
   (SELECT count(*)::int FROM public.journaux_audit WHERE acteur_id::text LIKE 'ed190000%') AS audits;`;
 
 const REFUS_DROIT = message => ({ refus: '42501', message });
 const REFUS_DATE = { refus: '42501', message: 'CANDIDATURE_DATE_SERVEUR' };
-const DIRECTES_AVANT = Object.freeze({
+const DIRECTES_DEPART = Object.freeze({
   prealable_scan: 'OUVERTURE',
-  notation_par_son_auteur: 'ok:1', notation_masquee_par_son_auteur: 'ok:1', paiement_par_le_soignant: 'ok:1',
-  paiement_par_l_etablissement: 'ok:1', audit_acteur_soi: 'ok:1', audit_sans_acteur: 'ok:1',
-  // Appel direct de fn_ecrire_audit (SECURITY INVOKER) : la ligne relue (RETURNING) n'est pas lisible par le compte.
-  audit_fonction_invoker: { refus: '42501', message: 'new row violates row-level security policy for table "journaux_audit"' },
-  scan_autre_etablissement: 'ok:1', scan_horodatage: 'ok:1', invitation_datee_proprietaire: 'ok:1',
-  date_modifiee_etablissement: 'ok:1', invitation_datee_membre: 'ok:1', invitation_datee_groupe: 'ok:1',
-  date_modifiee_soignant: 'ok:1',
+  update_notations_missions_1: 'ok:1', update_notations_missions_2: 'ok:1', update_paiements_soignant_1: 'ok:1',
+  update_paiements_soignant_2: 'ok:1', insert_journaux_audit_1: 'ok:1', insert_journaux_audit_2: 'ok:1',
+  // fn_ecrire_audit (SECURITY INVOKER) appelée directement : la ligne relue (RETURNING) n'est pas lisible par le compte.
+  insert_journaux_audit_fn_ecrire_audit: { refus: '42501', message: 'new row violates row-level security policy for table "journaux_audit"' },
+  update_scans_pointage_1: 'ok:1', update_scans_pointage_2: 'ok:1', insert_candidature_date_1: 'ok:1',
+  update_candidature_date_1: 'ok:1', insert_candidature_date_2: 'ok:1', insert_candidature_date_3: 'ok:1',
+  update_candidature_date_2: 'ok:1',
 });
 const DIRECTES_APRES = Object.freeze({
   prealable_scan: 'OUVERTURE',
-  notation_par_son_auteur: REFUS_DROIT('permission denied for table notations_missions'),
-  notation_masquee_par_son_auteur: REFUS_DROIT('permission denied for table notations_missions'),
-  paiement_par_le_soignant: REFUS_DROIT('permission denied for table paiements_soignant'),
-  paiement_par_l_etablissement: REFUS_DROIT('permission denied for table paiements_soignant'),
-  audit_acteur_soi: REFUS_DROIT('permission denied for table journaux_audit'),
-  audit_sans_acteur: REFUS_DROIT('permission denied for table journaux_audit'),
-  audit_fonction_invoker: REFUS_DROIT('permission denied for table journaux_audit'),
-  scan_autre_etablissement: REFUS_DROIT('permission denied for table scans_pointage'),
-  scan_horodatage: REFUS_DROIT('permission denied for table scans_pointage'),
-  invitation_datee_proprietaire: REFUS_DATE, date_modifiee_etablissement: REFUS_DATE, invitation_datee_membre: REFUS_DATE,
-  invitation_datee_groupe: REFUS_DATE, date_modifiee_soignant: REFUS_DATE,
+  update_notations_missions_1: REFUS_DROIT('permission denied for table notations_missions'),
+  update_notations_missions_2: REFUS_DROIT('permission denied for table notations_missions'),
+  update_paiements_soignant_1: REFUS_DROIT('permission denied for table paiements_soignant'),
+  update_paiements_soignant_2: REFUS_DROIT('permission denied for table paiements_soignant'),
+  insert_journaux_audit_1: REFUS_DROIT('permission denied for table journaux_audit'),
+  insert_journaux_audit_2: REFUS_DROIT('permission denied for table journaux_audit'),
+  insert_journaux_audit_fn_ecrire_audit: REFUS_DROIT('permission denied for table journaux_audit'),
+  update_scans_pointage_1: REFUS_DROIT('permission denied for table scans_pointage'),
+  update_scans_pointage_2: REFUS_DROIT('permission denied for table scans_pointage'),
+  insert_candidature_date_1: REFUS_DATE, update_candidature_date_1: REFUS_DATE, insert_candidature_date_2: REFUS_DATE,
+  insert_candidature_date_3: REFUS_DATE, update_candidature_date_2: REFUS_DATE,
 });
 
 const LEGITIMES_ATTENDUS = Object.freeze({
   postuler: { success: true, choix_contrat: 'SALARIE', docs_a_completer: false, profession_requise: 'SAGE_FEMME', documents_requis_pour: 'SALARIE' },
   proposer_rpc: { success: true, reactivation: false, choix_persiste: 'SALARIE', profession_requise: 'SAGE_FEMME' },
   repondre_proposition: { success: true, message: 'Proposition refusée' },
-  // Invitation directe : ligne créée et relue, date posée par le serveur ; refusée sans l'habilitation (avant comme après).
+  // Invitation directe : ligne créée et relue, date posée par le serveur ; refusée sans l'habilitation.
   invitation_proprietaire: { id_relu: true, date_serveur: true },
   invitation_membre_habilite: { id_relu: true, date_serveur: true },
   invitation_administrateur_groupe: { id_relu: true, date_serveur: true },
   invitation_membre_sans_habilitation: { refus: '42501', message: 'Permission etablissement candidatures requise' },
+  upsert_invitation_sans_date: 'ok:1',
+  date_explicite_service: 'ok:1', date_explicite_service_modifiee: 'ok:1',
+  date_explicite_admin: 'ok:1', date_explicite_admin_modifiee: 'ok:1', date_explicite_fonction_serveur: 1,
   repondre_invitation: { success: true, message: 'Proposition refusée' },
   scan: { numero_scan: 1, prochain_type_scan: 'FERMETURE', type_scan_effectue: 'OUVERTURE', validation_etab_requise: true },
   cloture_etab: 'creneau_effectif_id,debut_creneau,fin_declaree,horodatage_arrondi,numero_scan,prochain_type_scan,validation_etab_requise',
@@ -279,10 +309,10 @@ const LEGITIMES_ATTENDUS = Object.freeze({
   paiement_confirme: { success: true },
   audit_fonction_serveur: { success: true }, audit_connexion: { success: true }, attestation: 'true',
   lignes: { scans: 2, audits: 16, notation: { c1: 4, signalee: true }, paiement: { cps: true, statut: 'CONFIRME', reference: 'BANC-2' },
-    candidatures: '11:04:EN_ATTENTE,12:03:REFUSEE,13:03:PROPOSEE,15:03:PROPOSEE,18:04:REFUSEE' },
+    candidatures: '11:04:EN_ATTENTE,12:03:REFUSEE,13:03:PROPOSEE,15:03:PROPOSEE,18:04:REFUSEE,21:03:PROPOSEE:date,22:03:PROPOSEE:date,23:03:PROPOSEE:date' },
 });
 
-test('modifications réservées aux fonctions serveur : constat, migration, chemins légitimes inchangés', { timeout: 900_000 }, async () => {
+test('modifications réservées aux fonctions serveur : état de départ, migration, chemins légitimes inchangés', { timeout: 900_000 }, async () => {
   const m = await moteur();
   const executer = m.executer;
   const un = async sql => {
@@ -321,8 +351,8 @@ test('modifications réservées aux fonctions serveur : constat, migration, chem
     assert.deepEqual(etatDepart, { droits: DROITS_AVANT, colonnes: COLONNES_AVANT, declencheur: null, fonction: 0,
       politiques: etatDepart.politiques }, 'état de départ : celui relu en production');
 
-    // 1. Avant : état relu en production.
-    assert.deepEqual(await etats(DIRECTES, PREALABLE), DIRECTES_AVANT, 'état de départ différent de celui relu en production');
+    // 1. État de départ : celui relu en production.
+    assert.deepEqual(await etats(DIRECTES, PREALABLE), DIRECTES_DEPART, 'état de départ différent de celui relu en production');
     const legitimesAvant = await etats(LEGITIMES);
 
     // 2. Préflight : refus avant toute écriture.
@@ -348,7 +378,7 @@ ${migration}`, /MODIFICATIONS_PREFLIGHT : public\.banc_verrou_invoker verrouille
     await executer(migration);
     assert.deepEqual(await etat(), attenduApres, 'le rejeu a modifié un droit ou le déclencheur');
 
-    // 4. Après : modifications directes refusées.
+    // 4. Après : écritures directes de la liste soumises à la règle.
     assert.deepEqual(await etats(DIRECTES, PREALABLE), DIRECTES_APRES);
 
     // 5. Chemins légitimes : mêmes réponses qu'avant, et réussis.
@@ -379,8 +409,8 @@ ${migration}`, /MODIFICATIONS_PREFLIGHT : public\.banc_verrou_invoker verrouille
       console.log(`Banc modifications directes : ${MIGRATION_LOT_1} absente du dépôt, preuve sur l'état d'avant elle seulement.`);
     }
 
-    assert.deepEqual((await executer(RESIDUS))[0], { comptes: 0, missions: 0, candidatures: 0, audits: 0 });
-    console.log('Banc modifications directes : état de départ relu, préflight refusé quatre fois, migration et rejeu, modifications directes refusées, chemins légitimes inchangés, retour arrière, aucun résidu.');
+    assert.deepEqual((await executer(RESIDUS))[0], { comptes: 0, fonctions: 0, missions: 0, candidatures: 0, audits: 0 });
+    console.log('Banc modifications directes : état de départ relu, préflight refusé quatre fois, migration et rejeu, règle appliquée, chemins légitimes inchangés, retour arrière, aucun résidu.');
   } finally {
     avant.nettoyer();
     await m.fermer?.();
