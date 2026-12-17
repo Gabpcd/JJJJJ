@@ -9,7 +9,7 @@
 // La CI clone en profondeur 1 : l'étape du banc récupère le commit épinglé (`git fetch --depth=1 origin <commit>`).
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RACINE } from '../../scripts/mobile/staging-lot5-banc-sql.mjs';
@@ -133,6 +133,16 @@ export const DUMP_AVANT_MODIFICATIONS_DIRECTES = Object.freeze({
   sha256: 'eddf2fd7bf008267af8b75ecbb0103c569164242880f9f3ec635ce648e38ff99',
 });
 
+/**
+ * Dump avant la migration 20261220090000 (missions, contrats de travail, nouvelle proposition) : même révision que
+ * DUMP_AVANT_EMAIL_SUSPENSION (dump de main au 17/12/2026, re-baseline #1261).
+ */
+export const DUMP_AVANT_MISSIONS_CONTRATS = Object.freeze({
+  commit: 'acd2f19266b0536ce9f3e8e950f00059e335f218',
+  blob: '789f8199f865f180b71e1508abb6590ebce63890',
+  sha256: 'eddf2fd7bf008267af8b75ecbb0103c569164242880f9f3ec635ce648e38ff99',
+});
+
 const git = args => execFileSync('git', args, { cwd: RACINE, encoding: 'utf8', maxBuffer: 1 << 28,
   stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' } });
 
@@ -162,14 +172,24 @@ export function dumpEpingle({ commit, blob, sha256 }, lire = git) {
 
 /**
  * Racine temporaire pour `charger(…, { racine })` : le dump épinglé, et un lien vers les migrations du dépôt.
+ * `avantVersion` (horodatage à 14 chiffres) : seules les migrations antérieures y figurent, pour que le chargeur ne
+ * rejoue pas d'avance les objets `private` des migrations que le banc applique lui-même ensuite.
  * Rendue avec `nettoyer()`.
  */
-export function racineAvant(epingle, { lire = git } = {}) {
+export function racineAvant(epingle, { lire = git, avantVersion = null } = {}) {
   const dossier = mkdtempSync(join(tmpdir(), 'jolene-schema-avant-'));
   try {
     mkdirSync(join(dossier, 'supabase/schema'), { recursive: true });
     writeFileSync(join(dossier, CHEMIN), dumpEpingle(epingle, lire));
-    symlinkSync(join(RACINE, 'supabase/migrations'), join(dossier, 'supabase/migrations'), 'dir');
+    if (avantVersion === null) {
+      symlinkSync(join(RACINE, 'supabase/migrations'), join(dossier, 'supabase/migrations'), 'dir');
+    } else {
+      if (!/^\d{14}$/.test(avantVersion)) throw new Error(`avantVersion : horodatage à 14 chiffres attendu (${avantVersion})`);
+      mkdirSync(join(dossier, 'supabase/migrations'), { recursive: true });
+      for (const f of readdirSync(join(RACINE, 'supabase/migrations')).filter(n => n.endsWith('.sql') && n.slice(0, 14) < avantVersion)) {
+        symlinkSync(join(RACINE, 'supabase/migrations', f), join(dossier, 'supabase/migrations', f));
+      }
+    }
   } catch (e) {
     rmSync(dossier, { recursive: true, force: true });
     throw e;

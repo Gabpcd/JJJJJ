@@ -1,13 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog';
 import { BoutonY2K } from '@/components/y2k/BoutonY2K';
 import { FileText, Banknote } from 'lucide-react';
 import { supabase } from '@/integrations/supabase/client';
 
-interface Option {
-  value: string;
-  label: string;
-}
+interface Option { value: string; label: string }
 
 interface Props {
   open: boolean;
@@ -18,12 +15,15 @@ interface Props {
   /** Affiche "Se souvenir de mon choix" — enregistre soignants.preference_contrat_mixte
    *  (le backend l'applique ensuite automatiquement : plus de dialog). */
   proposerMemorisation?: boolean;
+  /** Lecteur du dialogue : le soignant (défaut) ou l'établissement qui propose la mission. */
+  destinataire?: 'soignant' | 'etablissement';
 }
 
-export function ChoixContratDialog({ open, options, onChoose, onClose, loading, proposerMemorisation }: Props) {
+export function ChoixContratDialog({ open, options, onChoose, onClose, loading, proposerMemorisation, destinataire }: Props) {
   const [selected, setSelected] = useState<string | null>(null);
   const [memoriser, setMemoriser] = useState(true);
-
+  useEffect(() => { if (open) setSelected(null); }, [open]); // chaque ouverture repart sans choix
+  const etab = destinataire === 'etablissement';
   const confirmer = async () => {
     if (!selected) return;
     if (proposerMemorisation && memoriser) {
@@ -41,9 +41,9 @@ export function ChoixContratDialog({ open, options, onChoose, onClose, loading, 
     <Dialog open={open} onOpenChange={v => { if (!v) onClose(); }}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>Choisissez votre mode de contrat</DialogTitle>
+          <DialogTitle>{etab ? TEXTES_ETABLISSEMENT.titre : 'Choisissez votre mode de contrat'}</DialogTitle>
           <DialogDescription>
-            Cette mission accepte les deux types de contrat. Sélectionnez celui qui correspond à votre situation.
+            {etab ? TEXTES_ETABLISSEMENT.description : 'Cette mission accepte les deux types de contrat. Sélectionnez celui qui correspond à votre situation.'}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-3 mt-2">
@@ -89,3 +89,8 @@ export function ChoixContratDialog({ open, options, onChoose, onClose, loading, 
     </Dialog>
   );
 }
+
+const TEXTES_ETABLISSEMENT = {
+  titre: 'Choisissez le contrat proposé',
+  description: 'Cette mission accepte les deux types de contrat et ce soignant exerce dans les deux modes. Choisissez le contrat que vous lui proposez.',
+};
