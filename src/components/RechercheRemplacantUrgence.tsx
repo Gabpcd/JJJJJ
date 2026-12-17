@@ -114,6 +114,7 @@ export function RechercheRemplacantUrgence({ missionId, onPropose, onError, onSu
       <ChoixContratDialog
         open={choixDialog.open}
         options={choixDialog.options}
+        destinataire="etablissement"
         onClose={() => setChoixDialog({ open: false, options: [], soignantId: null })}
         onChoose={(val) => {
           const sid = choixDialog.soignantId;

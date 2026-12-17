@@ -60,8 +60,7 @@ import { sanitiserNomFichier, verifierFichierDocument } from '@/lib/documentUplo
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from '@/components/ui/tooltip';
 import { LayoutAdmin } from '@/components/LayoutAdmin';
 import {
-  ajouterRepliMissionPonctuelle,
-  creneauxPrevisionnels,
+  ajouterRepliMissionPonctuelle, creneauxPrevisionnels,
   evaluerClotureAdminMission,
   evaluerTerminaisonMission,
   type CreneauPointage,
@@ -439,7 +438,6 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
   const [recommandations, setRecommandations] = useState<any[]>([]);
   const [loadingReco, setLoadingReco] = useState(false);
   const [proposing, setProposing] = useState<string | null>(null);
-  const [choixContratReco, setChoixContratReco] = useState<{ options: { value: string; label: string }[]; soignantId: string } | null>(null);
   const [nbCandidatures, setNbCandidatures] = useState(0);
 
   useEffect(() => {
@@ -637,19 +635,30 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
     load();
   }, [id, refreshTick]);
 
-  // Load recommendations when tab is selected
-  const chargerRecommandations = async () => {
-    if (!id || recommandations.length > 0) return;
+  // Soignants recommandés : chargés quand l'onglet est actif (toucher, clic ou clavier) et pour chaque mission
+  // affichée ; une réponse arrivée après un changement de mission ou d'onglet est ignorée.
+  const [erreurReco, setErreurReco] = useState(false);
+  const [choixContratReco, setChoixContratReco] = useState<{ options: { value: string; label: string }[]; soignantId: string } | null>(null);
+  const demandeReco = React.useRef(0);
+  const chargerRecommandations = React.useCallback(async () => {
+    const demande = ++demandeReco.current;
     setLoadingReco(true);
+    setErreurReco(false);
     const { data, error } = await supabase.rpc('fn_recommander_soignants' as any, { p_mission_id: id });
-    if (!error && Array.isArray(data)) setRecommandations(data);
+    if (demande !== demandeReco.current) return;
+    const valide = !error && Array.isArray(data);
+    setRecommandations(valide ? data : []);
+    setErreurReco(!valide);
     setLoadingReco(false);
-  };
-  // Les recommandations suivent l'onglet actif, quel que soit le geste qui l'active (toucher, clic, clavier).
+  }, [id]);
   useEffect(() => {
-    if (ongletMission === 'recommandations') void chargerRecommandations();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [ongletMission, id]);
+    demandeReco.current += 1;
+    setRecommandations([]);
+    setErreurReco(false);
+    setLoadingReco(false);
+    setChoixContratReco(null);
+    if (id && ongletMission === 'recommandations') void chargerRecommandations();
+  }, [id, ongletMission, chargerRecommandations]);
 
   const proposerMission = async (soignantId: string, choixContrat?: string) => {
     setProposing(soignantId);
@@ -660,10 +669,11 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
       if (choixContrat) params.p_choix_contrat = choixContrat;
       const { data, error } = await supabase.rpc('fn_proposer_mission_soignant' as any, params);
       if (error) throw error;
-      if ((data as any)?.choix_requis) {
-        setChoixContratReco({ options: (data as any).options || [], soignantId });
-      } else if ((data as any)?.error) {
-        afficherNotification({ type: 'erreur', message: (data as any).message || (data as any).error });
+      const reponse = (data ?? {}) as { choix_requis?: boolean; options?: { value: string; label: string }[]; error?: string; message?: string };
+      if (reponse.choix_requis) {
+        setChoixContratReco({ options: reponse.options || [], soignantId });
+      } else if (reponse.error) {
+        afficherNotification({ type: 'erreur', message: reponse.message || reponse.error });
       } else {
         afficherNotification({ type: 'succes', message: 'Mission proposée au soignant !' });
       }
@@ -673,6 +683,12 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
     }
     setProposing(null);
   };
+  // Hauteur du bloc inchangée : des annotations Swift et des documents citent ce fichier par numéro de ligne
+  // (DetailMission.tsx:962-969, :1081-1089, :1325). Choix du contrat : dialogue adressé à l'établissement, rendu
+  // sous le tableau des recommandations ; le choix repart de zéro à chaque ouverture.
+  // Erreur de chargement : message et bouton « Réessayer » à la place de l'état vide.
+  // Mission ou onglet changé pendant un chargement : la réponse en retard n'est pas affichée.
+  // Messages de refus du serveur affichés tels quels ; succès : « Mission proposée au soignant ! ».
 
   // handleAnnuler legacy supprimé : remplacé par ModaleAnnulationMissionEtab (Sprint 5.5 PR 3)
   // qui appelle fn_annuler_mission_etab avec motif structuré + décomposition L1243-8 / 1231-5.
@@ -1350,6 +1366,13 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
               <h2 className="font-semibold text-foreground mb-4 flex items-center gap-2"><Bot className="h-4 w-4 text-primary shrink-0" aria-hidden="true" />Soignants recommandés par l'IA</h2>
               {loadingReco ? (
                 <p className="text-sm text-muted-foreground py-8 text-center">Analyse en cours…</p>
+              ) : erreurReco ? (
+                <div role="alert" className="text-center py-8 space-y-3">
+                  <p className="text-sm text-foreground">Les recommandations n'ont pas pu être chargées.</p>
+                  <button type="button" onClick={() => void chargerRecommandations()} className="btn-secondary text-sm">
+                    Réessayer
+                  </button>
+                </div>
               ) : recommandations.length > 0 ? (
                 <TooltipProvider>
                 <div className="overflow-x-auto scroll-hint">
@@ -1437,17 +1460,6 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
                     </tbody>
                    </table>
                  </div>
-                 <ChoixContratDialog
-                   open={choixContratReco !== null}
-                   options={choixContratReco?.options ?? []}
-                   onClose={() => setChoixContratReco(null)}
-                   onChoose={(valeur) => {
-                     const soignantId = choixContratReco?.soignantId;
-                     setChoixContratReco(null);
-                     if (soignantId) proposerMission(soignantId, valeur);
-                   }}
-                   loading={proposing === choixContratReco?.soignantId}
-                 />
                 </TooltipProvider>
               ) : (
                 <div className="text-center py-8 space-y-2">
@@ -1455,6 +1467,18 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
                   <p className="text-xs text-muted-foreground">Invitez des soignants via votre lien de parrainage.</p>
                 </div>
               )}
+              <ChoixContratDialog
+                open={choixContratReco !== null}
+                options={choixContratReco?.options ?? []}
+                destinataire="etablissement"
+                onClose={() => setChoixContratReco(null)}
+                onChoose={(valeur) => {
+                  const soignantId = choixContratReco?.soignantId;
+                  setChoixContratReco(null);
+                  if (soignantId) proposerMission(soignantId, valeur);
+                }}
+                loading={proposing === choixContratReco?.soignantId}
+              />
             </div>
           </TabsContent>
         )}
