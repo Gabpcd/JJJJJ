@@ -32,6 +32,9 @@ const EMPREINTES = Object.freeze({
   fn_protect_candidature_statut: ['891fa1fdd9a8100f401c6dc09d33bd79', '461ff5413523858f081c745247c1e455'],
   fn_proposer_mission_soignant: ['635d795122b1d1797248255613b4237a', 'a9b0b7ee6cd61f18235e7ff67f8108e7'],
 });
+/** fn_creer_mission_multi_jours_v3 (appelée par les versions mobiles publiées) : [corps relu, corps de la migration]. */
+const CREATION_V3 = Object.freeze(['e3fff2cbe1c8f8041d99a87f86da9774', '94b841958fd029f4b3f0092f1e03c312']);
+const SIGNATURE_V3 = 'fn_creer_mission_multi_jours_v3(text,text,type_profession,text,numeric,boolean,integer,text,text,boolean,jsonb,text,text,numeric,text)';
 const POLITIQUE = Object.freeze(['763ca1bd199ce00b34ee89346aafbc39', '04a93effc63f2acb2466bdf896228e81']);
 
 const migration = lire(MIGRATION);
@@ -40,7 +43,7 @@ const sansCommentaires = sql => sql.replace(/--[^\n]*/g, '');
 const corps = sql => Object.fromEntries([...sql.matchAll(/CREATE OR REPLACE FUNCTION public\.(\w+)\([\s\S]*?AS \$function\$([\s\S]*?)\$function\$;/g)]
   .map(m => [m[1], m[2]]));
 
-test('migration : préflight, deux REVOKE, politique, contrainte, deux fonctions, inventaire, post-condition, tâche de nettoyage ; rien d\'autre', () => {
+test('migration : préflight, deux REVOKE, politique, contrainte, trois fonctions, inventaire, post-condition, tâche de nettoyage ; rien d\'autre', () => {
   assert.ok(VERSION > '20261219090000', 'horodatage après la migration 20261219090000');
   const sql = sansCommentaires(migration);
   assert.doesNotMatch(sql, /^\s*(BEGIN|COMMIT)\s*;/im, 'pas de BEGIN/COMMIT internes');
@@ -54,6 +57,7 @@ test('migration : préflight, deux REVOKE, politique, contrainte, deux fonctions
   const ordre = ['DO $missions_contrats_preflight$', REVOCATION_MISSIONS, REVOCATION_AUDIT, 'ALTER POLICY ctm_insert',
     'DROP CONSTRAINT', 'CREATE OR REPLACE FUNCTION public.fn_protect_candidature_statut()',
     'CREATE OR REPLACE FUNCTION public.fn_proposer_mission_soignant(', 'UPDATE private.security_definer_inventory',
+    'CREATE OR REPLACE FUNCTION public.fn_creer_mission_multi_jours_v3(', 'INSERT INTO private.security_definer_inventory',
     'DO $missions_contrats_postcondition$', 'DO $nettoyage_rate_limits_cron$'].map(m => sql.indexOf(m));
   assert.ok(ordre.every(p => p >= 0), JSON.stringify(ordre));
   assert.deepEqual([...ordre].sort((a, b) => a - b), ordre);
@@ -71,6 +75,8 @@ test('politique ctm_insert : mission de l\'établissement, soignant attribué, a
 test('fonctions : corps relus dans le retour arrière, corps de la migration ; empreintes du préflight, de la post-condition et du banc', () => {
   const apres = corps(migration);
   const avant = corps(retour);
+  delete apres.fn_creer_mission_multi_jours_v3;
+  delete avant.fn_creer_mission_multi_jours_v3;
   assert.deepEqual(Object.keys(apres).sort(), Object.keys(EMPREINTES).sort());
   assert.deepEqual(Object.keys(avant).sort(), Object.keys(EMPREINTES).sort());
   const banc = lire(BANC);
@@ -94,6 +100,29 @@ test('fonctions : corps relus dans le retour arrière, corps de la migration ; e
   assert.doesNotMatch(proposer, /set_config/);
   assert.match(proposer, /INSERT INTO private\.candidature_transition_context[\s\S]*'PROPOSEE'[\s\S]*cree_le = now\(\)[\s\S]*DELETE FROM private\.candidature_transition_context/);
   assert.match(avant.fn_proposer_mission_soignant, /set_config\('jolene\.candidature_reactivation_ctx'/);
+});
+
+test('fn_creer_mission_multi_jours_v3 : même signature et même corps, droits du serveur, contrôle de compte de la v4, inventaire', () => {
+  const [relu, nouveau] = CREATION_V3;
+  const avant = corps(retour).fn_creer_mission_multi_jours_v3;
+  const apres = corps(migration).fn_creer_mission_multi_jours_v3;
+  assert.equal(md5(avant), relu, 'corps du retour arrière');
+  assert.equal(md5(apres), nouveau, 'corps de la migration');
+  const controle = "\n  IF auth.uid() IS NULL OR public.fn_compte_auth_actif() IS NOT TRUE THEN\n    RAISE EXCEPTION 'Non authentifié' USING ERRCODE='28000';\n  END IF;";
+  assert.equal(apres.replace(controle, ''), avant, 'seul ajout : le contrôle de compte actif, au début');
+  assert.ok(apres.indexOf(controle) < apres.indexOf('fn_creer_mission_multi_jours_v2'));
+  const entete = sql => /CREATE OR REPLACE FUNCTION public\.fn_creer_mission_multi_jours_v3\(([^)]*)\)\n RETURNS jsonb\n LANGUAGE plpgsql\n SECURITY (DEFINER|INVOKER)\n SET search_path TO ''\nAS/.exec(sql);
+  assert.equal(entete(migration)?.[2], 'DEFINER');
+  assert.equal(entete(retour)?.[2], 'INVOKER');
+  assert.equal(entete(migration)[1], entete(retour)[1], 'même signature');
+  // Préflight : corps relu ou de la migration ; post-condition : corps, droits et inventaire de la migration.
+  assert.ok(migration.includes(`'${relu}:false', '${nouveau}:true'`));
+  assert.ok(migration.includes(`'${nouveau}:true:postgres'`));
+  assert.equal(migration.split(`'${SIGNATURE_V3}'`).length - 1, 3, 'inventaire : préflight, ligne posée, post-condition');
+  assert.match(migration, /INSERT INTO private\.security_definer_inventory[\s\S]*'RPC_UTILISATEUR_AUTH_INTERNE'[\s\S]*ON CONFLICT \(signature\) DO UPDATE/);
+  assert.ok(retour.includes(`DELETE FROM private.security_definer_inventory WHERE signature = '${SIGNATURE_V3}';`));
+  const banc = lire(BANC);
+  assert.ok(banc.includes(`'${relu}:false'`) && banc.includes(`'${nouveau}:true'`), 'empreintes du banc');
 });
 
 test('retour arrière : droits, politique, contrainte, corps et inventaire d\'avant ; rien d\'autre', () => {

@@ -9,14 +9,17 @@
 //   - une ligne de contrat de travail créée par un compte désigne une mission de l'établissement et son soignant
 //     attribué, sans résultat de vérification ;
 //   - fn_ecrire_audit n'est appelée que par les fonctions serveur ;
+//   - fn_creer_mission_multi_jours_v3 (versions mobiles) crée une mission avec les droits du serveur et les mêmes
+//     contrôles que la v4 ;
 //   - une proposition refusée ou expirée peut être proposée à nouveau par fn_proposer_mission_soignant, avec une
 //     date de proposition posée par le serveur.
 //
 // Prouvé ici :
-//   1. état de départ : celui relu en production (droits, politique, corps, contrainte, réponses de la liste) ;
+//   1. état de départ (droits, politique, corps, contrainte, réponses de la liste) ;
 //   2. préflight : droit inattendu sur missions, fonction SECURITY INVOKER exécutable qui modifie une mission, verrou
-//      de ligne SECURITY INVOKER, politique ctm_insert ou corps de fonction différents, appelant SECURITY INVOKER de
-//      fn_ecrire_audit : la migration s'arrête avant toute écriture ;
+//      de ligne SECURITY INVOKER, fonction de déclencheur SECURITY INVOKER qui modifie une mission (même sans droit
+//      d'exécution), corps de fn_creer_mission_multi_jours_v3, politique ctm_insert ou corps de fonction différents,
+//      appelant SECURITY INVOKER de fn_ecrire_audit : la migration s'arrête avant toute écriture ;
 //   3. la migration, puis son rejeu sans effet ; état attendu ;
 //   4. après : droit UPDATE refusé sur missions pour tout compte connecté, création d'une ligne de contrat hors de la
 //      mission ou avec un résultat refusée, droit d'exécution refusé sur fn_ecrire_audit ;
@@ -25,7 +28,9 @@
 //   6. chemins légitimes : mêmes réponses avant et après (création de mission v4, proposition, candidature, acceptation
 //      et attribution, annulation par l'établissement, déclaration de fin sans créneau ouvert refusée par la fonction,
 //      dépôt du contrat de travail par la RPC et création directe conforme, membre sans l'habilitation refusé) ;
-//      appel direct de fn_creer_mission_multi_jours_v3 (appelée par la v4) soumis au droit sur missions ; préparation des tests de bout en bout
+//      création par fn_creer_mission_multi_jours_v3 : mêmes réponses qu'avant pour le propriétaire et le membre habilité
+//      (identiques à la v4), refus pour le membre sans permission, le soignant et l'établissement non vérifié, missions
+//      créées dans l'établissement de l'appelant, appel sans compte refusé comme par la v4 ; préparation des tests de bout en bout
 //      par fn_test_update_mission (service_role) : même état de mission et mêmes lignes dérivées que la même transition
 //      sur le schéma de départ ;
 //   7. retour arrière (db/missions-contrats-ecritures-serveur/avant/) ; même preuve après les migrations 20261217230000
@@ -156,7 +161,7 @@ SELECT jsonb_object_agg(cle, etat) AS etats FROM banc_etats;`;
 
 const CRENEAU = `jsonb_build_array(jsonb_build_object('debut', to_char(now() + interval '30 days', 'YYYY-MM-DD"T"09:00:00"+01:00"'),
   'fin', to_char(now() + interval '30 days', 'YYYY-MM-DD"T"17:00:00"+01:00"')))`;
-const creation = v => `public.fn_creer_mission_multi_jours_${v}(p_intitule => 'Banc MC création ${v}', p_description => NULL::text,
+const creation = (v, libelle = v) => `public.fn_creer_mission_multi_jours_${v}(p_intitule => 'Banc MC création ${libelle}', p_description => NULL::text,
   p_profession_requise => 'SAGE_FEMME'::public.type_profession, p_service => NULL::text, p_taux_horaire_base => 30::numeric,
   p_est_urgente => false, p_niveau_urgence => 0, p_mode_attribution => 'CANDIDATURE', p_specialite_medicale_requise => NULL::text,
   p_accepte_non_specialises => true, p_creneaux => ${CRENEAU}, p_type_contrat_recherche => 'SALARIE', p_mode_remuneration => 'TAUX_HORAIRE',
@@ -165,24 +170,38 @@ const creation = v => `public.fn_creer_mission_multi_jours_${v}(p_intitule => 'B
 /** Écritures directes par des comptes connectés, soumises aux règles. */
 const DIRECTES = [
   sous(ETAB),
-  ecrit('update_missions_statut', `UPDATE public.missions SET statut = 'EN_COURS' WHERE id = '${M(10)}'`),
-  ecrit('update_missions_indicateur', `UPDATE public.missions SET est_arret_maladie = true WHERE id = '${M(24)}'`),
-  ecrit('update_missions_remplacement', `UPDATE public.missions SET remplacement_de_mission_id = '${M(20)}' WHERE id = '${M(11)}'`),
-  ecrit('update_missions_intitule', `UPDATE public.missions SET intitule = 'Banc MC modifiée' WHERE id = '${M(14)}'`),
-  appel('creation_v3_directe', `(${creation('v3')}) - 'mission_id' - 'creneaux' - 'premier_creneau_id'`),
-  sous(RH), ecrit('update_missions_membre', `UPDATE public.missions SET intitule = 'Banc MC membre' WHERE id = '${M(15)}'`),
-  sous(ADMIN), ecrit('update_missions_admin', `UPDATE public.missions SET intitule = 'Banc MC admin' WHERE id = '${M(15)}'`),
-  sous(ETAB2), ecrit('insert_ctm_autre_etablissement', `INSERT INTO public.contrats_travail_missions (mission_id, etablissement_id, soignant_id, pdf_s3_key, nom_fichier, taille_octets, uploaded_by)
+  ecrit('update_missions_1', `UPDATE public.missions SET statut = 'EN_COURS' WHERE id = '${M(10)}'`),
+  ecrit('update_missions_2', `UPDATE public.missions SET est_arret_maladie = true WHERE id = '${M(24)}'`),
+  ecrit('update_missions_3', `UPDATE public.missions SET remplacement_de_mission_id = '${M(20)}' WHERE id = '${M(11)}'`),
+  ecrit('update_missions_4', `UPDATE public.missions SET intitule = 'Banc MC x1' WHERE id = '${M(14)}'`),
+  sous(RH), ecrit('update_missions_5', `UPDATE public.missions SET intitule = 'Banc MC x2' WHERE id = '${M(15)}'`),
+  sous(ADMIN), ecrit('update_missions_6', `UPDATE public.missions SET intitule = 'Banc MC x3' WHERE id = '${M(15)}'`),
+  sous(ETAB2), ecrit('insert_contrats_travail_missions_1', `INSERT INTO public.contrats_travail_missions (mission_id, etablissement_id, soignant_id, pdf_s3_key, nom_fichier, taille_octets, uploaded_by)
     VALUES ('${M(10)}', '${ETAB2}', '${S1}', 'contrats-travail/banc/a.pdf', 'a.pdf', 1, '${ETAB2}')`),
-  sous(ETAB), ecrit('insert_ctm_autre_soignant', `INSERT INTO public.contrats_travail_missions (mission_id, etablissement_id, soignant_id, pdf_s3_key, nom_fichier, taille_octets, uploaded_by)
+  sous(ETAB), ecrit('insert_contrats_travail_missions_2', `INSERT INTO public.contrats_travail_missions (mission_id, etablissement_id, soignant_id, pdf_s3_key, nom_fichier, taille_octets, uploaded_by)
     VALUES ('${M(24)}', '${ETAB}', '${S2}', 'contrats-travail/banc/b.pdf', 'b.pdf', 1, '${ETAB}')`),
-  ecrit('insert_ctm_resultat', `INSERT INTO public.contrats_travail_missions (mission_id, etablissement_id, soignant_id, pdf_s3_key, nom_fichier, taille_octets, uploaded_by, ia_coherent, ia_verifie_le, ia_resultat)
+  ecrit('insert_contrats_travail_missions_3', `INSERT INTO public.contrats_travail_missions (mission_id, etablissement_id, soignant_id, pdf_s3_key, nom_fichier, taille_octets, uploaded_by, ia_coherent, ia_verifie_le, ia_resultat)
     VALUES ('${M(25)}', '${ETAB}', '${S2}', 'contrats-travail/banc/c.pdf', 'c.pdf', 1, '${ETAB}', true, now(), '{"banc":true}')`),
-  ecrit('update_candidature_proposee', `UPDATE public.candidatures SET statut = 'PROPOSEE', traite_le = NULL, motif_refus = NULL WHERE id = '${U(60)}'`),
-  sous(S1), appel('fn_ecrire_audit_directe', `public.fn_ecrire_audit(NULL, 'SYSTEM', 'SYSTEM', NULL, NULL, NULL, '{"banc":"mc"}') IS NOT NULL`),
+  ecrit('update_candidatures_1', `UPDATE public.candidatures SET statut = 'PROPOSEE', traite_le = NULL, motif_refus = NULL WHERE id = '${U(60)}'`),
+  sous(S1), appel('fn_ecrire_audit_1', `public.fn_ecrire_audit(NULL, 'SYSTEM', 'SYSTEM', NULL, NULL, NULL, '{"banc":"mc"}') IS NOT NULL`),
   lire('missions', `(SELECT jsonb_object_agg(right(id::text, 2), statut || ':' || intitule || ':' || COALESCE(est_arret_maladie::text, '-')
      || ':' || COALESCE(right(remplacement_de_mission_id::text, 2), '-')) FROM public.missions WHERE id IN ('${M(10)}', '${M(11)}', '${M(14)}', '${M(15)}', '${M(24)}'))`),
   lire('ctm', `(SELECT count(*) FROM public.contrats_travail_missions WHERE mission_id::text LIKE 'ed200000%')`),
+];
+
+/** Création de mission par fn_creer_mission_multi_jours_v3 (versions mobiles qui l'appellent) et par la v4. */
+const sansIdsSql = expr => `(${expr}) - 'mission_id' - 'creneaux' - 'premier_creneau_id'`;
+const CREATION_V3 = [
+  sous(ETAB),
+  appel('v3_proprietaire', sansIdsSql(creation('v3', 'v3 proprietaire'))),
+  appel('v4_proprietaire', `${sansIdsSql(creation('v4', 'v4 proprietaire'))} - 'accepte_internes'`),
+  sous(RH), appel('v3_membre_habilite', sansIdsSql(creation('v3', 'v3 membre'))),
+  sous(LECTURE), appel('v3_membre_sans_permission', sansIdsSql(creation('v3', 'v3 lecture'))),
+  sous(S1), appel('v3_soignant', sansIdsSql(creation('v3', 'v3 soignant'))),
+  sous(ETAB2), appel('v3_etablissement_bloque', sansIdsSql(creation('v3', 'v3 bloque'))),
+  sous(''), appel('v3_sans_compte', sansIdsSql(creation('v3', 'v3 sans compte'))),
+  lire('v3_creees', `(SELECT jsonb_object_agg(intitule, right(etablissement_id::text, 2) || ':' || statut || ':' || accepte_internes
+     || ':' || statut_validation_tva) FROM public.missions WHERE intitule LIKE 'Banc MC création v%')`),
 ];
 
 /** Nouvelle proposition après un refus (12, S1) et une expiration (13, S2), puis réponse du soignant. */
@@ -256,6 +275,8 @@ const ETAT = `SELECT jsonb_build_object(
   'proteger', (SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.fn_protect_candidature_statut()'::regprocedure),
   'inventaire', (SELECT jsonb_object_agg(signature, definition_md5) FROM private.security_definer_inventory
       WHERE signature IN ('fn_proposer_mission_soignant(uuid,uuid,text)', 'fn_protect_candidature_statut()')),
+  'creation_v3', (SELECT md5(prosrc) || ':' || prosecdef::text FROM pg_proc WHERE oid = 'public.fn_creer_mission_multi_jours_v3(text,text,type_profession,text,numeric,boolean,integer,text,text,boolean,jsonb,text,text,numeric,text)'::regprocedure),
+  'creation_v3_inventaire', (SELECT categorie || ':' || definition_md5 FROM private.security_definer_inventory WHERE signature = 'fn_creer_mission_multi_jours_v3(text,text,type_profession,text,numeric,boolean,integer,text,text,boolean,jsonb,text,text,numeric,text)'),
   'contexte', (SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'candidature_transition_context_status_check'),
   'politiques', (SELECT count(*) FROM pg_policy WHERE polrelid IN ('public.missions'::regclass, 'public.contrats_travail_missions'::regclass))
 ) AS etat;`;
@@ -270,67 +291,54 @@ const RESIDUS = `SELECT
 const RLS_CTM = { refus: '42501', message: 'new row violates row-level security policy for table "contrats_travail_missions"' };
 const DROIT_MISSIONS = { refus: '42501', message: 'permission denied for table missions' };
 const EMPREINTES_APRES = { ctm_insert: '04a93effc63f2acb2466bdf896228e81', proposer: 'a9b0b7ee6cd61f18235e7ff67f8108e7',
-  proteger: '461ff5413523858f081c745247c1e455' };
+  proteger: '461ff5413523858f081c745247c1e455', creation_v3: '94b841958fd029f4b3f0092f1e03c312:true',
+  creation_v3_inventaire: 'RPC_UTILISATEUR_AUTH_INTERNE:94b841958fd029f4b3f0092f1e03c312' };
 
-/** Écritures directes, état de départ (relu en production le 17/12/2026). */
+/** Écritures directes, état de départ. */
 const DIRECTES_DEPART = {
-  "creation_v3_directe": {
-    "mode_remuneration": "TAUX_HORAIRE",
-    "nature_tva_prestation": null,
-    "nb_creneaux": 1,
-    "retrocession_pct": null,
-    "statut_validation_tva": "NON_REQUISE",
-    "success": true,
-    "total_heures": 8,
-    "type_contrat_recherche": "SALARIE"
-  },
   "ctm": 3,
-  "fn_ecrire_audit_directe": {
+  "fn_ecrire_audit_1": {
     "message": "new row violates row-level security policy for table \"journaux_audit\"",
     "refus": "42501"
   },
-  "insert_ctm_autre_etablissement": "ok:1",
-  "insert_ctm_autre_soignant": "ok:1",
-  "insert_ctm_resultat": "ok:1",
+  "insert_contrats_travail_missions_1": "ok:1",
+  "insert_contrats_travail_missions_2": "ok:1",
+  "insert_contrats_travail_missions_3": "ok:1",
   "missions": {
     "10": "EN_COURS:Banc MC 10:false:-",
     "11": "OUVERTE:Banc MC 11:false:20",
-    "14": "OUVERTE:Banc MC modifiée:false:-",
-    "15": "OUVERTE:Banc MC admin:false:-",
+    "14": "OUVERTE:Banc MC x1:false:-",
+    "15": "OUVERTE:Banc MC x3:false:-",
     "24": "ASSIGNEE:Banc MC 24:true:-"
   },
-  "update_candidature_proposee": {
+  "update_candidatures_1": {
     "message": "Transition de statut candidature non autorisée: REFUSEE → PROPOSEE",
     "refus": "P0001"
   },
-  "update_missions_admin": "ok:1",
-  "update_missions_indicateur": "ok:1",
-  "update_missions_intitule": "ok:1",
-  "update_missions_membre": "ok:1",
-  "update_missions_remplacement": "ok:1",
-  "update_missions_statut": "ok:1"
+  "update_missions_6": "ok:1",
+  "update_missions_2": "ok:1",
+  "update_missions_4": "ok:1",
+  "update_missions_5": "ok:1",
+  "update_missions_3": "ok:1",
+  "update_missions_1": "ok:1"
 };
 
 /** Écritures directes après la migration. */
 const DIRECTES_APRES = {
-  "creation_v3_directe": {
-    "message": "permission denied for table missions",
-    "refus": "42501"
-  },
   "ctm": 0,
-  "fn_ecrire_audit_directe": {
+  "fn_ecrire_audit_1": {
     "message": "permission denied for function fn_ecrire_audit",
     "refus": "42501"
   },
-  "insert_ctm_autre_etablissement": {
+  "insert_contrats_travail_missions_1": {
     "message": "new row violates row-level security policy for table \"contrats_travail_missions\"",
     "refus": "42501"
   },
-  "insert_ctm_autre_soignant": {
+  "insert_contrats_travail_missions_2": {
     "message": "new row violates row-level security policy for table \"contrats_travail_missions\"",
     "refus": "42501"
   },
-  "insert_ctm_resultat": {
+  "insert_contrats_travail_missions_3": {
     "message": "new row violates row-level security policy for table \"contrats_travail_missions\"",
     "refus": "42501"
   },
@@ -341,31 +349,31 @@ const DIRECTES_APRES = {
     "15": "OUVERTE:Banc MC 15:false:-",
     "24": "ASSIGNEE:Banc MC 24:false:-"
   },
-  "update_candidature_proposee": {
+  "update_candidatures_1": {
     "message": "Transition de statut candidature non autorisée: REFUSEE → PROPOSEE",
     "refus": "P0001"
   },
-  "update_missions_admin": {
+  "update_missions_6": {
     "message": "permission denied for table missions",
     "refus": "42501"
   },
-  "update_missions_indicateur": {
+  "update_missions_2": {
     "message": "permission denied for table missions",
     "refus": "42501"
   },
-  "update_missions_intitule": {
+  "update_missions_4": {
     "message": "permission denied for table missions",
     "refus": "42501"
   },
-  "update_missions_membre": {
+  "update_missions_5": {
     "message": "permission denied for table missions",
     "refus": "42501"
   },
-  "update_missions_remplacement": {
+  "update_missions_3": {
     "message": "permission denied for table missions",
     "refus": "42501"
   },
-  "update_missions_statut": {
+  "update_missions_1": {
     "message": "permission denied for table missions",
     "refus": "42501"
   }
@@ -432,6 +440,64 @@ const RELANCE_APRES = {
     "success": true
   }
 };
+
+/** Création par fn_creer_mission_multi_jours_v3 (identifiants retirés) : avant la migration. */
+const CREATION_V3_ATTENDU = {
+  "v3_creees": {
+    "Banc MC création v3 membre": "01:OUVERTE:false:NON_REQUISE",
+    "Banc MC création v3 proprietaire": "01:OUVERTE:false:NON_REQUISE",
+    "Banc MC création v4 proprietaire": "01:OUVERTE:false:NON_REQUISE"
+  },
+  "v3_etablissement_bloque": {
+    "error": "ETABLISSEMENT_NON_VERIFIE",
+    "message": "Votre établissement doit être vérifié avant de publier des missions."
+  },
+  "v3_membre_habilite": {
+    "mode_remuneration": "TAUX_HORAIRE",
+    "nature_tva_prestation": null,
+    "nb_creneaux": 1,
+    "retrocession_pct": null,
+    "statut_validation_tva": "NON_REQUISE",
+    "success": true,
+    "total_heures": 8,
+    "type_contrat_recherche": "SALARIE"
+  },
+  "v3_membre_sans_permission": {
+    "code": "CREATION_MISSION_INDISPONIBLE",
+    "error": "La création de la mission est temporairement indisponible.",
+    "success": false
+  },
+  "v3_proprietaire": {
+    "mode_remuneration": "TAUX_HORAIRE",
+    "nature_tva_prestation": null,
+    "nb_creneaux": 1,
+    "retrocession_pct": null,
+    "statut_validation_tva": "NON_REQUISE",
+    "success": true,
+    "total_heures": 8,
+    "type_contrat_recherche": "SALARIE"
+  },
+  "v3_sans_compte": {
+    "error": "Accès refusé.",
+    "success": false
+  },
+  "v3_soignant": {
+    "error": "Accès refusé.",
+    "success": false
+  },
+  "v4_proprietaire": {
+    "mode_remuneration": "TAUX_HORAIRE",
+    "nature_tva_prestation": null,
+    "nb_creneaux": 1,
+    "retrocession_pct": null,
+    "statut_validation_tva": "NON_REQUISE",
+    "success": true,
+    "total_heures": 8,
+    "type_contrat_recherche": "SALARIE"
+  }
+};
+/** Après la migration : mêmes réponses, sauf l'appel sans compte, refusé comme par la v4. */
+const CREATION_V3_APRES = { ...CREATION_V3_ATTENDU, v3_sans_compte: { refus: '28000', message: 'Non authentifié' } };
 
 /** Chemins légitimes (identifiants retirés) : mêmes réponses avant et après. */
 const LEGITIMES_ATTENDUS = {
@@ -544,17 +610,20 @@ test('missions, contrats de travail et nouvelle proposition : état de départ, 
     const retour = readFileSync(join(RACINE, RETOUR), 'utf8');
     const etatDepart = await etat();
 
-    // 1. État de départ : celui relu en production.
+    // 1. État de départ.
     assert.deepEqual(etatDepart, {
       missions: 'SELECT+INSERT+UPDATE+DELETE', missions_colonnes: true, ctm: 'SELECT+INSERT',
       ctm_insert: '763ca1bd199ce00b34ee89346aafbc39', ecrire_audit: true,
       proposer: '635d795122b1d1797248255613b4237a', proteger: '891fa1fdd9a8100f401c6dc09d33bd79',
+      creation_v3: 'e3fff2cbe1c8f8041d99a87f86da9774:false', creation_v3_inventaire: null,
       inventaire: { 'fn_proposer_mission_soignant(uuid,uuid,text)': '635d795122b1d1797248255613b4237a',
         'fn_protect_candidature_statut()': '891fa1fdd9a8100f401c6dc09d33bd79' },
       contexte: "CHECK ((allowed_status = ANY (ARRAY['ACCEPTEE'::text, 'REFUSEE'::text, 'EXPIREE'::text])))",
       politiques: etatDepart.politiques,
     });
-    assert.deepEqual(await etats(DIRECTES), DIRECTES_DEPART, 'état de départ différent de celui relu en production');
+    assert.deepEqual(await etats(DIRECTES), DIRECTES_DEPART, 'état de départ inattendu');
+    const creationV3Avant = sansIds(await etats(CREATION_V3));
+    assert.deepEqual(creationV3Avant, CREATION_V3_ATTENDU);
     assert.deepEqual(await etats(RELANCE), RELANCE_DEPART);
     const legitimesAvant = sansIds(await etats(LEGITIMES));
     assert.deepEqual(await etats(PREPARATION_DIRECTE), PREPARATION_ATTENDUE);
@@ -572,6 +641,15 @@ ${migration}`, /MISSIONS_CONTRATS_PREFLIGHT : public\.banc_mc_invoker modifie un
     await refuse(`BEGIN;
 CREATE FUNCTION public.banc_mc_verrou() RETURNS void LANGUAGE sql AS $banc$ SELECT 1 FROM public.missions WHERE false FOR UPDATE $banc$;
 ${migration}`, /MISSIONS_CONTRATS_PREFLIGHT : public\.banc_mc_verrou verrouille une mission sans SECURITY DEFINER/);
+    await refuse(`BEGIN;
+CREATE FUNCTION public.banc_mc_declencheur() RETURNS trigger LANGUAGE plpgsql AS $banc$ BEGIN UPDATE public.missions SET intitule = intitule WHERE false; RETURN NEW; END $banc$;
+REVOKE EXECUTE ON FUNCTION public.banc_mc_declencheur() FROM PUBLIC;
+CREATE TRIGGER banc_mc_declencheur AFTER INSERT ON public.candidatures FOR EACH ROW EXECUTE FUNCTION public.banc_mc_declencheur();
+${migration}`, /MISSIONS_CONTRATS_PREFLIGHT : la fonction de déclencheur public\.banc_mc_declencheur écrit ou verrouille une mission sans SECURITY DEFINER/);
+    await refuse(`BEGIN;
+CREATE OR REPLACE FUNCTION ${'public.fn_creer_mission_multi_jours_v3(p_intitule text, p_description text, p_profession_requise type_profession, p_service text, p_taux_horaire_base numeric, p_est_urgente boolean, p_niveau_urgence integer, p_mode_attribution text, p_specialite_medicale_requise text, p_accepte_non_specialises boolean, p_creneaux jsonb, p_type_contrat_recherche text, p_mode_remuneration text, p_retrocession_pct numeric, p_nature_tva_prestation text)'}
+ RETURNS jsonb LANGUAGE plpgsql SET search_path TO '' AS $banc$ BEGIN RETURN '{}'::jsonb; END $banc$;
+${migration}`, /MISSIONS_CONTRATS_PREFLIGHT : fn_creer_mission_multi_jours_v3 absente, différente du corps relu/);
     await refuse(`BEGIN;
 ALTER POLICY ctm_insert ON public.contrats_travail_missions WITH CHECK (true);
 ${migration}`, /MISSIONS_CONTRATS_PREFLIGHT : politique ctm_insert absente ou différente/);
@@ -596,13 +674,18 @@ ${migration}`, /MISSIONS_CONTRATS_PREFLIGHT : .*fn_ecrire_audit/);
     // 4. Après : écritures directes soumises aux règles.
     const directes = await etats(DIRECTES);
     assert.deepEqual(directes, DIRECTES_APRES);
-    for (const cle of ['update_missions_statut', 'update_missions_indicateur', 'update_missions_remplacement',
-      'update_missions_intitule', 'update_missions_membre', 'update_missions_admin', 'creation_v3_directe']) {
+    for (const cle of ['update_missions_1', 'update_missions_2', 'update_missions_3',
+      'update_missions_4', 'update_missions_5', 'update_missions_6']) {
       assert.deepEqual(directes[cle], DROIT_MISSIONS, cle);
     }
-    for (const cle of ['insert_ctm_autre_etablissement', 'insert_ctm_autre_soignant', 'insert_ctm_resultat']) {
+    for (const cle of ['insert_contrats_travail_missions_1', 'insert_contrats_travail_missions_2', 'insert_contrats_travail_missions_3']) {
       assert.deepEqual(directes[cle], RLS_CTM, cle);
     }
+
+    // 4 bis. Création par la v3 : mêmes réponses et mêmes missions qu'avant ; sans compte : refus.
+    const creationV3Apres = sansIds(await etats(CREATION_V3));
+    assert.deepEqual(creationV3Apres, CREATION_V3_APRES);
+    for (const cle of ['v3_proprietaire', 'v3_membre_habilite']) assert.deepEqual(creationV3Apres[cle], creationV3Apres.v4_proprietaire, cle);
 
     // 5. Nouvelle proposition après un refus et une expiration : date du serveur, réponse possible.
     const relance = await etats(RELANCE);
@@ -630,6 +713,7 @@ ${migration}`, /MISSIONS_CONTRATS_PREFLIGHT : .*fn_ecrire_audit/);
       await executer(migration);
       assert.deepEqual(await etat(), attenduApres);
       assert.deepEqual(await etats(DIRECTES), DIRECTES_APRES);
+      assert.deepEqual(sansIds(await etats(CREATION_V3)), CREATION_V3_APRES);
       assert.deepEqual(await etats(RELANCE), RELANCE_APRES);
       assert.deepEqual(sansIds(await etats(LEGITIMES)), LEGITIMES_ATTENDUS);
       assert.deepEqual(await etats(PREPARATION_HELPER), PREPARATION_ATTENDUE);
@@ -639,7 +723,7 @@ ${migration}`, /MISSIONS_CONTRATS_PREFLIGHT : .*fn_ecrire_audit/);
     }
 
     assert.deepEqual((await executer(RESIDUS))[0], { comptes: 0, missions: 0, candidatures: 0, contrats: 0, contextes: 0 });
-    console.log('Banc missions et contrats : état de départ relu, préflight refusé sept fois, migration et rejeu, règles appliquées, nouvelle proposition, chemins légitimes inchangés, retour arrière, aucun résidu.');
+    console.log('Banc missions et contrats : état de départ relu, préflight refusé neuf fois, migration et rejeu, règles appliquées, nouvelle proposition, chemins légitimes inchangés, retour arrière, aucun résidu.');
   } finally {
     avant.nettoyer();
     await m.fermer?.();

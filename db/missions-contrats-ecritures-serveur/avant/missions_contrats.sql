@@ -1,6 +1,6 @@
 -- Définitions relues en production le 17/12/2026, avant la migration 20261220090000.
 -- Retour arrière : exécuter ce fichier tel quel (droits, politique ctm_insert, contrainte du contexte de transition,
--- corps des deux fonctions et leurs empreintes d'inventaire).
+-- corps des deux fonctions et leurs empreintes d'inventaire, fn_creer_mission_multi_jours_v3, tâche planifiée).
 GRANT UPDATE ON TABLE public.missions TO authenticated;
 GRANT EXECUTE ON FUNCTION public.fn_ecrire_audit(uuid, text, text, text, uuid, text, jsonb, inet, text) TO authenticated;
 
@@ -240,6 +240,85 @@ UPDATE private.security_definer_inventory i
          ('fn_proposer_mission_soignant(uuid,uuid,text)', pg_catalog.to_regprocedure('public.fn_proposer_mission_soignant(uuid,uuid,text)')::oid),
          ('fn_protect_candidature_statut()', pg_catalog.to_regprocedure('public.fn_protect_candidature_statut()')::oid))
    AND i.definition_md5 IS DISTINCT FROM pg_catalog.md5(p.prosrc);
+
+-- fn_creer_mission_multi_jours_v3 : définition relue en production le 17/12/2026 (SECURITY INVOKER, hors inventaire).
+CREATE OR REPLACE FUNCTION public.fn_creer_mission_multi_jours_v3(p_intitule text, p_description text, p_profession_requise type_profession, p_service text, p_taux_horaire_base numeric, p_est_urgente boolean, p_niveau_urgence integer, p_mode_attribution text, p_specialite_medicale_requise text, p_accepte_non_specialises boolean, p_creneaux jsonb, p_type_contrat_recherche text, p_mode_remuneration text, p_retrocession_pct numeric, p_nature_tva_prestation text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY INVOKER
+ SET search_path TO ''
+AS $function$
+DECLARE
+  v_resultat jsonb;
+  v_mission_id uuid;
+  v_nature_effective text;
+  v_statut_tva_effectif text;
+BEGIN
+  IF p_type_contrat_recherche IN ('LIBERAL', 'TOUS')
+     AND (
+       p_nature_tva_prestation IS NULL
+       OR p_nature_tva_prestation NOT IN (
+       'SOIN_THERAPEUTIQUE_EXONERE',
+       'PRESTATION_TAXABLE'
+       )
+     ) THEN
+    RETURN pg_catalog.jsonb_build_object(
+      'success', false,
+      'error', 'Indiquez la nature TVA prévue de la prestation libérale.'
+    );
+  END IF;
+
+  v_resultat := public.fn_creer_mission_multi_jours_v2(
+    p_intitule,
+    p_description,
+    p_profession_requise,
+    p_service,
+    p_taux_horaire_base,
+    p_est_urgente,
+    p_niveau_urgence,
+    p_mode_attribution,
+    p_specialite_medicale_requise,
+    p_accepte_non_specialises,
+    p_creneaux,
+    p_type_contrat_recherche,
+    p_mode_remuneration,
+    p_retrocession_pct
+  );
+  IF COALESCE((v_resultat->>'success')::boolean, false) IS NOT TRUE THEN
+    RETURN v_resultat;
+  END IF;
+
+  v_mission_id := (v_resultat->>'mission_id')::uuid;
+  PERFORM pg_catalog.set_config('jolene.tva_mission_managed', 'true', true);
+  UPDATE public.missions
+  SET
+    nature_tva_prestation = CASE
+      WHEN type_contrat_recherche::text = 'SALARIE' THEN NULL
+      ELSE p_nature_tva_prestation
+    END,
+    nature_tva_declaree_par = CASE
+      WHEN type_contrat_recherche::text = 'SALARIE' THEN NULL
+      ELSE (SELECT auth.uid())
+    END,
+    nature_tva_declaree_le = CASE
+      WHEN type_contrat_recherche::text = 'SALARIE' THEN NULL
+      ELSE pg_catalog.now()
+    END,
+    statut_validation_tva = CASE
+      WHEN type_contrat_recherche::text = 'SALARIE' THEN 'NON_REQUISE'
+      ELSE 'A_CONFIRMER'
+    END
+  WHERE id = v_mission_id
+  RETURNING nature_tva_prestation, statut_validation_tva
+  INTO v_nature_effective, v_statut_tva_effectif;
+
+  RETURN v_resultat || pg_catalog.jsonb_build_object(
+    'nature_tva_prestation', v_nature_effective,
+    'statut_validation_tva', v_statut_tva_effectif
+  );
+END;
+$function$;
+DELETE FROM private.security_definer_inventory WHERE signature = 'fn_creer_mission_multi_jours_v3(text,text,type_profession,text,numeric,boolean,integer,text,text,boolean,jsonb,text,text,numeric,text)';
 
 -- Tâche planifiée nettoyage-rate-limits : définition relue en production le 17/12/2026.
 DO $nettoyage_rate_limits_retour$

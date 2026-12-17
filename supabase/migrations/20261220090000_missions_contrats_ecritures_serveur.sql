@@ -5,10 +5,13 @@
 -- 1. missions : un compte connecté ne modifie pas une mission par une requête directe. Statut, attribution,
 --    planning, finances et indicateurs d'une mission ne changent que par les fonctions serveur qui en portent
 --    les contrôles (création, publication, attribution, annulation, pointage, clôture, paiement), par
---    service_role ou par les tâches planifiées. Aucun client (web, iOS, Android, versions publiées comprises)
---    ne modifie une mission directement : la liste des transitions et des colonnes qu'un établissement pose
---    lui-même est vide. Droit UPDATE retiré à authenticated ; lecture, création et suppression inchangées ;
---    la politique pol_mission_update reste en place, sans effet faute de droit.
+--    service_role ou par les tâches planifiées : la liste des transitions et des colonnes qu'un établissement
+--    pose lui-même par requête directe est vide. Droit UPDATE retiré à authenticated ; lecture, création et
+--    suppression inchangées ; la politique pol_mission_update reste en place, sans effet faute de droit.
+--    Création d'une mission : fn_creer_mission_multi_jours_v4, ou fn_creer_mission_multi_jours_v3 pour les
+--    versions mobiles qui l'appellent. Les deux s'exécutent avec les droits du serveur (SECURITY DEFINER), avec
+--    les mêmes contrôles (compte actif, établissement courant, permission missions, blocage de publication) et
+--    la même réponse ; la v3 garde sa signature et ses droits d'exécution.
 -- 2. contrats_travail_missions : une ligne créée directement par un compte désigne une mission de cet
 --    établissement et son soignant attribué ; les colonnes de résultat de la vérification (ia_resultat,
 --    ia_coherent, ia_verifie_le) sont posées par le serveur seulement. Le dépôt passe par
@@ -24,6 +27,10 @@
 --    anciennes que la conservation. Conservation = plus longue fenêtre demandée à fn_verifier_rate_limit + 1 h,
 --    soit 25 h (fenêtre la plus longue : 86 400 s). Garde statique : une fenêtre plus longue que 24 h, dans une
 --    fonction Edge ou une fonction SQL, fait échouer tests/node/missions-contrats-ecritures-serveur.node.mjs.
+--    Les limites demandées sur 24 h s'appliquent sur toute leur durée.
+-- 6. Fonctions de déclencheur : une fonction de déclencheur SECURITY INVOKER s'exécute avec les droits de l'auteur
+--    de l'écriture, sans contrôle du droit EXECUTE. Aucune ne modifie ni ne verrouille une mission (vérifié au
+--    préflight).
 --
 -- Définitions relues en production le 17/12/2026 (catalogue, lecture seule) : les deux corps de fonction et
 -- la politique partent de là, le préflight vérifie qu'ils n'ont pas changé.
@@ -64,9 +71,8 @@ BEGIN
   END IF;
 
   -- Toute fonction qui modifie une mission écrit sans dépendre du droit retiré (SECURITY DEFINER d'un
-  -- propriétaire BYPASSRLS), sauf des fonctions SECURITY INVOKER relues en production : appelées par leur
-  -- fonction serveur, et non exécutables par un compte, à une exception près, fn_creer_mission_multi_jours_v3,
-  -- appelée par fn_creer_mission_multi_jours_v4 (SECURITY DEFINER) et par aucun client.
+  -- propriétaire BYPASSRLS) ou n'est exécutable par aucun compte. fn_creer_mission_multi_jours_v3, exécutable
+  -- par les comptes, est vérifiée à part et passe SECURITY DEFINER dans cette migration.
   FOR r IN
     SELECT n.nspname || '.' || p.proname AS nom, p.oid, p.prosecdef, a.rolbypassrls, a.rolsuper
       FROM pg_catalog.pg_proc p
@@ -99,6 +105,45 @@ BEGIN
   LOOP
     RAISE EXCEPTION 'MISSIONS_CONTRATS_PREFLIGHT : % verrouille une mission sans SECURITY DEFINER', r.nom;
   END LOOP;
+
+  -- Fonctions de déclencheur : exécutées avec les droits de l'auteur de l'écriture (SECURITY INVOKER), sans
+  -- contrôle du droit EXECUTE. Aucune ne modifie, ne verrouille ni n'insère avec mise à jour une mission, et
+  -- aucune n'exécute de requête dynamique qui nomme missions.
+  FOR r IN
+    SELECT DISTINCT n.nspname || '.' || p.proname AS nom
+      FROM pg_catalog.pg_trigger t
+      JOIN pg_catalog.pg_proc p ON p.oid = t.tgfoid
+      JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+     WHERE NOT t.tgisinternal AND NOT p.prosecdef
+       AND (p.prosrc ~* 'update\s+(only\s+)?(public\.)?"?missions"?\M'
+            OR (p.prosrc ~* '\mmissions\M' AND p.prosrc ~* 'for\s+(no\s+key\s+)?(update|share)|on\s+conflict[\s\S]*do\s+update|\mexecute\s')
+            OR (p.prosrc ~* 'insert\s+into\s+(public\.)?"?missions"?\M' AND p.prosrc ~* 'on\s+conflict'))
+  LOOP
+    RAISE EXCEPTION 'MISSIONS_CONTRATS_PREFLIGHT : la fonction de déclencheur % écrit ou verrouille une mission sans SECURITY DEFINER', r.nom;
+  END LOOP;
+
+  -- fn_creer_mission_multi_jours_v3 : corps relu (SECURITY INVOKER) ou corps de cette migration (SECURITY DEFINER,
+  -- inventoriée) ; propriétaire postgres, search_path vide, exécutable par authenticated et service_role, pas par
+  -- anon. fn_creer_mission_multi_jours_v4 (SECURITY DEFINER) l'appelle, corps inchangé.
+  SELECT pg_catalog.md5(p.prosrc) || ':' || p.prosecdef::text INTO v_md5 FROM pg_catalog.pg_proc p
+   WHERE p.oid = pg_catalog.to_regprocedure('public.fn_creer_mission_multi_jours_v3(text,text,type_profession,text,numeric,boolean,integer,text,text,boolean,jsonb,text,text,numeric,text)')
+     AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres' AND p.proconfig = ARRAY['search_path=""'];
+  IF v_md5 IS NULL OR NOT (v_md5 = ANY (ARRAY['e3fff2cbe1c8f8041d99a87f86da9774:false', '94b841958fd029f4b3f0092f1e03c312:true']))
+     OR NOT pg_catalog.has_function_privilege('authenticated', 'public.fn_creer_mission_multi_jours_v3(text,text,type_profession,text,numeric,boolean,integer,text,text,boolean,jsonb,text,text,numeric,text)', 'EXECUTE')
+     OR NOT pg_catalog.has_function_privilege('service_role', 'public.fn_creer_mission_multi_jours_v3(text,text,type_profession,text,numeric,boolean,integer,text,text,boolean,jsonb,text,text,numeric,text)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('anon', 'public.fn_creer_mission_multi_jours_v3(text,text,type_profession,text,numeric,boolean,integer,text,text,boolean,jsonb,text,text,numeric,text)', 'EXECUTE') THEN
+    RAISE EXCEPTION 'MISSIONS_CONTRATS_PREFLIGHT : fn_creer_mission_multi_jours_v3 absente, différente du corps relu ou droits inattendus (%)', v_md5;
+  END IF;
+  IF EXISTS (SELECT 1 FROM private.security_definer_inventory i
+              WHERE i.signature = 'fn_creer_mission_multi_jours_v3(text,text,type_profession,text,numeric,boolean,integer,text,text,boolean,jsonb,text,text,numeric,text)'
+                AND (i.categorie <> 'RPC_UTILISATEUR_AUTH_INTERNE' OR i.definition_md5 <> '94b841958fd029f4b3f0092f1e03c312')) THEN
+    RAISE EXCEPTION 'MISSIONS_CONTRATS_PREFLIGHT : inventaire inattendu pour fn_creer_mission_multi_jours_v3';
+  END IF;
+  IF (SELECT pg_catalog.md5(p.prosrc) FROM pg_catalog.pg_proc p
+       WHERE p.oid = pg_catalog.to_regprocedure('public.fn_creer_mission_multi_jours_v4(text,text,type_profession,text,numeric,boolean,integer,text,text,boolean,jsonb,text,text,numeric,text,boolean)') AND p.prosecdef
+         AND pg_catalog.pg_get_userbyid(p.proowner) = 'postgres') IS DISTINCT FROM 'fef6946f9aa34fbe14c9ffd81b20c66a' THEN
+    RAISE EXCEPTION 'MISSIONS_CONTRATS_PREFLIGHT : fn_creer_mission_multi_jours_v4 absente ou différente du corps relu';
+  END IF;
 
   -- contrats_travail_missions : lecture et création seulement pour authenticated ; politique relue ou celle-ci
   -- (expression lue sans le préfixe de schéma, qui dépend du search_path de la session).
@@ -440,7 +485,103 @@ UPDATE private.security_definer_inventory i
          ('fn_protect_candidature_statut()', pg_catalog.to_regprocedure('public.fn_protect_candidature_statut()')::oid))
    AND i.definition_md5 IS DISTINCT FROM pg_catalog.md5(p.prosrc);
 
--- ── 6. Post-condition ────────────────────────────────────────────────────────
+-- ── 6. Création de mission par fn_creer_mission_multi_jours_v3 : droits du serveur ─────────
+-- Corps relu en production, précédé du contrôle de compte actif de la v4 ; signature, droits d'exécution et
+-- réponse inchangés. Contrôles de la création (fn_creer_mission_multi_jours) : établissement courant, blocage de
+-- publication ; déclencheurs de missions : permission missions de l'établissement, règles de publication.
+CREATE OR REPLACE FUNCTION public.fn_creer_mission_multi_jours_v3(p_intitule text, p_description text, p_profession_requise type_profession, p_service text, p_taux_horaire_base numeric, p_est_urgente boolean, p_niveau_urgence integer, p_mode_attribution text, p_specialite_medicale_requise text, p_accepte_non_specialises boolean, p_creneaux jsonb, p_type_contrat_recherche text, p_mode_remuneration text, p_retrocession_pct numeric, p_nature_tva_prestation text)
+ RETURNS jsonb
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO ''
+AS $function$
+DECLARE
+  v_resultat jsonb;
+  v_mission_id uuid;
+  v_nature_effective text;
+  v_statut_tva_effectif text;
+BEGIN
+  IF auth.uid() IS NULL OR public.fn_compte_auth_actif() IS NOT TRUE THEN
+    RAISE EXCEPTION 'Non authentifié' USING ERRCODE='28000';
+  END IF;
+  IF p_type_contrat_recherche IN ('LIBERAL', 'TOUS')
+     AND (
+       p_nature_tva_prestation IS NULL
+       OR p_nature_tva_prestation NOT IN (
+       'SOIN_THERAPEUTIQUE_EXONERE',
+       'PRESTATION_TAXABLE'
+       )
+     ) THEN
+    RETURN pg_catalog.jsonb_build_object(
+      'success', false,
+      'error', 'Indiquez la nature TVA prévue de la prestation libérale.'
+    );
+  END IF;
+
+  v_resultat := public.fn_creer_mission_multi_jours_v2(
+    p_intitule,
+    p_description,
+    p_profession_requise,
+    p_service,
+    p_taux_horaire_base,
+    p_est_urgente,
+    p_niveau_urgence,
+    p_mode_attribution,
+    p_specialite_medicale_requise,
+    p_accepte_non_specialises,
+    p_creneaux,
+    p_type_contrat_recherche,
+    p_mode_remuneration,
+    p_retrocession_pct
+  );
+  IF COALESCE((v_resultat->>'success')::boolean, false) IS NOT TRUE THEN
+    RETURN v_resultat;
+  END IF;
+
+  v_mission_id := (v_resultat->>'mission_id')::uuid;
+  PERFORM pg_catalog.set_config('jolene.tva_mission_managed', 'true', true);
+  UPDATE public.missions
+  SET
+    nature_tva_prestation = CASE
+      WHEN type_contrat_recherche::text = 'SALARIE' THEN NULL
+      ELSE p_nature_tva_prestation
+    END,
+    nature_tva_declaree_par = CASE
+      WHEN type_contrat_recherche::text = 'SALARIE' THEN NULL
+      ELSE (SELECT auth.uid())
+    END,
+    nature_tva_declaree_le = CASE
+      WHEN type_contrat_recherche::text = 'SALARIE' THEN NULL
+      ELSE pg_catalog.now()
+    END,
+    statut_validation_tva = CASE
+      WHEN type_contrat_recherche::text = 'SALARIE' THEN 'NON_REQUISE'
+      ELSE 'A_CONFIRMER'
+    END
+  WHERE id = v_mission_id
+  RETURNING nature_tva_prestation, statut_validation_tva
+  INTO v_nature_effective, v_statut_tva_effectif;
+
+  RETURN v_resultat || pg_catalog.jsonb_build_object(
+    'nature_tva_prestation', v_nature_effective,
+    'statut_validation_tva', v_statut_tva_effectif
+  );
+END;
+$function$;
+
+INSERT INTO private.security_definer_inventory (signature, categorie, definition_md5, justification, recense_le)
+SELECT 'fn_creer_mission_multi_jours_v3(text,text,type_profession,text,numeric,boolean,integer,text,text,boolean,jsonb,text,text,numeric,text)', 'RPC_UTILISATEUR_AUTH_INTERNE', pg_catalog.md5(p.prosrc),
+       'RPC authenticated des versions mobiles : compte actif, puis création contrôlant le tenant (établissement courant, permission missions, blocage de publication), même réponse que la v4 sans choix des internes. Source : 20261220090000_missions_contrats_ecritures_serveur.sql',
+       pg_catalog.now()
+  FROM pg_catalog.pg_proc p
+ WHERE p.oid = pg_catalog.to_regprocedure('public.fn_creer_mission_multi_jours_v3(text,text,type_profession,text,numeric,boolean,integer,text,text,boolean,jsonb,text,text,numeric,text)')
+ON CONFLICT (signature) DO UPDATE
+SET categorie = EXCLUDED.categorie,
+    definition_md5 = EXCLUDED.definition_md5,
+    justification = EXCLUDED.justification,
+    recense_le = EXCLUDED.recense_le;
+
+-- ── 7. Post-condition ────────────────────────────────────────────────────────
 DO $missions_contrats_postcondition$
 DECLARE
   v_md5 text;
@@ -477,6 +618,16 @@ BEGIN
                   WHERE t.tgrelid = 'public.candidatures'::regclass AND t.tgname = 'trg_protect_candidature_statut'
                     AND t.tgfoid = 'public.fn_protect_candidature_statut()'::regprocedure AND t.tgenabled = 'O') THEN
     RAISE EXCEPTION 'MISSIONS_CONTRATS_POSTCONDITION : déclencheur trg_protect_candidature_statut absent ou inactif';
+  END IF;
+  IF (SELECT pg_catalog.md5(p.prosrc) || ':' || p.prosecdef::text || ':' || pg_catalog.pg_get_userbyid(p.proowner)
+        FROM pg_catalog.pg_proc p WHERE p.oid = pg_catalog.to_regprocedure('public.fn_creer_mission_multi_jours_v3(text,text,type_profession,text,numeric,boolean,integer,text,text,boolean,jsonb,text,text,numeric,text)'))
+       IS DISTINCT FROM '94b841958fd029f4b3f0092f1e03c312:true:postgres'
+     OR NOT pg_catalog.has_function_privilege('authenticated', 'public.fn_creer_mission_multi_jours_v3(text,text,type_profession,text,numeric,boolean,integer,text,text,boolean,jsonb,text,text,numeric,text)', 'EXECUTE')
+     OR pg_catalog.has_function_privilege('anon', 'public.fn_creer_mission_multi_jours_v3(text,text,type_profession,text,numeric,boolean,integer,text,text,boolean,jsonb,text,text,numeric,text)', 'EXECUTE')
+     OR NOT EXISTS (SELECT 1 FROM private.security_definer_inventory i
+                     WHERE i.signature = 'fn_creer_mission_multi_jours_v3(text,text,type_profession,text,numeric,boolean,integer,text,text,boolean,jsonb,text,text,numeric,text)' AND i.categorie = 'RPC_UTILISATEUR_AUTH_INTERNE'
+                       AND i.definition_md5 = '94b841958fd029f4b3f0092f1e03c312') THEN
+    RAISE EXCEPTION 'MISSIONS_CONTRATS_POSTCONDITION : fn_creer_mission_multi_jours_v3 inattendue (corps, droits ou inventaire)';
   END IF;
 END
 $missions_contrats_postcondition$;
