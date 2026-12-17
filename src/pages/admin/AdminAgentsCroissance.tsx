@@ -219,7 +219,7 @@ function CarteBrouillon({ b, onChange }: { b: BrouillonCroissance; onChange: () 
           <BadgeY2K variant={b.statut === 'VALIDE' ? 'warning' : b.statut === 'ENVOYE' ? 'success' : b.statut === 'BROUILLON' ? 'info' : 'error'} size="sm">
             {libelleStatut(b)}
           </BadgeY2K>
-          {b.sequence_etape ? <span className="text-xs text-muted-foreground">Étape {b.sequence_etape}/3</span> : null}
+          {b.sequence_etape ? <span className="text-xs text-muted-foreground">Étape {b.sequence_etape}/2</span> : null}
           <span className="ml-auto text-xs text-muted-foreground">Créé le {fmtDate(b.cree_le)}</span>
         </div>
 
