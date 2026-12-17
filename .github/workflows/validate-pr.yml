@@ -135,6 +135,9 @@ jobs:
       - name: E-mail de la suspension automatique — lecture de l'URL et de la clé, avertissement, charge et modèle, sans base
         run: node --test tests/node/email-suspension-absences.node.mjs
 
+      - name: Modifications réservées aux fonctions serveur — migration, retour arrière, clients et suites, sans base
+        run: node --test tests/node/modifications-directes-serveur.node.mjs
+
       - name: Gardes du témoin seed Connect sans réseau
         run: node --test tests/node/connect-test-fixture-rollback.node.mjs
 
@@ -1206,6 +1209,17 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE email_suspension_banc'
           PGDATABASE=email_suspension_banc node --test tests/postgres/email-suspension-absences.pg17.mjs
+      - name: Modifications réservées aux fonctions serveur — avant puis après la migration (base dédiée)
+        # Même dump épinglé que l'étape précédente (DUMP_AVANT_MODIFICATIONS_DIRECTES, déjà récupéré). Avant : constat
+        # sur l'état relu en production. Préflight refusé (droits, droit par colonne, fonction d'écriture ou verrou de
+        # ligne sans SECURITY DEFINER). Puis 20261219090000 et son rejeu : droits, droits par colonne et déclencheur
+        # attendus, modifications directes refusées ; candidature, proposition, invitations (propriétaire, membre habilité,
+        # administrateur de groupe ; membre sans l'habilitation refusé), réponse, scan, clôture, notation, paiement et
+        # audit par fonction serveur identiques avant et après ; retour arrière ; même preuve après 20261217230000 si
+        # elle est dans le dépôt ; aucun résidu.
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE modifications_directes_banc'
+          PGDATABASE=modifications_directes_banc node --test tests/postgres/modifications-directes-serveur.pg17.mjs
       - name: Alignement staging — résolution des alias du catalogue
         run: node --test tests/postgres/align-staging-catalogue.pg17.mjs
       - name: Factures — émission atomique et reprise email PostgreSQL 17 isolé

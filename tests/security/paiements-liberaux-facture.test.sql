@@ -336,7 +336,10 @@ BEGIN
               WHEN 'facture_honoraire_id' THEN 'NULL' WHEN 'soignant_id' THEN quote_literal(v_etab)
               WHEN 'source_montant_du' THEN quote_literal('CLIENT') ELSE quote_literal('tr_F152faux') END) USING v_paiement;
           RAISE EXCEPTION 'Paiement F152 : mutation financière acceptée %',v_colonne;
-        EXCEPTION WHEN check_violation THEN IF SQLERRM<>'PAIEMENT_FINANCIER_IMMUABLE' THEN RAISE; END IF; END;
+        -- Refus par le déclencheur, ou par le droit de table depuis la migration 20261219090000 (modification d'un
+        -- paiement réservée aux fonctions serveur).
+        EXCEPTION WHEN insufficient_privilege THEN NULL;
+          WHEN check_violation THEN IF SQLERRM<>'PAIEMENT_FINANCIER_IMMUABLE' THEN RAISE; END IF; END;
       END LOOP;
       v_resultat:=public.fn_modifier_reference_paiement(v_paiement,'TEST152B');
       IF v_resultat->'success' IS DISTINCT FROM 'true'::jsonb THEN
