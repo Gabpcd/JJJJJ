@@ -135,13 +135,23 @@ export function sectionHtml(s) {
   return `<section><h2>${echapper(s.titre)}</h2>${paragraphesHtml(s.paragraphes)}${pointsHtml(s.points)}${listeHtml(s.liste, s.ordonnee)}${tableauHtml(s.tableau)}${liensHtml(s.liens)}${sourcesHtml(s.sources)}</section>`;
 }
 
+/**
+ * Bloc « Être rappelé(e) » sans JavaScript : pas de formulaire, l'adresse de contact à la place
+ * (même ancre que le formulaire de la page affichée).
+ */
+export function rappelHtml(rappel) {
+  if (!rappel) return '';
+  const repli = echapper(rappel.repli).replace(/([\w.+-]+@[\w-]+\.[a-z]{2,})/i, '<a href="mailto:$1">$1</a>');
+  return `<section id="etre-rappele"><h2>${echapper(rappel.titre)}</h2><p>${echapper(rappel.intro)}</p><p>${repli}</p></section>`;
+}
+
 export function contenuRacine(page) {
   const sections = (page.sections ?? []).map(sectionHtml).join('');
   const faq = page.faq?.length
     ? `<section><h2>Questions fréquentes</h2>${page.faq.map((f) => `<h3>${echapper(f.q)}</h3><p>${echapper(f.r)}</p>`).join('')}</section>`
     : '';
   const liens = page.liens.map((l) => `<li><a href="${echapper(l.href)}">${echapper(l.label)}</a></li>`).join('');
-  return `<main data-prerender="seo"><h1>${echapper(page.h1)}</h1>${paragraphesHtml(page.intro)}${sections}${faq}${liens ? `<nav aria-label="Pages liées"><ul>${liens}</ul></nav>` : ''}</main>`;
+  return `<main data-prerender="seo"><h1>${echapper(page.h1)}</h1>${paragraphesHtml(page.intro)}${sections}${rappelHtml(page.rappel)}${faq}${liens ? `<nav aria-label="Pages liées"><ul>${liens}</ul></nav>` : ''}</main>`;
 }
 
 export function genererHtml(shell, page, siteUrl, jsonLd = []) {
@@ -183,6 +193,7 @@ export function genererSitemap({ pages: toutes, conservees, siteUrl }) {
     ...section('Pages principales', pages.filter((p) => p.type === 'accueil' || p.type === 'institutionnel')),
     ...section('Pages SEO soignants / établissements', pages.filter((p) => p.type === 'devenir' || p.type === 'recruter')),
     ...section('Recruter par type d\'établissement', pages.filter((p) => p.type === 'etablissement')),
+    ...section('Recruter par métier recherché', pages.filter((p) => p.type === 'recrutement-metier')),
     ...section('Baromètre et guides', pages.filter((p) => p.type === 'barometre' || p.type === 'guides' || p.type === 'guide')),
     ...section('Landing pages par ville', pages.filter((p) => p.type === 'ville')),
     ...section('Landing pages par profession', pages.filter((p) => p.type === 'metier')),
@@ -209,6 +220,7 @@ export function genererLlmsTxt({ pages, siteUrl }) {
     ...(accueil?.faq?.length ? ['## Questions fréquentes', '', ...accueil.faq.flatMap((f) => [`### ${f.q}`, '', f.r, '']) ] : []),
     ...bloc('Pages principales', indexables.filter((p) => ['institutionnel', 'devenir', 'recruter'].includes(p.type))),
     ...bloc('Recruter par type d\'établissement', indexables.filter((p) => p.type === 'etablissement')),
+    ...bloc('Recruter par métier recherché', indexables.filter((p) => p.type === 'recrutement-metier')),
     ...bloc('Guides et données', indexables.filter((p) => ['guides', 'guide', 'barometre'].includes(p.type))),
     ...bloc('Missions par métier', indexables.filter((p) => p.type === 'metier')),
     ...bloc('Missions par ville', indexables.filter((p) => p.type === 'ville')),

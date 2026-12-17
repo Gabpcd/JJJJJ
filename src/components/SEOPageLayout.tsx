@@ -1,11 +1,10 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight } from 'lucide-react';
+import { ArrowRight, Phone } from 'lucide-react';
 import { FooterLegal } from '@/components/FooterLegal';
 import { BoutonY2K } from '@/components/y2k/BoutonY2K';
 import { LogoJolene } from '@/components/LogoJolene';
-import { TYPES_ETABLISSEMENT_SEO } from '@/lib/seo-contenu/etablissements';
-import { CHEMIN_BAROMETRE, CHEMIN_GUIDES, cheminEtablissement } from '@/lib/seo-routes';
+import { CHEMIN_BAROMETRE, CHEMIN_GUIDES, LIENS_PIED_ETABLISSEMENTS } from '@/lib/seo-routes';
 
 interface SEOPageLayoutProps {
   children: React.ReactNode;
@@ -13,9 +12,11 @@ interface SEOPageLayoutProps {
   heroSubtitle: string;
   ctaText: string;
   ctaHref: string;
+  /** Second appel à l'action, en lien simple (ancre « #etre-rappele » des pages établissement). */
+  ctaSecondaire?: { texte: string; href: string };
 }
 
-export function SEOPageLayout({ children, heroTitle, heroSubtitle, ctaText, ctaHref }: SEOPageLayoutProps) {
+export function SEOPageLayout({ children, heroTitle, heroSubtitle, ctaText, ctaHref, ctaSecondaire }: SEOPageLayoutProps) {
   const navigate = useNavigate();
 
   return (
@@ -46,9 +47,16 @@ export function SEOPageLayout({ children, heroTitle, heroSubtitle, ctaText, ctaH
           <p className="text-lg md:text-xl text-muted-foreground max-w-2xl mx-auto mb-8">{heroSubtitle}</p>
           {/* CTA ciblé above-the-fold : le visiteur organique agit sans scroller
               jusqu'au bas de page (ctaText/ctaHref étaient ignorés auparavant) */}
-          <BoutonY2K variant="primary" onClick={() => navigate(ctaHref)} iconeDroite={<ArrowRight className="h-4 w-4" />}>
-            {ctaText}
-          </BoutonY2K>
+          <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
+            <BoutonY2K variant="primary" onClick={() => navigate(ctaHref)} iconeDroite={<ArrowRight className="h-4 w-4" />}>
+              {ctaText}
+            </BoutonY2K>
+            {ctaSecondaire && (
+              <a href={ctaSecondaire.href} className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl border border-primary/40 bg-card px-5 py-2.5 text-sm font-semibold text-primary hover:bg-primary/5 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+                <Phone className="h-4 w-4" aria-hidden="true" /> {ctaSecondaire.texte}
+              </a>
+            )}
+          </div>
         </div>
       </section>
 
@@ -112,8 +120,8 @@ export function SEOPageLayout({ children, heroTitle, heroSubtitle, ctaText, ctaH
             <div>
               <h4 className="font-semibold text-foreground text-sm mb-3">Établissements</h4>
               <ul className="space-y-2 text-sm text-muted-foreground">
-                {TYPES_ETABLISSEMENT_SEO.map((t) => (
-                  <li key={t.slug}><a href={cheminEtablissement(t.slug)} className="hover:text-foreground transition-colors">{t.nom}</a></li>
+                {LIENS_PIED_ETABLISSEMENTS.map((l) => (
+                  <li key={l.href}><a href={l.href} className="hover:text-foreground transition-colors">{l.label}</a></li>
                 ))}
               </ul>
             </div>

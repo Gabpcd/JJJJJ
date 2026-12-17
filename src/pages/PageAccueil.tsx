@@ -10,8 +10,8 @@ import { useDebounce } from '@/hooks/useDebounce';
 import { useMissionsPubliques } from '@/hooks/useMissionsPubliques';
 import { lienInscriptionRecherche, memoriserRecherchePublique } from '@/lib/recherchePubliqueInscription';
 import { ACCROCHE_ACCUEIL, ATOUTS_ETABLISSEMENTS, ATOUTS_SOIGNANTS, ETAPES_ACCUEIL, FAQ_ACCUEIL, TITRE_ACCUEIL } from '@/lib/seo-contenu/accueil';
-import { CHEMIN_BAROMETRE, CHEMIN_GUIDES, cheminEtablissement, jsonLdPage, metaAccueil, urlAbsolue } from '@/lib/seo-routes';
-import { TYPES_ETABLISSEMENT_SEO } from '@/lib/seo-contenu/etablissements';
+import { CHEMIN_BAROMETRE, CHEMIN_GUIDES, LIENS_PIED_ETABLISSEMENTS, jsonLdPage, metaAccueil, urlAbsolue } from '@/lib/seo-routes';
+import { ANCRE_RAPPEL, CTA_ETRE_RAPPELE } from '@/lib/seo-contenu/rappel';
 /* ─── Animated counter ─── */
 function CompteurAnime({ cible, suffixe, prefix }: { cible: number; suffixe?: string; prefix?: string }) {
   const [valeur, setValeur] = useState(0);
@@ -355,6 +355,10 @@ export default function PageAccueil() {
                 >
                   Publier ma première mission 🎯 <ArrowRight className="h-4 w-4" />
                 </button>
+                <div className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-sm">
+                  <a href={`/recruter-soignants#${ANCRE_RAPPEL}`} className="inline-flex items-center min-h-[44px] font-semibold text-primary underline underline-offset-4" data-testid="accueil-cta-rappel">{CTA_ETRE_RAPPELE}</a>
+                  <a href="/recruter-soignants" className="inline-flex items-center min-h-[44px] font-medium text-foreground underline underline-offset-4">Comment recruter avec Jolene</a>
+                </div>
               </div>
             </RevealOnScroll>
           </div>
@@ -499,6 +503,7 @@ export default function PageAccueil() {
                 <li><a href="/inscription/etablissement" className="hover:text-foreground transition-colors">Établissements</a></li>
                 <li><a href="/tarifs" className="hover:text-foreground transition-colors">Tarifs</a></li>
                 <li><a href="/a-propos" className="hover:text-foreground transition-colors">À propos</a></li>
+                <li><a href="/contact" className="hover:text-foreground transition-colors">Contact</a></li>
                 <li><a href="/telecharger" className="hover:text-foreground transition-colors">Télécharger</a></li>
               </ul>
             </div>
@@ -517,8 +522,8 @@ export default function PageAccueil() {
             <div>
               <h4 className="font-semibold text-foreground text-sm mb-3">Établissements</h4>
               <ul className="space-y-2 text-sm text-muted-foreground">
-                {TYPES_ETABLISSEMENT_SEO.map((t) => (
-                  <li key={t.slug}><a href={cheminEtablissement(t.slug)} className="hover:text-foreground transition-colors">{t.nom}</a></li>
+                {LIENS_PIED_ETABLISSEMENTS.map((l) => (
+                  <li key={l.href}><a href={l.href} className="hover:text-foreground transition-colors">{l.label}</a></li>
                 ))}
               </ul>
             </div>
