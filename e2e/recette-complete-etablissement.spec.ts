@@ -550,3 +550,94 @@ for(const [role,candidatures] of [['RH',true],['LECTURE_SEULE',false]] as const)
   expect(etat.inconnues).toEqual([]);expect(etat.erreurs).toEqual([]);expect(etat.ecritures).toEqual([]);
  });
 }
+
+// Lecture des droits en échec (fn_mes_permissions_etab en panne, réponse 503 simulée) : à la place de la commande
+// réservée, un message court et « Réessayer » ; la lecture relancée réussit, la commande revient ; un rechargement
+// la garde. Un simple défaut de permission n'affiche aucun message (tests LECTURE_SEULE ci-dessus).
+const DROITS_EN_ECHEC_MISSION='Vos droits d’accès n’ont pas pu être vérifiés : la commande « Ne plus travailler ensemble » est indisponible pour le moment.';
+const DROITS_EN_ECHEC_EXCLUSIONS='Vos droits d’accès n’ont pas pu être vérifiés : le retrait d’une exclusion est indisponible pour le moment.';
+
+test('détail de mission : lecture des droits en échec, message, « Réessayer », la commande « Ne plus travailler ensemble » revient',async({page},info)=>{
+ const {etat}=await simulerEtablissement(page);
+ etat.overrides.set('fn_mes_permissions_etab',permissionsMembre('RH',true));
+ await entrer(page,'connexion');
+ etat.overrides.set('missions',{...mission,statut:'ASSIGNEE',soignant_assigne_id:ids.soignant,presences:[]});
+ etat.overrides.set('fn_soignant_pour_etablissement',{id:ids.soignant,prenom:'Camille',nom:'Recette',profession:'IDE',score_fiabilite:null,total_missions_terminees:0,telephone:null,numero_rpps:null});
+ etat.overrides.set('fn_alerte_cddu_repetitif',null);
+ etat.overrides.set('contrats_travail_missions',null);
+ etat.overrides.set('fn_obtenir_conversation',null);
+ const exclusions:unknown[]=[];
+ page.on('request',r=>{if(new URL(r.url()).pathname.endsWith('/rpc/fn_exclure_utilisateur'))exclusions.push(r.postDataJSON());});
+ const main=page.locator('main');
+ const commande=main.getByRole('button',{name:/Ne plus travailler ensemble/});
+ const message=main.getByText(DROITS_EN_ECHEC_MISSION,{exact:true});
+ // Le « Réessayer » du bloc qui porte ce message (d'autres blocs de la page peuvent avoir le leur).
+ const reessayer=main.getByRole('alert').filter({hasText:DROITS_EN_ECHEC_MISSION}).getByRole('button',{name:'Réessayer',exact:true});
+ etat.pannes.add('fn_mes_permissions_etab');
+ await allerA(page,`/etablissement/missions/${ids.mission}`);
+ await expect(main.getByText('Camille Recette',{exact:false}).first()).toBeVisible();
+ await expect(message).toBeVisible();
+ await expect(reessayer).toBeVisible();
+ await expect(commande).toHaveCount(0);
+ await pasDeDebordement(page);
+ await preuve(page,'detail-mission-exclusion-droits-en-echec',info);
+ etat.pannes.delete('fn_mes_permissions_etab');
+ const lecturesAvant=etat.appels.filter(a=>a==='POST fn_mes_permissions_etab').length;
+ await reessayer.click();
+ await expect(commande).toBeVisible();
+ await expect(message).toHaveCount(0);
+ await expect(reessayer).toHaveCount(0);
+ // Le focus va à la commande revenue et le résultat est annoncé (région role="status").
+ await expect(commande).toBeFocused();
+ await expect(main.getByRole('status').filter({hasText:'Vos droits d’accès ont été vérifiés.'})).toHaveCount(1);
+ expect(etat.appels.filter(a=>a==='POST fn_mes_permissions_etab').length).toBeGreaterThan(lecturesAvant);
+ await pasDeDebordement(page);
+ await preuve(page,'detail-mission-exclusion-droits-relus',info);
+ await stabiliserLectures(page);await page.reload();
+ await expect(main.getByText('Camille Recette',{exact:false}).first()).toBeVisible();
+ await expect(commande).toBeVisible();
+ await expect(message).toHaveCount(0);
+ await preuve(page,'detail-mission-exclusion-droits-rechargement',info);
+ expect(exclusions).toEqual([]);
+ expect(etat.inconnues).toEqual([]);expect(etat.erreurs).toEqual([]);expect(etat.ecritures).toEqual([]);
+});
+
+test('exclusions : lecture des droits en échec, message, « Réessayer », le bouton de retrait revient',async({page},info)=>{
+ const {etat}=await simulerEtablissement(page);
+ const etabDuMembre='79000000-0000-4000-8000-000000000079';
+ simulerExclusionMembre(etat,etabDuMembre);
+ etat.overrides.set('fn_mes_permissions_etab',permissionsMembre('RH',true));
+ const retraits:unknown[]=[];
+ page.on('request',r=>{if(new URL(r.url()).pathname.endsWith('/rpc/fn_retirer_exclusion'))retraits.push(r.postDataJSON());});
+ await entrer(page,'connexion');
+ const liste=page.locator('main');
+ const bouton=liste.getByRole('button',{name:'Retirer l’exclusion de Camille Recette',exact:true});
+ const message=liste.getByText(DROITS_EN_ECHEC_EXCLUSIONS,{exact:true});
+ // Le « Réessayer » du bloc qui porte ce message (le bloc du groupe, en échec lui aussi, a le sien).
+ const reessayer=liste.getByRole('alert').filter({hasText:DROITS_EN_ECHEC_EXCLUSIONS}).getByRole('button',{name:'Réessayer',exact:true});
+ etat.pannes.add('fn_mes_permissions_etab');
+ await allerA(page,'/etablissement/parametres?tab=operations');
+ await expect(liste.getByText('Camille Recette',{exact:true})).toBeVisible();
+ await expect(liste.getByText('Motif de recette',{exact:true})).toBeVisible();
+ await expect(message).toBeVisible();
+ await expect(reessayer).toBeVisible();
+ await expect(bouton).toHaveCount(0);
+ await pasDeDebordement(page);
+ await preuve(page,'exclusions-droits-en-echec',info);
+ etat.pannes.delete('fn_mes_permissions_etab');
+ await reessayer.click();
+ await expect(bouton).toBeVisible();
+ await expect(message).toHaveCount(0);
+ await expect(reessayer).toHaveCount(0);
+ await expect(bouton).toBeFocused();
+ await expect(liste.getByRole('status').filter({hasText:'Vos droits d’accès ont été vérifiés.'})).toHaveCount(1);
+ await pasDeDebordement(page);
+ await preuve(page,'exclusions-droits-relus',info);
+ await stabiliserLectures(page);await page.reload();
+ await expect(page.locator('main').getByText('Camille Recette',{exact:true})).toBeVisible();
+ await expect(page.locator('main').getByRole('button',{name:'Retirer l’exclusion de Camille Recette',exact:true})).toBeVisible();
+ await expect(page.locator('main').getByText(DROITS_EN_ECHEC_EXCLUSIONS,{exact:true})).toHaveCount(0);
+ await preuve(page,'exclusions-droits-rechargement',info);
+ expect(retraits).toEqual([]);
+ expect(etat.inconnues).toEqual([]);expect(etat.erreurs).toEqual([]);expect(etat.ecritures).toEqual([]);
+});

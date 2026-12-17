@@ -35,8 +35,8 @@ const EvaluationPostMission = lazy(() =>
 );
 import { ChargementPage } from '@/components/ChargementPage';
 import { BandeauRappelDPAE } from '@/components/BandeauRappelDPAE';
-import { BoutonExclusion } from '@/components/BoutonExclusion';
-import { SiPermissionCandidatures, SiPermissionEtab } from '@/components/SiPermissionEtab';
+import { SiPermissionCandidatures } from '@/components/SiPermissionEtab';
+import { CommandeExclusionEtablissement } from '@/components/CommandeExclusionEtablissement';
 import { useOuvrirConversation } from '@/hooks/useOuvrirConversation';
 import { BoutonFavori } from '@/components/BoutonFavori';
 import { BoutonNoterMission } from '@/components/BoutonNoterMission';
@@ -1125,13 +1125,8 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
                     </p>
                     {m.soignants.numero_rpps && <p className="text-xs text-muted-foreground">RPPS : {m.soignants.numero_rpps}</p>}
                     {!isAdmin && (
-                      // Poser une exclusion côté établissement exige la permission candidatures (contrôle serveur,
-                      // migration 20261215150000) ; rien n'est affiché tant qu'elle n'est pas connue.
-                      <SiPermissionEtab permission="candidatures">
-                        <div className="mt-2 pt-2 border-t border-border space-y-2">
-                          <BoutonExclusion excluId={m.soignant_assigne_id} typeExcluPar="ETABLISSEMENT" />
-                        </div>
-                      </SiPermissionEtab>
+                      // Permission candidatures exigée ; lecture des droits en échec : message et « Réessayer ».
+                      <CommandeExclusionEtablissement soignantId={m.soignant_assigne_id} />
                     )}
                   </div>
                 ) : m.statut === 'ASSIGNEE' || m.statut === 'EN_COURS' ? (
