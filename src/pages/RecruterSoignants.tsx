@@ -7,6 +7,8 @@ import { FAQ_RECRUTER_SOIGNANTS } from '@/lib/seo-contenu/recruter-soignants';
 import { cheminEtablissement, jsonLdPage, metaRecruterSoignants, urlAbsolue } from '@/lib/seo-routes';
 import { TYPES_ETABLISSEMENT_SEO } from '@/lib/seo-contenu/etablissements';
 import { METIERS_RECRUTEMENT_SEO } from '@/lib/seo-contenu/recrutement-metiers';
+import { ANCRE_RAPPEL, CTA_ETRE_RAPPELE } from '@/lib/seo-contenu/rappel';
+import { FormulaireRappelEtablissement } from '@/components/FormulaireRappelEtablissement';
 
 /** Titre, description, H1, accroche et FAQ : mêmes valeurs que le HTML statique (`seo-routes`). */
 const meta = metaRecruterSoignants();
@@ -35,7 +37,7 @@ export default function RecruterSoignants() {
         heroSubtitle={meta.intro[0]}
         ctaText="Créer mon espace établissement"
         ctaHref="/inscription/etablissement"
-        ctaSecondaire={{ texte: 'Nous contacter', href: '/contact' }}
+        ctaSecondaire={{ texte: CTA_ETRE_RAPPELE, href: `#${ANCRE_RAPPEL}` }}
       >
         {/* Problème / Solution */}
         <section className="py-16 md:py-20">
@@ -129,6 +131,10 @@ export default function RecruterSoignants() {
             </ul>
           </nav>
         </section>
+
+        <div className="bg-muted/50">
+          <FormulaireRappelEtablissement bloc={meta.rappel} origine={meta.path} />
+        </div>
 
         {/* FAQ */}
         <section className="py-16 bg-card">

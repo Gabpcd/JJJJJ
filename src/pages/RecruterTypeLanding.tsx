@@ -5,6 +5,7 @@ import { ContenuSEO } from '@/components/ContenuSEO';
 import { PageSEOIntrouvable } from '@/components/PageSEOIntrouvable';
 import { TYPES_ETABLISSEMENT_SEO } from '@/lib/seo-contenu/etablissements';
 import { METIERS_RECRUTEMENT_SEO } from '@/lib/seo-contenu/recrutement-metiers';
+import { ANCRE_RAPPEL, CTA_ETRE_RAPPELE } from '@/lib/seo-contenu/rappel';
 import { cheminEtablissement, jsonLdPage, metaEtablissement, metaRecrutementMetier, resoudreEtablissement, resoudreRecrutementMetier, urlAbsolue } from '@/lib/seo-routes';
 
 /**
@@ -37,7 +38,7 @@ export default function RecruterTypeLanding() {
     <>
       <SEOHead title={meta.title} description={meta.description} url={urlAbsolue(meta.path)} jsonLd={jsonLdPage(meta)} />
       <SEOPageLayout heroTitle={meta.h1} heroSubtitle={meta.intro[0]} ctaText="Créer mon espace établissement" ctaHref="/inscription/etablissement"
-        ctaSecondaire={{ texte: 'Nous contacter', href: '/contact' }}>
+        ctaSecondaire={{ texte: CTA_ETRE_RAPPELE, href: `#${ANCRE_RAPPEL}` }}>
         <ContenuSEO page={meta} />
       </SEOPageLayout>
     </>

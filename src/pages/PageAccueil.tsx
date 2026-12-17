@@ -10,6 +10,7 @@ import { useDebounce } from '@/hooks/useDebounce';
 import { useMissionsPubliques } from '@/hooks/useMissionsPubliques';
 import { lienInscriptionRecherche, memoriserRecherchePublique } from '@/lib/recherchePubliqueInscription';
 import { ACCROCHE_ACCUEIL, ATOUTS_ETABLISSEMENTS, ATOUTS_SOIGNANTS, ETAPES_ACCUEIL, FAQ_ACCUEIL, TITRE_ACCUEIL } from '@/lib/seo-contenu/accueil';
+import { ANCRE_RAPPEL, CTA_ETRE_RAPPELE } from '@/lib/seo-contenu/rappel';
 import { CHEMIN_BAROMETRE, CHEMIN_GUIDES, LIENS_PIED_ETABLISSEMENTS, jsonLdPage, metaAccueil, urlAbsolue } from '@/lib/seo-routes';
 /* ─── Animated counter ─── */
 function CompteurAnime({ cible, suffixe, prefix }: { cible: number; suffixe?: string; prefix?: string }) {
@@ -355,7 +356,7 @@ export default function PageAccueil() {
                   Publier ma première mission 🎯 <ArrowRight className="h-4 w-4" />
                 </button>
                 <div className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-sm">
-                  <a href="/contact" className="inline-flex items-center min-h-[44px] font-semibold text-primary underline underline-offset-4" data-testid="accueil-cta-contact">Nous contacter</a>
+                  <a href={`/recruter-soignants#${ANCRE_RAPPEL}`} className="inline-flex items-center min-h-[44px] font-semibold text-primary underline underline-offset-4" data-testid="accueil-cta-rappel">{CTA_ETRE_RAPPELE}</a>
                   <a href="/recruter-soignants" className="inline-flex items-center min-h-[44px] font-medium text-foreground underline underline-offset-4">Comment recruter avec Jolene</a>
                 </div>
               </div>

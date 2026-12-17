@@ -29,6 +29,7 @@ import { FAQ_DEVENIR_SOIGNANT } from './seo-contenu/devenir-soignant';
 import { FAQ_RECRUTER_SOIGNANTS } from './seo-contenu/recruter-soignants';
 import { INCLUS_TARIFS, TAUX_HT, TAUX_TTC, TITRE_COMMISSION } from './seo-contenu/tarifs';
 import { METIERS_RECRUTEMENT_SEO, type MetierRecrutementSEO } from './seo-contenu/recrutement-metiers';
+import { ANCRE_RAPPEL, BLOC_RAPPEL, CTA_ETRE_RAPPELE, type BlocRappel } from './seo-contenu/rappel';
 import { ETAPES_PUBLICATION, RENVOI_COMMUN, TYPES_ETABLISSEMENT_SEO, type CleFiness, type TypeEtablissementSEO } from './seo-contenu/etablissements';
 import { GUIDES_SEO, type GuideSEO } from './seo-contenu/guides';
 import type { QuestionSEO, SectionSEO, SourceSEO } from './seo-contenu/types';
@@ -280,6 +281,11 @@ export interface PageSEO {
   frequence: string;
   /** Date de dernière révision éditoriale (AAAA-MM-JJ) : `lastmod` du sitemap. Absente = pas de lastmod. */
   lastmod?: string;
+  /**
+   * Bloc « Être rappelé(e) » des pages destinées aux établissements, après les sections : le
+   * formulaire dans la page affichée, l'adresse de contact dans le HTML statique.
+   */
+  rappel?: BlocRappel;
 }
 
 export const urlAbsolue = (path: string) => `${SITE_URL}${path}`;
@@ -376,6 +382,7 @@ const PAGES_INSTITUTIONNELLES: Record<CleInstitutionnelle, Omit<PageSEO, 'type' 
     sections: [{ titre: TITRE_COMMISSION, paragraphes: [TAUX_HT, TAUX_TTC], liste: INCLUS_TARIFS }],
     liens: [{ href: '/inscription/etablissement', label: 'S’inscrire gratuitement' }, { href: '/recruter-soignants', label: 'Recruter des soignants' }, { href: '/contact', label: 'Nous contacter' }],
     priorite: '0.8',
+    rappel: BLOC_RAPPEL,
   },
   'a-propos': {
     path: '/a-propos',
@@ -459,6 +466,7 @@ export function metaRecruterSoignants(): PageSEO {
       ...GUIDES_SEO.filter((g) => g.public === 'etablissement').map((g) => ({ href: cheminGuide(g.slug), label: g.titre })),
       { href: CHEMIN_BAROMETRE, label: 'Baromètre 2026 du recrutement de soignants' },
     ],
+    rappel: BLOC_RAPPEL,
     indexable: true, priorite: '0.9', frequence: 'monthly',
   };
 }
@@ -590,6 +598,7 @@ export function metaEtablissement(t: TypeEtablissementSEO): PageSEO {
       ...GUIDES_SEO.filter((g) => g.public === 'etablissement').map((g) => ({ href: cheminGuide(g.slug), label: g.titre })),
       { href: CHEMIN_BAROMETRE, label: 'Baromètre 2026 du recrutement de soignants' },
     ],
+    rappel: BLOC_RAPPEL,
     indexable: true, priorite: '0.8', frequence: 'monthly',
   };
 }
@@ -659,6 +668,7 @@ export function metaRecrutementMetier(m: MetierRecrutementSEO): PageSEO {
       ...(profession ? [{ href: cheminMetier(profession.slug), label: `Le métier : ${NOMS_METIER[m.profession].court}` }] : []),
       { href: CHEMIN_BAROMETRE, label: 'Baromètre 2026 du recrutement de soignants' },
     ],
+    rappel: BLOC_RAPPEL,
     indexable: true, priorite: '0.8', frequence: 'monthly', lastmod: DATE_PAGES_METIER,
   };
 }
@@ -668,12 +678,12 @@ export const DATE_PAGES_METIER = '2026-12-17';
 
 /**
  * Colonne « Établissements » du pied de page des pages publiques (accueil et `SEOPageLayout`) :
- * les pages par type, les pages par métier recherché et la page de contact.
+ * les pages par type, les pages par métier recherché et le formulaire « Être rappelé(e) ».
  */
 export const LIENS_PIED_ETABLISSEMENTS: LienSEO[] = [
   ...TYPES_ETABLISSEMENT_SEO.map((t) => ({ href: cheminEtablissement(t.slug), label: t.nom })),
   ...METIERS_RECRUTEMENT_SEO.map((m) => ({ href: cheminEtablissement(m.slug), label: m.h1.replace(' pour un remplacement', '') })),
-  { href: '/contact', label: 'Nous contacter' },
+  { href: `/recruter-soignants#${ANCRE_RAPPEL}`, label: CTA_ETRE_RAPPELE },
 ];
 
 export function resoudreRecrutementMetier(slug?: string): MetierRecrutementSEO | null {
