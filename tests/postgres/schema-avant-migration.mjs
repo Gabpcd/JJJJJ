@@ -100,6 +100,17 @@ export const DUMP_AVANT_CONTROLES_ACCES = Object.freeze({
   sha256: '6ea0d1e6c426e7a6e129adbf5733498e1215b6013ab942ee5222dbbeac63c41e',
 });
 
+/**
+ * Dump avant la migration 20261217100000 (e-mail de la suspension automatique pour absences sans prévenir) :
+ * re-baseline du 15/12/2026 après #1258 et #1259 (#1261), dump de main au 17/12/2026 ; le corps de
+ * fn_trg_compteur_absences_sans_prevenir() y est celui de la migration 20261214090000 (lot C des clés API).
+ */
+export const DUMP_AVANT_EMAIL_SUSPENSION = Object.freeze({
+  commit: 'acd2f19266b0536ce9f3e8e950f00059e335f218',
+  blob: '789f8199f865f180b71e1508abb6590ebce63890',
+  sha256: 'eddf2fd7bf008267af8b75ecbb0103c569164242880f9f3ec635ce648e38ff99',
+});
+
 const git = args => execFileSync('git', args, { cwd: RACINE, encoding: 'utf8', maxBuffer: 1 << 28,
   stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' } });
 
