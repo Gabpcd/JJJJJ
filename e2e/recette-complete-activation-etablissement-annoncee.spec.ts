@@ -95,7 +95,7 @@ test('administrateur : dossier complet signalé, lien vers la file de vérificat
   etat.overrides.set('fn_admin_mes_acces', { acces_total: true, groupes: [] });
   etat.overrides.set('fn_admin_incoherences_identite', []);
   etat.overrides.set('documents_soignants', []);
-  etat.overrides.set('fn_admin_lister_etablissements_a_verifier', []);
+  etat.overrides.set('fn_admin_lister_etablissements_a_verifier', { success: true, etablissements: [] });
   // Page d'atterrissage (modération) : file des remboursements, vide.
   await page.route('**/rest/v1/stripe_refunds_queue?*', route => route.fulfill({ json: [], headers: {
     'access-control-allow-origin': '*', 'access-control-expose-headers': 'content-range', 'content-range': '*/0' } }));
@@ -112,7 +112,9 @@ test('administrateur : dossier complet signalé, lien vers la file de vérificat
   await expect(page).toHaveURL(/\/admin\/verification-etablissements$/);
   await expect.poll(() => marquees).toEqual([ADMIN.id]);
   await stabiliserLectures(page);
-  await expect(page.getByRole('heading', { level: 1 })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: 'Vérification des établissements' })).toBeVisible();
+  await expect(page.getByText('Aucun dossier en attente', { exact: true })).toBeVisible();
+  await expect(page.getByText('Dossiers indisponibles', { exact: true })).toHaveCount(0);
   await preuveAdmin(page, 'annonce-admin-file-verification', info);
   await page.reload();
   await expect(page).toHaveURL(/\/admin\/verification-etablissements$/);
