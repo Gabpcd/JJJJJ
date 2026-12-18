@@ -374,7 +374,8 @@ export function resumeSansMention(passage: PassageProspection | null): string | 
 
 /**
  * Compteur d'un passage : cibles écartées parce que leur catégorie est hors cible (clé `exclus_categorie_sans_texte`
- * du résultat de l'agent, la même pour l'agent email et pour l'agent d'appels). Un compte par passage, pas un stock ;
+ * du résultat de l'agent, la même pour l'agent email et pour l'agent d'appels). Relevé à chaque passage sur toutes les
+ * cibles disponibles : les mêmes reviennent d'un passage à l'autre, les passages ne s'additionnent pas ;
  * null si le passage n'en a écarté aucune ou ne porte pas la clé.
  */
 export function resumeHorsCible(details: unknown): string | null {
