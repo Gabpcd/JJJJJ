@@ -16,6 +16,7 @@ import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { chargerAppelService, chargerClesSupabase } from '../../helpers/cles-supabase-modules.mjs';
 import * as renduServeur from '../../../supabase/functions/send-email/rendu-serveur';
+import * as activationEtablissement from '../../../supabase/functions/send-email/activation-etablissement';
 
 const SOURCE = readFileSync('supabase/functions/send-email/index.ts', 'utf8');
 
@@ -116,6 +117,7 @@ function banc() {
     },
     '../_shared/cles-supabase.ts': chargerClesSupabase((nom: string) => env[nom]),
     './rendu-serveur.ts': renduServeur,
+    './activation-etablissement.ts': activationEtablissement,
   };
 
   let handler!: (req: Request) => Promise<Response>;

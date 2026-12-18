@@ -144,6 +144,9 @@ jobs:
       - name: Activation de l'établissement annoncée — annonces, prédicat de publication, droits, liens, motif affiché et retour arrière, sans base
         run: node --test tests/node/activation-etablissement-annoncee.node.mjs
 
+      - name: E-mails de l'activation d'un établissement — textes validés, rendu serveur, déclencheurs et retour arrière, sans base
+        run: node --test tests/node/emails-activation-etablissement.node.mjs
+
       - name: Gardes du témoin seed Connect sans réseau
         run: node --test tests/node/connect-test-fixture-rollback.node.mjs
 
@@ -1306,6 +1309,14 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE activation_etablissement_banc'
           PGDATABASE=activation_etablissement_banc node --test tests/postgres/activation-etablissement-annoncee.pg17.mjs
+      - name: E-mails des décisions d'activation — avant puis après la migration (base dédiée)
+        # Avant : décisions sans appel à send-email ; contre-épreuve. Préflight refusé (contrainte de types, ligne
+        # SERIE_ETAB_J0, déclencheur homonyme). Puis 20261222090000 et son rejeu : un appel par destinataire (compte,
+        # PROPRIETAIRE, ADMIN_GROUPE), « vérifié » seulement si la publication est possible, échecs avalés, refus
+        # coupable seul, contrainte de types ; retour arrière ; aucun résidu.
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE emails_activation_banc'
+          PGDATABASE=emails_activation_banc node --test tests/postgres/emails-activation-etablissement.pg17.mjs
       - name: Alignement staging — résolution des alias du catalogue
         run: node --test tests/postgres/align-staging-catalogue.pg17.mjs
       - name: Factures — émission atomique et reprise email PostgreSQL 17 isolé
