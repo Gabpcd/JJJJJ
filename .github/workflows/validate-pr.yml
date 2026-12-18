@@ -153,6 +153,9 @@ jobs:
       - name: Prospection — premier contact EHPAD réservé à la catégorie FINESS des EHPAD, départage sans le nom, sans base
         run: node --test tests/node/prospection-ciblage-ehpad.node.mjs
 
+      - name: Prospection — une seule règle de catégorie pour l'email, la liste d'appels et le décompte, fiches hors catégorie expirées, sans base
+        run: node --test tests/node/prospection-fiches-appel-categorie.node.mjs
+
       - name: Gardes du témoin seed Connect sans réseau
         run: node --test tests/node/connect-test-fixture-rollback.node.mjs
 
@@ -1340,6 +1343,16 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE prospection_ciblage_banc'
           PGDATABASE=prospection_ciblage_banc node --test tests/postgres/prospection-ciblage-ehpad.pg17.mjs
+      - name: Prospection — règle de catégorie unique et fiches d'appel avant puis après 20261225090000 (base dédiée)
+        # Dump courant et fonctions private relues dans les migrations antérieures (état de 20261224090000). Avant : une
+        # structure classée EHPAD d'une autre catégorie reçoit une fiche d'appel, le nom départage, le décompte la compte.
+        # Préflight refusé (corps, droit ouvert, fonction neuve déjà présente) ; migration : seules les fiches d'appel
+        # jamais validées d'une cible hors catégorie expirent (jamais rejetées), le reste de la file est intact, le numéro
+        # libéré est reproposé, le motif ne compte pas au quota ; agent email identique ; prédicat égal à la règle de
+        # 20261224090000 ; test-garde des émetteurs ; rejeu sans effet ; retour arrière.
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE prospection_fiches_appel_banc'
+          PGDATABASE=prospection_fiches_appel_banc node --test tests/postgres/prospection-fiches-appel-categorie.pg17.mjs
       - name: Alignement staging — résolution des alias du catalogue
         run: node --test tests/postgres/align-staging-catalogue.pg17.mjs
       - name: Factures — émission atomique et reprise email PostgreSQL 17 isolé

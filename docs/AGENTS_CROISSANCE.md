@@ -185,6 +185,14 @@ et dans l'entonnoir figé chaque semaine (`prospection.cibles_agent`). L'écran 
 
 L'agent ne lève pas d'erreur : une exception annulerait aussi les relances préparées au même passage.
 
+**Catégorie ciblée.** Une cible typée `EHPAD` doit être dans la catégorie FINESS des EHPAD :
+`private.fn_growth_categorie_ciblee` porte cette règle une seule fois, pour l'agent email, l'agent
+d'appels et le décompte (structures écartées comptées dans `exclus_categorie_sans_texte`, et à part
+dans le décompte, `etablissements_hors_categorie`). Une fiche d'appel jamais validée dont la cible
+est hors catégorie expire avec le motif `private.fn_growth_motif_hors_categorie()` : ce motif ne
+consomme pas le quota de la semaine, et l'expiration libère la cible et son numéro (migration
+`20261225090000`, `db/prospection-fiches-appel-categorie/LISEZMOI.md`).
+
 **Liste d'appels.** `private.fn_growth_agent_appels()` écrit des fiches dans `growth_brouillons`
 (agent `APPEL_ETABLISSEMENT`, canal `TELEPHONE`) :
 - 30 fiches par semaine (lundi, heure de Paris) et 60 en file au plus. Ce sont des défauts du code ;

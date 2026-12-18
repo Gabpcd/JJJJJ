@@ -4,6 +4,8 @@
 -- §11 : zéro visible (décompte des cibles) et liste d'appels hebdomadaire (20261124123500).
 -- §13 : zones, textes, rotation et relance unique (20261218090000).
 -- §14 : texte « EHPAD » réservé à la catégorie FINESS des EHPAD, départage sans le nom (20261224090000).
+-- §15 : prédicat unique de catégorie (email, liste d'appels, décompte), départage des fiches sans le nom,
+--       motif hors catégorie hors quota, test-garde des émetteurs (20261225090000).
 -- Staging uniquement ; toutes les fixtures et mutations sont annulées.
 BEGIN;
 SET LOCAL statement_timeout = '60s';
@@ -41,6 +43,7 @@ DECLARE
   v_id_relance uuid;
   v_mention_pa text;
   v_mention_hist text;
+  v_emetteurs text[];
   -- Libellé FINESS de la catégorie 500 (libcategetab), tel qu'import-finess l'écrit dans categorie_lib.
   v_categorie_ehpad constant text := 'Etablissement d''hébergement pour personnes âgées dépendantes';
   v_prov jsonb := jsonb_build_object(
@@ -720,10 +723,15 @@ BEGIN
     ('ETABLISSEMENT', 'STOP par adresse recette', 'stop@ssiad-appel.mssante.fr', NULL, NULL, 'PERDU', true),
     ('ETABLISSEMENT', 'STOP par adresse A3 recette', 'stop-a3@ehpad-appel.mssante.fr', NULL, NULL, 'PERDU', true),
     ('ETABLISSEMENT', 'Contact CRM existant recette', NULL, NULL, 'ZYTEL014', 'PROSPECT', false);
+  -- Les témoins classés EHPAD sont des EHPAD au sens de la catégorie FINESS : sans elle, ni fiche d'appel
+  -- ni place au décompte (20261225090000, cas prouvé au § 15). Aucune structure hors catégorie dans ce marché.
+  UPDATE public.prospects_etablissements SET categorie_lib = v_categorie_ehpad
+   WHERE finess LIKE 'ZYTEL%' AND type_jolene = 'EHPAD';
 
   v_cibles := private.fn_growth_cibles_prospection();
   IF v_cibles - 'departements' IS DISTINCT FROM jsonb_build_object(
-       'etablissements_cibles', 14, 'adresses_fermees', 6, 'adresses_utilisables', 0, 'adresses_restantes', 0,
+       'etablissements_cibles', 14, 'etablissements_hors_categorie', 0,
+       'adresses_fermees', 6, 'adresses_utilisables', 0, 'adresses_restantes', 0,
        'adresses_annuaire_public', 0,
        'telephones_utilisables', 12, 'telephones_restants', 9)
      OR v_cibles->'departements' IS DISTINCT FROM '["ZY"]'::jsonb THEN
@@ -764,6 +772,7 @@ BEGIN
   IF (v_res->>'fiches_appel')::integer IS DISTINCT FROM 3 OR (v_res->>'brouillons_crees')::integer IS DISTINCT FROM 3
      OR (v_res->>'exclus_stop')::integer IS DISTINCT FROM 4 OR (v_res->>'numeros_deja_en_file')::integer IS DISTINCT FROM 1
      OR (v_res->>'candidats_examines')::integer IS DISTINCT FROM 8
+     OR (v_res->>'exclus_categorie_sans_texte')::integer IS DISTINCT FROM 0
      OR COALESCE(v_places, 0) < 3
      OR (v_res->>'places_non_pourvues')::integer IS DISTINCT FROM v_places - 3
      -- Ce qui borne la liste est dit : fiches de la semaine sur le quota, fiches en file sur le plafond.
@@ -814,15 +823,21 @@ BEGIN
   END IF;
   -- Une seule place, et une tête de classement entièrement écartée (004, 015 et
   -- 017, trois STOP) : la fiche va à la quatrième cible. Une sélection bornée à
-  -- trois fois les places ne l'aurait jamais atteinte.
+  -- trois fois les places ne l'aurait jamais atteinte. Depuis 20261225090000 le
+  -- départage à score égal suit md5(finess), plus le nom : les deux témoins du
+  -- quota sont des hôpitaux (35 points), classés après les trois EHPAD (40 points)
+  -- par le score ; entre eux, md5('ZYTEL012') < md5('ZYTEL013').
   SELECT count(*) INTO v_n FROM public.growth_brouillons
   WHERE agent = 'APPEL_ETABLISSEMENT'
     AND cree_le >= date_trunc('week', now() AT TIME ZONE 'Europe/Paris') AT TIME ZONE 'Europe/Paris';
   UPDATE public.growth_config SET valeur = (v_n + 1)::text WHERE cle = 'agents_appels_quota_semaine';
   INSERT INTO public.prospects_etablissements (finess, nom, type_jolene, telephone, ville, departement, statut_sourcing)
   VALUES
-    ('ZYTEL012', 'EHPAD Appel Quota A', 'EHPAD', '0100001012', 'Appelville', 'ZY', 'A_QUALIFIER'),
-    ('ZYTEL013', 'EHPAD Appel Quota B', 'EHPAD', '0100001013', 'Appelville', 'ZY', 'A_QUALIFIER');
+    ('ZYTEL012', 'Hôpital Appel Quota A', 'HOPITAL', '0100001012', 'Appelville', 'ZY', 'A_QUALIFIER'),
+    ('ZYTEL013', 'Hôpital Appel Quota B', 'HOPITAL', '0100001013', 'Appelville', 'ZY', 'A_QUALIFIER');
+  IF md5('ZYTEL012') >= md5('ZYTEL013') THEN
+    RAISE EXCEPTION 'Appels : fixture du quota à revoir (ordre des empreintes de 012 et 013)';
+  END IF;
   v_res := private.fn_growth_agent_appels();
   IF (v_res->>'fiches_appel')::integer IS DISTINCT FROM 1 OR (v_res->>'places_de_la_semaine')::integer IS DISTINCT FROM 1
      OR (v_res->>'exclus_stop')::integer IS DISTINCT FROM 3 OR (v_res->>'candidats_examines')::integer IS DISTINCT FROM 4
@@ -859,8 +874,8 @@ BEGIN
 
   -- 11.f Décision admin : valider, appeler soi-même, noter le résultat.
   -- Témoins des cas de décision, préparés comme le ferait l'agent.
-  INSERT INTO public.prospects_etablissements (finess, nom, type_jolene, telephone, ville, departement, statut_sourcing)
-  SELECT 'ZYTEL0' || n, 'EHPAD Appel Décision ' || n, 'EHPAD', '01000010' || n, 'Appelville', 'ZY', 'A_QUALIFIER'
+  INSERT INTO public.prospects_etablissements (finess, nom, type_jolene, categorie_lib, telephone, ville, departement, statut_sourcing)
+  SELECT 'ZYTEL0' || n, 'EHPAD Appel Décision ' || n, 'EHPAD', v_categorie_ehpad, '01000010' || n, 'Appelville', 'ZY', 'A_QUALIFIER'
   FROM generate_series(20, 28) AS n;
   INSERT INTO public.growth_brouillons (agent, canal, cible_type, cible_id, destinataire_nom, departement, corps, contexte, score, idempotence_key, expire_le)
   SELECT 'APPEL_ETABLISSEMENT', 'TELEPHONE', 'PROSPECT_ETABLISSEMENT', 'ZYTEL0' || n, 'EHPAD Appel Décision ' || n, 'ZY',
@@ -1102,8 +1117,8 @@ BEGIN
   -- standard n'est pas proposé (030 partage le numéro de 012, fiche rejetée),
   -- pendant qu'une cible libre reçoit sa fiche (013).
   UPDATE public.growth_config SET valeur = '200' WHERE cle = 'agents_appels_quota_semaine';
-  INSERT INTO public.prospects_etablissements (finess, nom, type_jolene, telephone, ville, departement, statut_sourcing)
-  VALUES ('ZYTEL030', 'EHPAD Appel Standard de 012', 'EHPAD', '01 00 00 10 12', 'Appelville', 'ZY', 'A_QUALIFIER');
+  INSERT INTO public.prospects_etablissements (finess, nom, type_jolene, categorie_lib, telephone, ville, departement, statut_sourcing)
+  VALUES ('ZYTEL030', 'EHPAD Appel Standard de 012', 'EHPAD', v_categorie_ehpad, '01 00 00 10 12', 'Appelville', 'ZY', 'A_QUALIFIER');
   v_res := private.fn_growth_agent_appels();
   IF (v_res->>'fiches_appel')::integer IS DISTINCT FROM 1
      -- 030 seul : 005 partage le numéro de 002, désormais en STOP, et compte parmi les cinq oppositions.
@@ -1532,6 +1547,176 @@ BEGIN
                       AND position('Pour un EHPAD, cela permet de couvrir un arrêt' IN corps) > 0) THEN
     RAISE EXCEPTION 'Ciblage : seule la catégorie FINESS des EHPAD reçoit le texte EHPAD — %', v_res;
   END IF;
+
+  -- 15. Catégorie ciblée (20261225090000) : marché fictif ZU. Un seul prédicat
+  -- (private.fn_growth_categorie_ciblee) pour l'email, la liste d'appels et le
+  -- décompte ; une cible typée EHPAD hors de la catégorie FINESS des EHPAD ne
+  -- reçoit ni brouillon ni fiche et sort du décompte.
+  UPDATE public.growth_config SET valeur = 'ZU' WHERE cle = 'agents_departements_cibles';
+
+  -- 15.a Droits et attributs : les deux fonctions neuves sont IMMUTABLE, SECURITY
+  -- INVOKER, search_path vide, fermées à PUBLIC, anon et authenticated.
+  IF (SELECT count(*) FROM pg_proc p
+      WHERE p.oid IN (to_regprocedure('private.fn_growth_categorie_ciblee(text,text)'),
+                      to_regprocedure('private.fn_growth_motif_hors_categorie()'))
+        AND p.prosecdef IS FALSE AND p.provolatile = 'i'
+        AND p.proconfig IS NOT DISTINCT FROM ARRAY['search_path=""']::text[]
+        AND NOT has_function_privilege('public', p.oid, 'EXECUTE')
+        AND NOT has_function_privilege('anon', p.oid, 'EXECUTE')
+        AND NOT has_function_privilege('authenticated', p.oid, 'EXECUTE')) IS DISTINCT FROM 2
+     OR NULLIF(btrim(private.fn_growth_motif_hors_categorie()), '') IS NULL
+     OR private.fn_growth_motif_hors_categorie() IS NOT DISTINCT FROM private.fn_growth_motif_texte_remplace() THEN
+    RAISE EXCEPTION 'Catégorie ciblée : attributs ou droits inattendus sur les fonctions neuves, ou motif d''expiration absent';
+  END IF;
+
+  -- 15.b Table de vérité du prédicat, jamais NULL. Le motif est ancré aux deux
+  -- bouts (un libellé qui contient celui des EHPAD sans l'égaler est refusé) ; un
+  -- libellé bordé d'une tabulation ou d'une espace insécable est refusé (refus
+  -- sûr, voulu : btrim n'ôte que les espaces).
+  SELECT count(*) INTO v_n
+  FROM (VALUES
+    ('EHPAD', v_categorie_ehpad, true),
+    ('EHPAD', 'ETABLISSEMENT D’HEBERGEMENT POUR PERSONNES  AGEES DEPENDANTES ', true),
+    ('EHPAD', 'Centre de Jour pour Personnes Agées', false),
+    ('EHPAD', 'Résidences autonomie', false),
+    ('EHPAD', NULL, false),
+    ('EHPAD', '', false),
+    ('EHPAD', 'Ancien ' || v_categorie_ehpad, false),
+    ('EHPAD', v_categorie_ehpad || ' (annexe)', false),
+    ('EHPAD', E'\t' || v_categorie_ehpad, false),
+    ('EHPAD', v_categorie_ehpad || U&'\00A0', false),
+    ('HANDICAP', NULL, true),
+    ('HOPITAL', 'Centre de Jour pour Personnes Agées', true),
+    (NULL, NULL, false),
+    (NULL, v_categorie_ehpad, true)
+  ) AS t(type_jolene, categorie, attendu)
+  WHERE private.fn_growth_categorie_ciblee(t.type_jolene, t.categorie) IS NOT DISTINCT FROM t.attendu;
+  IF v_n IS DISTINCT FROM 14 THEN
+    RAISE EXCEPTION 'Catégorie ciblée : prédicat juste sur % cas sur 14', v_n;
+  END IF;
+
+  -- 15.c Test-garde (filtre centralisé) : toute fonction qui insère un brouillon
+  -- destiné à un établissement prospect passe par le prédicat unique ; la règle
+  -- n'est recopiée dans aucune autre fonction.
+  SELECT array_agg(n.nspname || '.' || p.proname),
+         count(*) FILTER (WHERE strpos(p.prosrc, 'private.fn_growth_categorie_ciblee(') = 0)
+    INTO v_emetteurs, v_n
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname IN ('public', 'private')
+    AND p.prosrc ~* 'insert\s+into\s+(public\.)?growth_brouillons'
+    AND strpos(p.prosrc, '''PROSPECT_ETABLISSEMENT''') > 0;
+  IF v_n IS DISTINCT FROM 0 THEN
+    RAISE EXCEPTION 'Catégorie ciblée test-garde : une fonction insère un brouillon pour un établissement prospect sans le prédicat unique private.fn_growth_categorie_ciblee — émetteurs : %', v_emetteurs;
+  END IF;
+  IF v_emetteurs IS NULL
+     OR NOT (v_emetteurs @> ARRAY['private.fn_growth_agent_prospection', 'private.fn_growth_agent_appels']) THEN
+    RAISE EXCEPTION 'Catégorie ciblée test-garde : énumération incomplète (%), motif des émetteurs à revoir', v_emetteurs;
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+             WHERE n.nspname IN ('public', 'private') AND p.proname <> 'fn_growth_categorie_ciblee'
+               AND strpos(p.prosrc, 'personnes agees dependantes') > 0) THEN
+    RAISE EXCEPTION 'Catégorie ciblée test-garde : la règle de catégorie est recopiée hors du prédicat unique';
+  END IF;
+
+  -- 15.d Décompte : trois structures de la catégorie ciblée (deux EHPAD, un
+  -- foyer), trois classées EHPAD hors catégorie, comptées à part ; l'adresse de
+  -- l'accueil de jour ne compte plus parmi les adresses utilisables.
+  INSERT INTO public.prospects_etablissements
+    (finess, nom, type_jolene, categorie_lib, email, telephone, ville, departement, statut_sourcing)
+  VALUES
+    -- Accueil de jour adossé à un EHPAD : même numéro que l'EHPAD 004.
+    ('ZUTXT001', 'Accueil de jour Recette Appel', 'EHPAD', 'Centre de Jour pour Personnes Agées', 'contact@zutxt001-recette.test', '01 00 00 30 04', 'Recetteville', 'ZU', 'A_QUALIFIER'),
+    ('ZUTXT002', 'Recette Appel Sans catégorie', 'EHPAD', NULL, NULL, '01 00 00 30 02', 'Recetteville', 'ZU', 'A_QUALIFIER'),
+    ('ZUTXT003', 'Recette Appel Libellé voisin', 'EHPAD', 'Ancien ' || v_categorie_ehpad, NULL, '01 00 00 30 03', 'Recetteville', 'ZU', 'A_QUALIFIER'),
+    -- Même score : le premier par le nom (004) a la plus grande empreinte md5 du FINESS.
+    ('ZUTXT004', 'EHPAD Recette Appel A premier par le nom', 'EHPAD', v_categorie_ehpad, NULL, '01 00 00 30 04', 'Recetteville', 'ZU', 'A_QUALIFIER'),
+    ('ZUTXT005', 'EHPAD Recette Appel Z dernier par le nom', 'EHPAD', v_categorie_ehpad, NULL, '01 00 00 30 05', 'Recetteville', 'ZU', 'A_QUALIFIER'),
+    ('ZUTXT006', 'Foyer Recette Appel', 'HANDICAP', NULL, NULL, '01 00 00 30 06', 'Recetteville', 'ZU', 'A_QUALIFIER');
+  IF md5('ZUTXT005') >= md5('ZUTXT004') THEN
+    RAISE EXCEPTION 'Catégorie ciblée : fixture de départage invalide';
+  END IF;
+  v_cibles := private.fn_growth_cibles_prospection();
+  IF v_cibles - 'departements' IS DISTINCT FROM jsonb_build_object(
+       'etablissements_cibles', 3, 'etablissements_hors_categorie', 3,
+       'adresses_fermees', 0, 'adresses_utilisables', 0, 'adresses_restantes', 0, 'adresses_annuaire_public', 0,
+       'telephones_utilisables', 3, 'telephones_restants', 3)
+     OR v_cibles->'departements' IS DISTINCT FROM '["ZU"]'::jsonb THEN
+    RAISE EXCEPTION 'Catégorie ciblée : décompte des cibles inexact — %', v_cibles;
+  END IF;
+
+  -- 15.e Email : la même structure est écartée par le même prédicat, comptée, sans brouillon.
+  v_res := private.fn_growth_agent_prospection();
+  IF (v_res->>'premiers_contacts')::integer IS DISTINCT FROM 0
+     OR (v_res->>'exclus_categorie_sans_texte')::integer IS DISTINCT FROM 1
+     OR v_res->'cibles' IS DISTINCT FROM v_cibles
+     OR EXISTS (SELECT 1 FROM public.growth_brouillons WHERE cible_id LIKE 'ZUTXT%') THEN
+    RAISE EXCEPTION 'Catégorie ciblée : l''agent email doit écarter et compter la structure hors catégorie — %', v_res;
+  END IF;
+
+  -- 15.f Quota : une fiche expirée sous le motif hors catégorie (état laissé par
+  -- la migration : EXPIRE, jamais validée, clé libérée) ne consomme pas le quota
+  -- de la semaine ; sous un autre motif, elle compte (témoin). Plafond de file à
+  -- zéro : l'agent ne crée rien et rend son décompte.
+  UPDATE public.growth_config SET valeur = '200' WHERE cle = 'agents_appels_quota_semaine';
+  UPDATE public.growth_config SET valeur = '0' WHERE cle = 'agents_appels_file_max';
+  v_res := private.fn_growth_agent_appels();
+  v_appels_avant := (v_res->>'fiches_de_la_semaine')::integer;
+  IF v_appels_avant IS NULL
+     OR (v_res->>'places_de_la_semaine')::integer IS DISTINCT FROM 0
+     OR (v_res->>'fiches_appel')::integer IS DISTINCT FROM 0
+     OR (v_res->>'exclus_categorie_sans_texte')::integer IS DISTINCT FROM 3 THEN
+    RAISE EXCEPTION 'Catégorie ciblée : trois structures hors catégorie comptées par l''agent d''appels attendues — %', v_res;
+  END IF;
+  INSERT INTO public.growth_brouillons (agent, canal, cible_type, cible_id, destinataire_nom, departement, corps, contexte, score, statut, motif_rejet, idempotence_key, expire_le)
+  VALUES ('APPEL_ETABLISSEMENT', 'TELEPHONE', 'PROSPECT_ETABLISSEMENT', 'ZUTXT001', 'Accueil de jour Recette Appel', 'ZU', 'Recette',
+          '{"telephone":"01 00 00 30 04"}', 40, 'EXPIRE', private.fn_growth_motif_hors_categorie(), 'appel:ZUTXT001:expire:recette', now() + interval '14 days');
+  v_res := private.fn_growth_agent_appels();
+  IF (v_res->>'fiches_de_la_semaine')::integer IS DISTINCT FROM v_appels_avant THEN
+    RAISE EXCEPTION 'Catégorie ciblée : une fiche expirée sous le motif hors catégorie ne doit pas consommer le quota — %', v_res;
+  END IF;
+  INSERT INTO public.growth_brouillons (agent, canal, cible_type, cible_id, destinataire_nom, departement, corps, contexte, score, statut, idempotence_key, expire_le)
+  VALUES ('APPEL_ETABLISSEMENT', 'TELEPHONE', 'PROSPECT_ETABLISSEMENT', 'ZUTXT002', 'Recette Appel Sans catégorie', 'ZU', 'Recette',
+          '{"telephone":"01 00 00 30 02"}', 40, 'EXPIRE', 'appel:ZUTXT002:expire:recette', now() + interval '14 days');
+  v_res := private.fn_growth_agent_appels();
+  IF (v_res->>'fiches_de_la_semaine')::integer IS DISTINCT FROM v_appels_avant + 1 THEN
+    RAISE EXCEPTION 'Catégorie ciblée : témoin du quota — une fiche expirée sous un autre motif compte — %', v_res;
+  END IF;
+
+  -- 15.g Liste d'appels. Une seule place : à score égal elle va à la plus petite
+  -- empreinte (005), pas au premier par le nom (004) ; script inchangé.
+  UPDATE public.growth_config SET valeur = (v_appels_avant + 2)::text WHERE cle = 'agents_appels_quota_semaine';
+  UPDATE public.growth_config SET valeur = '500' WHERE cle = 'agents_appels_file_max';
+  v_res := private.fn_growth_agent_appels();
+  IF (v_res->>'places_de_la_semaine')::integer IS DISTINCT FROM 1
+     OR (v_res->>'fiches_appel')::integer IS DISTINCT FROM 1
+     OR (v_res->>'candidats_examines')::integer IS DISTINCT FROM 1
+     OR (v_res->>'exclus_categorie_sans_texte')::integer IS DISTINCT FROM 3
+     OR NOT EXISTS (SELECT 1 FROM public.growth_brouillons
+                    WHERE canal = 'TELEPHONE' AND cible_id = 'ZUTXT005' AND statut = 'BROUILLON'
+                      AND corps = private.fn_growth_script_appel('EHPAD'))
+     OR EXISTS (SELECT 1 FROM public.growth_brouillons WHERE canal = 'TELEPHONE' AND cible_id = 'ZUTXT004') THEN
+    RAISE EXCEPTION 'Catégorie ciblée : départage des fiches à score égal par empreinte du FINESS attendu — %', v_res;
+  END IF;
+  -- Toutes les places : les trois structures de la catégorie ciblée ont leur
+  -- fiche, aucune des trois autres. L'EHPAD 004 reçoit la sienne bien que la fiche
+  -- expirée de l'accueil de jour porte son numéro : jamais validée, elle l'a libéré.
+  UPDATE public.growth_config SET valeur = '200' WHERE cle = 'agents_appels_quota_semaine';
+  v_res := private.fn_growth_agent_appels();
+  IF (v_res->>'fiches_appel')::integer IS DISTINCT FROM 2
+     OR (v_res->>'numeros_deja_en_file')::integer IS DISTINCT FROM 0
+     OR (v_res->>'exclus_stop')::integer IS DISTINCT FROM 0
+     OR (v_res->>'exclus_categorie_sans_texte')::integer IS DISTINCT FROM 3
+     OR (SELECT count(*) FROM public.growth_brouillons
+         WHERE agent = 'APPEL_ETABLISSEMENT' AND statut = 'BROUILLON'
+           AND cible_id IN ('ZUTXT004', 'ZUTXT005', 'ZUTXT006')) IS DISTINCT FROM 3
+     OR (SELECT contexte->>'telephone' FROM public.growth_brouillons
+         WHERE agent = 'APPEL_ETABLISSEMENT' AND statut = 'BROUILLON' AND cible_id = 'ZUTXT004') IS DISTINCT FROM '01 00 00 30 04'
+     OR EXISTS (SELECT 1 FROM public.growth_brouillons
+                WHERE cible_id IN ('ZUTXT001', 'ZUTXT002', 'ZUTXT003') AND statut <> 'EXPIRE') THEN
+    RAISE EXCEPTION 'Catégorie ciblée : fiches attendues pour 004, 005 et 006 seulement, numéro libéré par la fiche expirée — %', v_res;
+  END IF;
+  UPDATE public.growth_config SET valeur = '0' WHERE cle = 'agents_appels_quota_semaine';
 
 END;
 $test$;

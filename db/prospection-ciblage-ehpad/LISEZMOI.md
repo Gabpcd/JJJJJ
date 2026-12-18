@@ -19,6 +19,8 @@ Migration `supabase/migrations/20261224090000_prospection_ciblage_ehpad.sql`. Se
 
 `avant/fn_growth_agent_prospection.sql` : la définition d'avant (corps de `20261218090000`, md5(prosrc)
 `6e0c5155fec9f01cbef081ccf77e729a`), à passer par une migration. Il s'exécute tel quel ; rien d'autre à remettre.
+Depuis `20261225090000`, cette fonction appelle le prédicat de ce lot-là : revenir d'abord sur lui
+(`db/prospection-fiches-appel-categorie/LISEZMOI.md`).
 
 ## Limites connues
 
@@ -26,7 +28,8 @@ Migration `supabase/migrations/20261224090000_prospection_ciblage_ehpad.sql`. Se
   libellé renommé par le ministère couperait les brouillons EHPAD (refus, pas d'envoi erroné) : le compteur
   `exclus_categorie_sans_texte` le montrerait.
 - L'écran d'administration n'affiche pas encore ce compteur.
-- La liste d'appels (`private.fn_growth_agent_appels`) garde son départage par nom ; son script ne nomme pas les EHPAD.
+- La liste d'appels suit la même règle de catégorie et le même départage depuis `20261225090000`
+  (`db/prospection-fiches-appel-categorie/LISEZMOI.md`) ; son script est inchangé.
 
 ## Preuves
 
