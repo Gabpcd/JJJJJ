@@ -138,6 +138,9 @@ jobs:
       - name: Écritures réservées aux fonctions serveur — migration, retour arrière et clients, sans base
         run: node --test tests/node/ecritures-directes-serveur.node.mjs
 
+      - name: Modifications réservées aux fonctions serveur — migration, retour arrière, clients et suites, sans base
+        run: node --test tests/node/modifications-directes-serveur.node.mjs
+
       - name: Gardes du témoin seed Connect sans réseau
         run: node --test tests/node/connect-test-fixture-rollback.node.mjs
 
@@ -203,6 +206,9 @@ jobs:
 
       - name: Adresses publiques de l'annuaire des établissements pour personnes âgées — tri sans adresse nominative, bloc de données, mention par origine, sans réseau
         run: node --test tests/node/prospection-adresses-publiques.node.mjs
+
+      - name: Prospection — zones, textes et relance unique (B9) — préflight, anciennes phrases retirées, commission sourcée, aucun envoi, sans réseau
+        run: node --test tests/node/prospection-zones-textes.node.mjs
 
       - name: Litiges auto-créés (B9, HARD STOP n°4) — textes de délai dérivés, corps LIVE et empreintes sans réseau
         run: node --test tests/node/litiges-auto-textes-delais.node.mjs
@@ -1220,6 +1226,28 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE ecritures_directes_banc'
           PGDATABASE=ecritures_directes_banc node --test tests/postgres/ecritures-directes-serveur.pg17.mjs
+      - name: Prospection — zones, textes, rotation et relance unique avant puis après 20261218090000 (base dédiée)
+        # Dump courant (la migration ne touche que des fonctions private, la configuration et les brouillons) et fonctions
+        # private relues dans les migrations antérieures. Avant : un établissement déjà proposé repasse en tête et le texte
+        # parle d'agence. Préflight refusé (corps inattendu), migration : zones, quota et file posés, brouillons à l'ancien
+        # texte expirés sans suppression ; zones, adresses fermées, opposés, contactés, clients, CRM, STOP exclus ; jamais
+        # proposés d'abord ; textes exacts ; relance unique à 7 jours ; aucun envoi ; rejeu refusé.
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE prospection_zones_banc'
+          PGDATABASE=prospection_zones_banc node --test tests/postgres/prospection-zones-textes.pg17.mjs
+      - name: Modifications réservées aux fonctions serveur — avant puis après la migration (base dédiée)
+        # Même dump épinglé que l'étape « Écritures réservées aux fonctions serveur » (DUMP_AVANT_MODIFICATIONS_DIRECTES,
+        # déjà récupéré). État de départ
+        # relu en production. Préflight refusé (droits, droit par colonne, fonction d'écriture ou verrou de ligne sans
+        # SECURITY DEFINER). Puis 20261219090000 et son rejeu : droits, droits par colonne et déclencheur attendus, règle
+        # appliquée ; candidature, proposition, invitations (propriétaire, membre habilité, administrateur de groupe ;
+        # membre sans l'habilitation refusé), upsert sans date, dates explicites des contextes exemptés (service_role,
+        # administration, fonction SECURITY DEFINER), réponse, scan, clôture, notation, paiement et audit par fonction
+        # serveur identiques avant et après ; retour arrière ; même preuve après 20261217230000 si elle est dans le
+        # dépôt ; aucun résidu.
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE modifications_directes_banc'
+          PGDATABASE=modifications_directes_banc node --test tests/postgres/modifications-directes-serveur.pg17.mjs
       - name: Alignement staging — résolution des alias du catalogue
         run: node --test tests/postgres/align-staging-catalogue.pg17.mjs
       - name: Factures — émission atomique et reprise email PostgreSQL 17 isolé

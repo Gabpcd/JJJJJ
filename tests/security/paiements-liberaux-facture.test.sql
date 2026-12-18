@@ -329,6 +329,7 @@ BEGIN
       IF NOT (v_rejeu ? 'error') OR (SELECT count(*) FROM public.paiements_soignant WHERE facture_honoraire_id=v_honoraire)<>1 THEN
         RAISE EXCEPTION 'Paiement F152 : double déclaration acceptée';
       END IF;
+      -- Compte connecté : modification d'un paiement refusée par le droit de table (fonctions serveur seulement).
       FOREACH v_colonne IN ARRAY ARRAY['montant_net','facture_honoraire_id','soignant_id','montant_du_reference','source_montant_du','stripe_transfer_id'] LOOP
         BEGIN
           EXECUTE format('UPDATE public.paiements_soignant SET %I=%s WHERE id=$1',v_colonne,
@@ -336,8 +337,26 @@ BEGIN
               WHEN 'facture_honoraire_id' THEN 'NULL' WHEN 'soignant_id' THEN quote_literal(v_etab)
               WHEN 'source_montant_du' THEN quote_literal('CLIENT') ELSE quote_literal('tr_F152faux') END) USING v_paiement;
           RAISE EXCEPTION 'Paiement F152 : mutation financière acceptée %',v_colonne;
+        EXCEPTION WHEN insufficient_privilege THEN NULL; END;
+      END LOOP;
+      -- Contexte qui a le droit (service) : montant, parties et facture restent immuables (déclencheur).
+      EXECUTE 'RESET ROLE';
+      PERFORM set_config('request.jwt.claim.sub','',true);
+      PERFORM set_config('request.jwt.claim.role','service_role',true);
+      PERFORM set_config('request.jwt.claims','{"role":"service_role"}',true);
+      FOREACH v_colonne IN ARRAY ARRAY['montant_net','facture_honoraire_id','soignant_id','montant_du_reference','source_montant_du','stripe_transfer_id'] LOOP
+        BEGIN
+          EXECUTE format('UPDATE public.paiements_soignant SET %I=%s WHERE id=$1',v_colonne,
+            CASE v_colonne WHEN 'montant_net' THEN '79' WHEN 'montant_du_reference' THEN '81'
+              WHEN 'facture_honoraire_id' THEN 'NULL' WHEN 'soignant_id' THEN quote_literal(v_etab)
+              WHEN 'source_montant_du' THEN quote_literal('CLIENT') ELSE quote_literal('tr_F152faux') END) USING v_paiement;
+          RAISE EXCEPTION 'Paiement F152 : mutation financière acceptée par service %',v_colonne;
         EXCEPTION WHEN check_violation THEN IF SQLERRM<>'PAIEMENT_FINANCIER_IMMUABLE' THEN RAISE; END IF; END;
       END LOOP;
+      PERFORM set_config('request.jwt.claim.sub',v_etab::text,true);
+      PERFORM set_config('request.jwt.claim.role','authenticated',true);
+      PERFORM set_config('request.jwt.claims',jsonb_build_object('sub',v_etab,'role','authenticated')::text,true);
+      EXECUTE 'SET LOCAL ROLE authenticated';
       v_resultat:=public.fn_modifier_reference_paiement(v_paiement,'TEST152B');
       IF v_resultat->'success' IS DISTINCT FROM 'true'::jsonb THEN
         RAISE EXCEPTION 'Paiement F152 : modification canonique de référence cassée'; END IF;
