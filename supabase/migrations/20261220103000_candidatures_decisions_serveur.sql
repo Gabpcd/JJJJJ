@@ -11,9 +11,16 @@
 --    (private.candidature_transition_context) pour les lignes qu'elles modifient, dans leur transaction ; à la
 --    validation d'une acceptation urgente, le refus des autres candidatures ne modifie que les lignes de ce contexte ;
 --    fn_protect_candidature_statut admet EN_ATTENTE / EN_ATTENTE_VALIDATION_ETAB → ACCEPTEE dans ce contexte.
--- 3. Liste fermée des fonctions qui modifient les candidatures, vérifiée au préflight. Post-condition : celles qu'un
+-- 3. Valider ou refuser une acceptation urgente (fn_etab_valider_acceptation_urgence) exige la même habilitation que
+--    fn_traiter_candidature : fn_a_permission_etablissement('candidatures', établissement de la mission), administration
+--    comprise ; sinon réponse « Non autorisé », rien n'est écrit.
+-- 4. Liste fermée des fonctions qui modifient les candidatures, vérifiée au préflight. Post-condition : celles qu'un
 --    compte connecté exécute posent le contexte de transition, sauf l'annulation par le soignant et la suppression de
 --    son compte, qui portent sur ses propres candidatures.
+-- 5. Post-condition : toute fonction exécutable par un compte connecté qui pose le contexte de transition contrôle
+--    elle-même l'habilitation de l'appelant avant de le poser : fn_a_permission_etablissement('candidatures', ...)
+--    côté établissement. Liste fermée des autres : fn_repondre_proposition (le soignant répond à sa propre
+--    proposition, soignant_id = auth.uid()) et private.fn_retirer_missions_revue_store (tâche système).
 -- Aucune fonction créée, aucun droit modifié.
 --
 -- Définitions de départ : production relue le 18/12/2026 (catalogue, lecture seule) pour fn_traiter_candidature ;
@@ -34,6 +41,9 @@ BEGIN
      OR pg_catalog.to_regclass('private.candidature_transition_context') IS NULL THEN
     RAISE EXCEPTION 'CANDIDATURES_DECISIONS_PREFLIGHT : inventaire ou contexte de transition absent';
   END IF;
+  IF pg_catalog.to_regprocedure('public.fn_a_permission_etablissement(text,uuid)') IS NULL THEN
+    RAISE EXCEPTION 'CANDIDATURES_DECISIONS_PREFLIGHT : fn_a_permission_etablissement absente';
+  END IF;
   IF pg_catalog.has_table_privilege('authenticated', 'private.candidature_transition_context', 'INSERT, UPDATE, DELETE')
      OR pg_catalog.has_table_privilege('anon', 'private.candidature_transition_context', 'INSERT, UPDATE, DELETE') THEN
     RAISE EXCEPTION 'CANDIDATURES_DECISIONS_PREFLIGHT : contexte de transition modifiable par un compte';
@@ -50,7 +60,7 @@ BEGIN
     ('public.fn_protect_candidature_statut()', 'fn_protect_candidature_statut()',
      'd47217ee145d5fc132b3beb6532f7659', '64546018e75e1b6ae64c65454a5b1b11', 'SERVICE_ONLY_REVOQUE', false),
     ('public.fn_etab_valider_acceptation_urgence(uuid,text,text)', 'fn_etab_valider_acceptation_urgence(uuid,text,text)',
-     '4be35cf65450a3eec4dc75276c226590', '917a6ccc56f0e3eea09576720190af55', 'MIXTE_TENANT_ADMIN', true),
+     '4be35cf65450a3eec4dc75276c226590', '08869826ff23f910d2da1ef0b599e5a6', 'MIXTE_TENANT_ADMIN', true),
     ('public.fn_traiter_candidature(uuid,text,text)', 'fn_traiter_candidature(uuid,text,text)',
      '0d03cbf0615cc9953013cff666b4b107', '967d62cc360f8a4288c8242b89f8fb1b', 'RPC_UTILISATEUR_AUTH_INTERNE', true)
   ) AS t(signature, inventaire, depart, apres, categorie, authenticated) LOOP
@@ -396,8 +406,10 @@ BEGIN
     RETURN jsonb_build_object('success', false, 'error', 'Candidature introuvable');
   END IF;
 
-  IF NOT est_admin() AND v_cand.etablissement_id <> v_etab_id THEN
-    RETURN jsonb_build_object('success', false, 'error', 'Cette candidature n''appartient pas à votre étab');
+  -- Même habilitation que fn_traiter_candidature : permission candidatures sur l'établissement de la mission
+  -- (administration comprise).
+  IF public.fn_a_permission_etablissement('candidatures', v_cand.etablissement_id) IS NOT TRUE THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Non autorisé');
   END IF;
 
   IF v_cand.statut <> 'EN_ATTENTE_VALIDATION_ETAB' THEN
@@ -533,7 +545,7 @@ DECLARE
 BEGIN
   FOR r IN SELECT * FROM (VALUES
     ('public.fn_protect_candidature_statut()', 'fn_protect_candidature_statut()', '64546018e75e1b6ae64c65454a5b1b11', false),
-    ('public.fn_etab_valider_acceptation_urgence(uuid,text,text)', 'fn_etab_valider_acceptation_urgence(uuid,text,text)', '917a6ccc56f0e3eea09576720190af55', true),
+    ('public.fn_etab_valider_acceptation_urgence(uuid,text,text)', 'fn_etab_valider_acceptation_urgence(uuid,text,text)', '08869826ff23f910d2da1ef0b599e5a6', true),
     ('public.fn_traiter_candidature(uuid,text,text)', 'fn_traiter_candidature(uuid,text,text)', '967d62cc360f8a4288c8242b89f8fb1b', true)
   ) AS t(signature, inventaire, apres, authenticated) LOOP
     SELECT pg_catalog.md5(p.prosrc), p.prosecdef, pg_catalog.pg_get_userbyid(p.proowner)
@@ -565,6 +577,29 @@ BEGIN
        AND n.nspname || '.' || p.proname NOT IN ('public.fn_annuler_candidature_soignant', 'public.fn_supprimer_mon_compte')
   LOOP
     RAISE EXCEPTION 'CANDIDATURES_DECISIONS_POSTCONDITION : % modifie les candidatures sans contexte de transition', r.nom;
+  END LOOP;
+  -- Fonctions exécutables par un compte connecté qui posent le contexte de transition : chacune contrôle elle-même,
+  -- avant de le poser, l'habilitation de l'appelant. Côté établissement : fn_a_permission_etablissement('candidatures',
+  -- ...). Liste fermée des autres, avec leur contrôle :
+  --   public.fn_repondre_proposition : le soignant répond à sa propre proposition (soignant_id = auth.uid()) ;
+  --   private.fn_retirer_missions_revue_store : tâche système (schéma private, non exposé aux comptes).
+  FOR r IN
+    SELECT n.nspname || '.' || p.proname AS nom, p.prosrc AS corps,
+           pg_catalog.regexp_instr(p.prosrc, 'insert\s+into\s+private\.candidature_transition_context', 1, 1, 0, 'i') AS contexte
+      FROM pg_catalog.pg_proc p
+      JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+     WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') AND n.nspname !~ '^pg_'
+       AND p.prosrc ~* 'insert\s+into\s+private\.candidature_transition_context'
+       AND pg_catalog.has_function_privilege('authenticated', p.oid, 'EXECUTE')
+       AND n.nspname || '.' || p.proname <> 'private.fn_retirer_missions_revue_store'
+  LOOP
+    IF r.nom = 'public.fn_repondre_proposition' THEN
+      IF NOT (pg_catalog.regexp_instr(r.corps, 'soignant_id\s+IS\s+DISTINCT\s+FROM\s+auth\.uid\(\)') BETWEEN 1 AND r.contexte) THEN
+        RAISE EXCEPTION 'CANDIDATURES_DECISIONS_POSTCONDITION : % pose le contexte de transition sans contrôler le soignant appelant', r.nom;
+      END IF;
+    ELSIF NOT (pg_catalog.regexp_instr(r.corps, 'fn_a_permission_etablissement\(\s*''candidatures''') BETWEEN 1 AND r.contexte) THEN
+      RAISE EXCEPTION 'CANDIDATURES_DECISIONS_POSTCONDITION : % pose le contexte de transition sans contrôler l''habilitation candidatures', r.nom;
+    END IF;
   END LOOP;
 END
 $candidatures_decisions_postcondition$;
