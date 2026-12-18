@@ -480,6 +480,9 @@ export default function AdminRevuesManuelles() {
                           disabled={actionEnCours}
                         />
                         <p className="text-xs text-muted-foreground">10 à 1 000 caractères · journalisé avec le snapshot contrôlé</p>
+                        {revue.service_en_echec === 'VERIFY_FINESS_RECOUPEMENT' && (
+                          <p className="text-xs text-muted-foreground">En cas de rejet, ce motif sera montré tel quel à l’établissement sur sa page d’activation.</p>
+                        )}
                       </div>
                       <div className="flex flex-col gap-2 sm:flex-row">
                         <BoutonY2K

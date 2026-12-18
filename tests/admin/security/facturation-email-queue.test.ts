@@ -10,6 +10,7 @@ import { resolveOperationalTestAccount, resolveOperationalTestSource } from '../
 import { resolveFacturationEmailSource } from '../../../supabase/functions/_shared/facturation-email-source';
 import { admitStagingInvoiceEmail } from '../../../supabase/functions/_shared/invoice-email-staging-test';
 import * as renduServeur from '../../../supabase/functions/send-email/rendu-serveur';
+import * as activationEtablissement from '../../../supabase/functions/send-email/activation-etablissement';
 
 const corps = { type: 'FACTURE_EMISE', destinataire_id: 'etab', data: { numero: 'F-1' } };
 const cle = 'facture-emise-commission:facture:etab';
@@ -200,6 +201,7 @@ function simulationEnvoi(sourceCanonique?: SourceCanonique) {
     // d'utilisateur (admin-auth) reste simulé.
     '../_shared/cles-supabase.ts': chargerClesSupabase((nom: string) => env[nom]),
     './rendu-serveur.ts': renduServeur,
+    './activation-etablissement.ts': activationEtablissement,
     '../_shared/appel-service.ts': chargerAppelService({ env: (nom: string) => env[nom],
       adminAuth: { verifyAdminOrServiceRole: async () => ({ ok: true }), verifyUserOrServiceRole: async () => ({ ok: true }) } }),
     '../_shared/commission-email.ts': commissionEmail,

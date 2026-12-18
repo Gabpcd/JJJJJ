@@ -7,10 +7,11 @@
  * `src/pages/RecruterSoignants.tsx` ; les gardes qui relisaient ce fichier relisent aussi celui-ci.
  */
 import type { QuestionSEO } from './types';
+import { PHRASE_COMMISSION } from './tarifs';
 
 export const FAQ_RECRUTER_SOIGNANTS: QuestionSEO[] = [
   { q: "Jolene Santé est-elle une agence d'intérim ?", r: "Non. Jolene Santé est une plateforme de mise en relation directe : vous publiez votre besoin, des soignants vérifiés candidatent, et vous contractualisez directement avec eux. Pas de marge d'agence." },
-  { q: "Combien coûte le service ?", r: "15 % HT de commission sur le montant de la mission, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais d'entrée. Vous ne payez que lorsque vous recrutez." },
+  { q: "Combien coûte le service ?", r: `${PHRASE_COMMISSION}. Vous ne payez que lorsque vous recrutez.` },
   { q: "Comment les soignants sont-ils vérifiés ?", r: "L'identité et les qualifications professionnelles sont contrôlées pour tous les soignants, notamment via le RPPS lorsqu'il existe. Les justificatifs propres au libéral, comme la RCP, ne sont demandés que pour les missions libérales." },
   { q: "Quels types de contrats sont possibles ?", r: "Selon la mission : CDD, y compris CDD court, ou exercice libéral lorsqu'il est explicitement proposé. Les contrats sont générés automatiquement et les démarches administratives facilitées." },
   { q: "Quelles professions puis-je recruter ?", r: "Infirmiers (IDE), aides-soignants (AS et AES), kinésithérapeutes, pharmaciens, préparateurs en pharmacie, sages-femmes et d'autres professions de santé." },

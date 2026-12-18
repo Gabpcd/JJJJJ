@@ -1,6 +1,6 @@
 import { supabase } from "@/integrations/supabase/client";
 import { extraireErreurEdgeFn } from "@/lib/erreurs";
-import { getAttribution } from "@/lib/attribution";
+import { attributionInscription, attributionPourMetadonnees } from "@/lib/attribution";
 import { reinitialiserCacheRole } from "@/hooks/useRole";
 import { urlCallbackPublique } from "@/lib/nativeLinks";
 import { brouillonEnregistre, oublierSaisie } from "@/lib/saisieInscriptionEnCours";
@@ -72,7 +72,7 @@ export async function creerCompteRapide(
         password: input.password,
         options: {
           ...options,
-          data: { inscription_progressive: intention },
+          data: { inscription_progressive: intention, attribution: attributionPourMetadonnees() },
           emailRedirectTo: urlCallbackPublique("/inscription/confirmer"),
         },
       });
@@ -215,7 +215,7 @@ export async function finaliserProfil(
       body: {
         ...body,
         navigateur: navigator.userAgent,
-        attribution: getAttribution(),
+        attribution: attributionInscription(session.user.user_metadata),
       },
     },
   );

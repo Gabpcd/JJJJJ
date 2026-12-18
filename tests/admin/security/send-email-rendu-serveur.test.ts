@@ -11,6 +11,7 @@
 // écran publié aboutit au même e-mail qu'avant.
 import * as commissionEmail from '../../../supabase/functions/_shared/commission-email';
 import * as renduServeur from '../../../supabase/functions/send-email/rendu-serveur';
+import * as activationEtablissement from '../../../supabase/functions/send-email/activation-etablissement';
 import { formatParis } from '../../../src/lib/date-heure-paris';
 import { readFileSync } from 'node:fs';
 import { webcrypto } from 'node:crypto';
@@ -108,7 +109,7 @@ function base(options: { paiementIlYa?: number } = {}): Base {
 
 function banc(options: { paiementIlYa?: number; panne?: string } = {}) {
   const tables = base(options);
-  const etat = { envois: [] as Array<{ to: string[]; subject: string; html: string }>, journal: [] as Ligne[], rpc: [] as Array<[string, Ligne]> };
+  const etat = { envois: [] as Array<{ to: string[]; subject: string; html: string }>, journal: [] as Ligne[], audit: [] as Ligne[], rpc: [] as Array<[string, Ligne]> };
   const env: Record<string, string> = {
     SUPABASE_URL: 'https://example.invalid',
     SUPABASE_SERVICE_ROLE_KEY: SECRET_ENV,
@@ -154,7 +155,11 @@ function banc(options: { paiementIlYa?: number; panne?: string } = {}) {
       maybeSingle: async () => table === options.panne ? panne : ({ data: lignes()[0] ?? null, error: null }),
       single: async () => table === options.panne ? panne : ({ data: lignes()[0] ?? null, error: null }),
       then: (ok: (v: unknown) => unknown, ko: (e: unknown) => unknown) => Promise.resolve().then(resultat).then(ok, ko),
-      insert: async (l: Ligne) => { if (table === 'emails_envoyes') etat.journal.push(l); return { error: null }; },
+      insert: async (l: Ligne) => {
+        if (table === 'emails_envoyes') etat.journal.push(l);
+        if (table === 'journaux_audit') etat.audit.push(l);
+        return { error: null };
+      },
       upsert: async (l: Ligne) => { if (table === 'emails_envoyes') etat.journal.push(l); return { error: null }; },
       update: () => q,
     };
@@ -199,6 +204,7 @@ function banc(options: { paiementIlYa?: number; panne?: string } = {}) {
     },
     '../_shared/cles-supabase.ts': chargerClesSupabase((nom: string) => env[nom]),
     './rendu-serveur.ts': renduServeur,
+    './activation-etablissement.ts': activationEtablissement,
   };
 
   let handler!: (req: Request) => Promise<Response>;
@@ -709,5 +715,76 @@ describe('send-email : identifiants transmis par le front, contrôle précis', (
     const r = await b.appeler('MISSION_TERMINEE', jeton(SOIGNANT), SOIGNANT, { ...PUBLIEES.MISSION_TERMINEE.data, mission_id: M_ASSIGNEE });
     expect(r.status).toBe(503);
     expect(b.etat.envois).toEqual([]);
+  });
+});
+
+// ── E-mails de l'activation d'un établissement (activation-etablissement.ts) ──
+describe('send-email : activation d’un établissement — brouillon établi par le serveur, adresse d’un membre', () => {
+  const PHRASE = 'Vous pouvez déjà préparer votre mission : elle reste en brouillon jusqu’à la fin de l’activation.';
+
+  it('bienvenue : la phrase du brouillon seulement si le serveur trouve la ligne parcours_inscription ETABLISSEMENT', async () => {
+    const avec = banc();
+    avec.tables.parcours_inscription = [{ user_id: ETAB, type_compte: 'ETABLISSEMENT' }];
+    const r1 = await avec.appeler('BIENVENUE_ETABLISSEMENT', SERVICE, ETAB, { nom_etablissement: 'Résidence du banc' });
+    expect(r1.status).toBe(200);
+    expect(avec.etat.envois).toHaveLength(1);
+    expect(avec.etat.envois[0].html).toContain(PHRASE);
+
+    const sans = banc();
+    sans.tables.parcours_inscription = [{ user_id: ETAB, type_compte: 'SOIGNANT' }];
+    // Une valeur fournie par l'appelant ne suffit jamais : le serveur l'écrase.
+    const r2 = await sans.appeler('BIENVENUE_ETABLISSEMENT', SERVICE, ETAB,
+      { nom_etablissement: 'Résidence du banc', brouillon_mission_serveur: true });
+    expect(r2.status).toBe(200);
+    expect(sans.etat.envois).toHaveLength(1);
+    expect(sans.etat.envois[0].html).not.toContain('brouillon');
+    // Le reste du message est inchangé.
+    expect(sans.etat.envois[0].html.replace(/\s+/g, ' '))
+      .toBe(avec.etat.envois[0].html.replace(`<p style="color:#334155;">${PHRASE}</p>`, '').replace(/\s+/g, ' '));
+
+    const panne = banc({ panne: 'parcours_inscription' });
+    await panne.appeler('BIENVENUE_ETABLISSEMENT', SERVICE, ETAB, { nom_etablissement: 'Résidence du banc' });
+    expect(panne.etat.envois[0].html).not.toContain('brouillon');
+  });
+
+  it('décision : adresse d’un membre introuvable (erreur d’auth.admin) → refus explicite journalisé, aucun envoi', async () => {
+    const b = banc();
+    b.tables.etablissements[0].statut_verification = 'VERIFIE';
+    b.tables.membres_etablissement.push({ user_id: MEMBRE, etablissement_id: ETAB, role: 'PROPRIETAIRE', actif: true });
+    b.client.auth.admin.getUserById = async () => ({ data: { user: null }, error: { message: 'clé refusée (simulation)' } });
+    const r = await b.appeler('ETABLISSEMENT_VERIFIE', SERVICE, MEMBRE, { etablissement_id: ETAB });
+    expect(r.status).toBe(422);
+    expect(r.corps.code).toBe('ADRESSE_MEMBRE_INTROUVABLE');
+    expect(b.etat.envois).toEqual([]);
+    expect(b.etat.audit).toEqual([expect.objectContaining({
+      action: 'NOTIFICATION_SKIPPED', id_ressource: MEMBRE,
+      details: { type: 'ETABLISSEMENT_VERIFIE', canal: 'EMAIL', raison: 'adresse_membre_introuvable', cause: 'auth_admin_erreur' },
+    })]);
+
+    // Contre-épreuve : adresse trouvée, l'e-mail part au membre.
+    const ok = banc();
+    ok.tables.etablissements[0].statut_verification = 'VERIFIE';
+    ok.tables.membres_etablissement.push({ user_id: MEMBRE, etablissement_id: ETAB, role: 'PROPRIETAIRE', actif: true });
+    const r2 = await ok.appeler('ETABLISSEMENT_VERIFIE', SERVICE, MEMBRE, { etablissement_id: ETAB });
+    expect(r2.status).toBe(200);
+    expect(ok.etat.envois).toHaveLength(1);
+    expect(ok.etat.envois[0].to).toEqual(['admin@example.invalid']);
+  });
+
+  it('autres types : adresse introuvable → 404 « Destinataire introuvable » inchangé, sans audit ni code', async () => {
+    const b = banc();
+    b.client.auth.admin.getUserById = async () => ({ data: { user: null }, error: { message: 'clé refusée (simulation)' } });
+    // Appel de service vers un identifiant sans ligne soignant ni établissement : chemin commun à tous les types.
+    for (const type of ['BIENVENUE_ETABLISSEMENT', 'BIENVENUE_SOIGNANT']) {
+      const r = await b.appeler(type, SERVICE, MEMBRE, { nom_etablissement: 'Résidence du banc', prenom: 'Camille' });
+      expect(r.status).toBe(404);
+      expect(r.corps).toEqual({ error: 'Destinataire introuvable' });
+    }
+    // Exception levée par auth.admin : même réponse.
+    b.client.auth.admin.getUserById = async () => { throw new Error('panne simulée'); };
+    const r = await b.appeler('BIENVENUE_ETABLISSEMENT', SERVICE, MEMBRE, { nom_etablissement: 'Résidence du banc' });
+    expect(r.status).toBe(404);
+    expect(b.etat.envois).toEqual([]);
+    expect(b.etat.audit.filter(l => l.details?.raison === 'adresse_membre_introuvable')).toEqual([]);
   });
 });

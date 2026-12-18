@@ -159,6 +159,23 @@ Deno.serve(async (req) => {
       for (const envoi of (aTraiter as any[]) || []) {
         if (budget && !budget.peutCommencer()) break;
         try {
+          // 0. Pas de J0 pour un établissement : le modèle SERIE_ETAB_J0 est retiré (BIENVENUE_ETABLISSEMENT en tient
+          // lieu, envoyé à l'inscription ; fn_planifier_serie_onboarding ne planifie plus de J0). Une ligne J0
+          // résiduelle est écartée explicitement, jamais envoyée vers un type inconnu de send-email.
+          if (envoi.serie !== 'SOIGNANT_ONBOARDING' && envoi.etape === 'J0') {
+            await sb.from('serie_email_envois').update({
+              statut: 'SKIPPED', skip_raison: 'J0_ETABLISSEMENT_RETIRE',
+            }).eq('id', envoi.id);
+            await sb.from('journaux_audit').insert({
+              acteur_id: null, type_acteur: 'SYSTEME',
+              action: 'SERIE_EMAIL_SKIPPED', type_ressource: 'serie_email_envois',
+              id_ressource: envoi.id,
+              details: { serie: envoi.serie, etape: envoi.etape, raison: 'J0_ETABLISSEMENT_RETIRE' },
+            });
+            serieSkipped++;
+            continue;
+          }
+
           // 1. Vérifier conditions de skip métier
           const { data: skipCheck } = await sb.rpc('fn_verifier_skip_serie_onboarding', { p_envoi_id: envoi.id });
           if (skipCheck && (skipCheck as any).skip === true) {

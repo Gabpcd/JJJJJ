@@ -46,6 +46,7 @@ export interface GuideSEO {
 }
 
 const FICHE_CUMUL_PUBLIC: SourceSEO = { href: 'https://www.service-public.gouv.fr/particuliers/vosdroits/F1648', label: 'Service-Public.fr : un agent public peut-il cumuler son emploi avec une activité privée ?' };
+const ANNUAIRE_SANTE: SourceSEO = { href: 'https://annuaire.esante.gouv.fr/', label: 'Annuaire Santé (esante.gouv.fr) : recherche d’un professionnel de santé' };
 const FICHE_CUMUL_PRIVE: SourceSEO = { href: 'https://www.service-public.gouv.fr/particuliers/vosdroits/F1945', label: 'Service-Public.fr : à quelles conditions un salarié peut-il cumuler plusieurs emplois ?' };
 
 export const GUIDES_SEO: GuideSEO[] = [
@@ -611,6 +612,213 @@ export const GUIDES_SEO: GuideSEO[] = [
       { href: '/guides/absence-derniere-minute-remplacer-soignant', label: 'Absence de dernière minute : remplacer un soignant' },
       { href: '/guides/rediger-annonce-remplacement-soignant', label: 'Annonce de remplacement : les informations à donner' },
       { href: '/barometre-recrutement-soignants-2026', label: 'Baromètre 2026 par département' },
+    ],
+  },
+  {
+    slug: 'verifier-documents-soignant-remplacant',
+    public: 'etablissement',
+    titre: 'Remplaçant : les documents à vérifier avant son arrivée',
+    title: 'Documents à vérifier avant d’accueillir un remplaçant | Jolene',
+    description: 'Identité, diplôme, numéro RPPS, assurance pour une mission libérale : ce qu’un établissement contrôle avant d’accueillir un soignant remplaçant, et où le vérifier.',
+    publie: '2026-12-17',
+    maj: '2026-12-17',
+    resume: [
+      'Avant qu’un soignant remplaçant prenne son poste, l’établissement s’assure de l’identité de la personne qu’il accueille et de ce que ses qualifications correspondent au poste.',
+      'Ce guide liste les pièces à rassembler, la manière de les contrôler et ce qu’il reste à vérifier le jour de l’arrivée. Il ne remplace pas les règles propres à chaque profession : en cas de doute, reportez-vous aux sources officielles citées.',
+    ],
+    sections: [
+      {
+        titre: 'Les pièces à rassembler',
+        liste: [
+          'Une pièce d’identité en cours de validité.',
+          'Le diplôme correspondant à la profession du poste.',
+          'Le numéro RPPS, pour les professions qui en disposent.',
+          'Pour une mission proposée en libéral, l’attestation d’assurance de responsabilité civile professionnelle.',
+        ],
+      },
+      {
+        titre: 'Contrôler le numéro RPPS',
+        paragraphes: [
+          'Le répertoire partagé des professionnels de santé (RPPS) se consulte dans l’Annuaire Santé, en ligne et sans compte. On y retrouve un professionnel par son nom ou par son numéro.',
+        ],
+        liste: [
+          'Vérifiez que le nom et le prénom sont ceux de la pièce d’identité.',
+          'Vérifiez que la profession affichée est celle du poste.',
+          'Notez la date de votre consultation dans le dossier de la mission.',
+        ],
+        sources: [ANNUAIRE_SANTE],
+      },
+      {
+        titre: 'Le diplôme et le poste',
+        paragraphes: [
+          'Un diplôme ne dit pas tout de l’expérience. Pour un poste particulier, demandez aussi où le soignant a déjà exercé : unité de vie protégée, réanimation, soins à domicile, service de nuit.',
+          'Si un document vous semble illisible ou incomplet, demandez-en une autre copie avant de confirmer la mission plutôt que le jour même.',
+        ],
+      },
+      {
+        titre: 'Le jour de l’arrivée',
+        liste: [
+          'Vérifiez que la personne qui se présente est celle du contrat, pièce d’identité à l’appui.',
+          'Assurez-vous que le contrat de la mission est signé avant la prise de poste.',
+          'Remettez les accès seulement après ces vérifications.',
+        ],
+      },
+      {
+        titre: 'Ranger les pièces',
+        paragraphes: ['Classez les pièces avec le contrat de la mission et limitez leur accès aux personnes qui en ont besoin. Ne demandez que ce qui sert au poste et au contrat.'],
+      },
+      {
+        titre: 'Sur Jolene : ce qui est déjà vérifié',
+        paragraphes: [
+          'Le numéro RPPS, lorsqu’il existe, est rapproché de l’Annuaire Santé officiel. Les pièces requises selon la profession et le contrat sont ensuite contrôlées automatiquement ou, pour les situations réglementaires sensibles, en revue humaine. L’assurance de responsabilité civile professionnelle est demandée pour les missions libérales.',
+          'Le contrôle d’identité à l’arrivée reste celui de l’établissement.',
+        ],
+      },
+    ],
+    faq: [
+      { q: 'Où vérifier le numéro RPPS d’un soignant ?', r: 'Dans l’Annuaire Santé, consultable en ligne : on y retrouve un professionnel de santé par son nom ou par son numéro RPPS.' },
+      { q: 'Les pièces des soignants sont-elles vérifiées sur Jolene ?', r: 'Oui. Le numéro RPPS, lorsqu’il existe, est rapproché de l’Annuaire Santé officiel, puis les pièces requises selon la profession et le contrat sont contrôlées.' },
+      { q: 'Que vérifier le jour de l’arrivée du remplaçant ?', r: 'Que la personne qui se présente est celle du contrat, pièce d’identité à l’appui, et que le contrat de la mission est signé.' },
+    ],
+    liens: [
+      { href: '/recruter-soignants', label: 'Recruter des soignants' },
+      { href: '/guides/accueillir-soignant-remplacant', label: 'Accueillir un soignant remplaçant : la check-list' },
+      { href: '/recruter-soignants/infirmier', label: 'Recruter un infirmier pour un remplacement' },
+      { href: '/recruter-soignants/aide-soignant', label: 'Recruter un aide-soignant pour un remplacement' },
+    ],
+  },
+  {
+    slug: 'renfort-week-end-soignants',
+    public: 'etablissement',
+    titre: 'Couvrir les week-ends : organiser les renforts soignants',
+    title: 'Week-ends : organiser les renforts soignants | Jolene',
+    description: 'Repérer les week-ends fragiles, publier les besoins tôt, préparer l’accueil quand l’encadrement est réduit : une méthode pour couvrir les samedis et dimanches.',
+    publie: '2026-12-17',
+    maj: '2026-12-17',
+    resume: [
+      'Un samedi sans infirmier, un dimanche avec un aide-soignant de moins : un week-end se prépare la semaine précédente, pas le vendredi soir.',
+      'Ce guide propose une méthode pour repérer les week-ends à risque, publier les besoins tôt et accueillir un renfort quand l’encadrement habituel n’est pas là.',
+    ],
+    sections: [
+      {
+        titre: 'Repérer les week-ends fragiles',
+        liste: [
+          'Rapprochez le planning de chaque week-end de l’effectif que vous vous êtes fixé par poste et par profession.',
+          'Signalez les week-ends prolongés par un jour férié ou un pont.',
+          'Repérez les postes isolés : la nuit, ou un seul infirmier pour l’établissement.',
+          'Tenez compte des absences déjà connues : congés, formations, récupérations.',
+        ],
+      },
+      {
+        titre: 'Publier les besoins tôt',
+        liste: [
+          'Publiez les postes du week-end dès que le planning est arrêté, sans attendre le jeudi.',
+          'Donnez pour chaque poste les horaires réels, le taux horaire et le service.',
+          'Quand un même soignant peut couvrir le samedi et le dimanche, proposez les deux jours ensemble : il connaîtra le service le deuxième jour.',
+        ],
+      },
+      {
+        titre: 'Préparer l’accueil sans l’encadrement habituel',
+        paragraphes: ['Si le cadre de santé n’est pas présent le week-end, l’accueil doit pouvoir se faire sans lui :'],
+        liste: [
+          'un référent nommé pour le samedi et pour le dimanche ;',
+          'des accès préparés dès le vendredi : badge, vestiaire, identifiants du logiciel de soins ;',
+          'une fiche de poste à jour, affichée ou remise à l’arrivée ;',
+          'le numéro du cadre d’astreinte et la conduite à tenir en cas d’urgence.',
+        ],
+      },
+      {
+        titre: 'Fidéliser les renforts du week-end',
+        liste: [
+          'Proposez en premier les week-ends suivants aux soignants qui connaissent déjà le service.',
+          'Notez leurs disponibilités habituelles : un samedi par mois, les dimanches seulement, les nuits.',
+          'Dites-leur ce qui s’est bien passé et ce qui peut être amélioré.',
+        ],
+      },
+      {
+        titre: 'Le lundi : faire le point',
+        liste: [
+          'Vérifiez et validez les heures réalisées.',
+          'Notez les postes restés découverts et la raison.',
+          'Reportez ce relevé sur la préparation des week-ends suivants.',
+        ],
+      },
+    ],
+    faq: [
+      { q: 'Peut-on publier une mission pour un seul samedi ?', r: 'Oui. Vous renseignez la date et les horaires réels du poste ; la mission peut ne porter que sur cette journée.' },
+      { q: 'Le soignant voit-il les horaires et le taux avant de postuler ?', r: 'Oui. Chaque annonce affiche les horaires, le type de contrat et le taux horaire avant la candidature.' },
+      { q: 'Faut-il un abonnement pour publier quelques week-ends ?', r: 'Non. Il n’y a ni abonnement ni engagement : vous publiez un besoin uniquement lorsque vous en avez un.' },
+    ],
+    liens: [
+      { href: '/recruter-soignants', label: 'Recruter des soignants' },
+      { href: '/recruter-soignants/infirmier', label: 'Recruter un infirmier pour un remplacement' },
+      { href: '/guides/anticiper-remplacements-conges', label: 'Congés d’été et fêtes : anticiper les remplacements' },
+      { href: '/guides/constituer-vivier-remplacants', label: 'Constituer un vivier de remplaçants' },
+    ],
+  },
+  {
+    slug: 'constituer-vivier-remplacants',
+    public: 'etablissement',
+    titre: 'Constituer un vivier de remplaçants pour votre établissement',
+    title: 'Constituer un vivier de soignants remplaçants | Jolene',
+    description: 'Recenser les soignants qui connaissent vos services, garder le contact, leur proposer vos besoins en premier : pour ne pas repartir de zéro à chaque absence.',
+    publie: '2026-12-17',
+    maj: '2026-12-17',
+    resume: [
+      'Un vivier de remplaçants est la liste des soignants que vous pouvez appeler quand un poste se libère, parce qu’ils connaissent déjà l’établissement ou parce qu’une première mission s’est bien passée.',
+      'Ce guide explique comment le constituer, le tenir à jour et l’élargir, pour ne pas repartir de zéro à chaque absence.',
+    ],
+    sections: [
+      {
+        titre: 'Partir de ceux qui vous connaissent',
+        liste: [
+          'Les soignants qui ont quitté l’établissement en bons termes et souhaitent revenir ponctuellement.',
+          'Les anciens stagiaires, une fois diplômés.',
+          'Les remplaçants avec qui une mission s’est bien passée.',
+        ],
+      },
+      {
+        titre: 'Tenir une liste utile',
+        paragraphes: ['Pour chaque personne, notez seulement ce qui sert à lui proposer un poste :'],
+        liste: [
+          'la profession et les services qu’elle connaît ;',
+          'les postes qu’elle accepte : jour, nuit, week-end ;',
+          'ses disponibilités habituelles ;',
+          'la date de sa dernière mission ;',
+          'comment la joindre, avec son accord pour être recontactée.',
+        ],
+      },
+      {
+        titre: 'Garder le contact',
+        liste: [
+          'Prévenez les soignants du vivier des périodes à venir : été, fêtes de fin d’année, ponts.',
+          'Proposez-leur vos besoins en premier.',
+          'Après chaque mission, dites ce qui s’est bien passé.',
+        ],
+      },
+      {
+        titre: 'Élargir le vivier',
+        liste: [
+          'Publiez vos besoins sur une plateforme de mise en relation, comme Jolene, pour toucher des soignants que vous ne connaissez pas encore.',
+          'Faites connaître vos besoins aux instituts de formation de votre secteur, qui accompagnent les jeunes diplômés.',
+          'Ajoutez à la liste chaque remplaçant dont la mission s’est bien passée.',
+        ],
+      },
+      {
+        titre: 'Faire vivre la liste',
+        paragraphes: ['Relisez la liste avant chaque période de congés. Retirez les personnes qui ne souhaitent plus être contactées et mettez à jour les disponibilités.'],
+      },
+    ],
+    faq: [
+      { q: 'Comment toucher des soignants que l’on ne connaît pas encore ?', r: 'En publiant le besoin sur une plateforme de mise en relation, comme Jolene : les soignants vérifiés postulent aux missions qui leur conviennent.' },
+      { q: 'Les remplaçants trouvés sur Jolene sont-ils vérifiés ?', r: 'L’identité et les qualifications professionnelles sont contrôlées pour tous les soignants, notamment via le RPPS lorsqu’il existe.' },
+      { q: 'Faut-il s’engager sur un volume de missions ?', r: 'Non. Il n’y a ni abonnement ni engagement : vous publiez un besoin uniquement lorsque vous en avez un.' },
+    ],
+    liens: [
+      { href: '/recruter-soignants', label: 'Recruter des soignants' },
+      { href: '/recruter-soignants/aide-soignant', label: 'Recruter un aide-soignant pour un remplacement' },
+      { href: '/guides/renfort-week-end-soignants', label: 'Couvrir les week-ends : organiser les renforts' },
+      { href: '/guides/absence-derniere-minute-remplacer-soignant', label: 'Absence de dernière minute : remplacer un soignant' },
     ],
   },
 ];

@@ -59,7 +59,10 @@ export default function Tarifs() {
               <BoutonY2K variant="primary" onClick={() => navigate('/inscription/etablissement')}>
                 S'inscrire gratuitement
               </BoutonY2K>
-              <p className="text-xs text-muted-foreground">Sans engagement · 2 minutes</p>
+              <p className="text-xs text-muted-foreground">Sans engagement</p>
+              <a href="/contact" className="inline-flex items-center min-h-[44px] text-sm font-semibold text-primary underline underline-offset-4">
+                Une question avant de vous inscrire ? Nous contacter
+              </a>
             </div>
           </div>
 
