@@ -1,4 +1,4 @@
-import { expect } from '@playwright/test';
+import { expect, type Request } from '@playwright/test';
 import { test } from './helpers/simulation-websocket-isolee';
 
 // Vrai bundle de production et vrai helper Vite ; seul le transport d'un chunk
@@ -15,6 +15,35 @@ import { test } from './helpers/simulation-websocket-isolee';
 // courant est rejoué : tout autre échec de navigation, vers une autre adresse
 // ou avec un autre texte, reste un échec du test.
 const ECHEC_MOTEUR_WEBKIT = /^WebKit encountered an internal error$/;
+// Journal CI du 18/12/2026 (iphone, cible « dependance », panne temporaire),
+// seconde forme de la même panne : le document de rechargement est demandé,
+// puis plus rien. Aucune navigation n'échoue, aucun document n'est rendu,
+// l'ancien document garde l'écran d'erreur d'origine et Playwright attend la
+// fin de la navigation jusqu'au terme des 12 s. Seul le journal de l'échec a
+// été lu, pas la trace : ce que fait le moteur pendant ce temps n'est pas connu.
+// Chaque demande de rechargement du document courant pose donc un délai de
+// garde, levé dès que le cadre principal navigue (« framenavigated », le signal
+// que Playwright attendait ce jour-là sans le recevoir) ou que la requête
+// échoue (« requestfailed », traité comme ci-dessus). La réponse du serveur ne
+// lève pas la garde : le journal ne dit pas si elle est arrivée, et une réponse
+// sans document rendu serait la même panne. Une navigation interne au document
+// la lève aussi : aucune n'a été observée après la demande de rechargement, et
+// une levée à tort ne ferait que rendre l'échec d'avant. À l'échéance, le
+// test rejoue la navigation, une seule fois par test, les deux formes
+// confondues, et le consigne. Le rejeu est un goto de la même adresse : la
+// promesse de reload suit n'importe quelle navigation du cadre et serait
+// rejetée par l'annulation de la requête abandonnée (constaté en local sous
+// Chromium), celle de goto ne suit que son propre document. La requête
+// abandonnée, reconnue par son identité et non par son texte, ne compte pas
+// parmi les navigations échouées.
+// 5 s : la première forme se déclare à 2,9 s et garde ainsi son propre
+// traitement ; il reste 7 s sur les 12 de l'attente pour rétablir la page.
+// Le délai se compte en pas de 250 ms : chaque requête attend que ce processus
+// la laisse passer (routes de la simulation), si bien qu'un gel du processus
+// retarde la navigation sans que le moteur y soit pour rien. Un gel ne vaut
+// qu'un pas, et les événements en attente sont traités avant le pas suivant.
+const GARDE_RECHARGEMENT_MS = 5_000;
+const GARDE_PAS_MS = 250;
 for (const cible of ['page', 'dependance'] as const) {
 for (const panne of ['temporaire', 'persistante', 'module'] as const) {
   test(`préchargement ${cible} — ${panne}, erreur d’origine et reprise visible`, async ({ page }, info) => {
@@ -28,13 +57,62 @@ for (const panne of ['temporaire', 'persistante', 'module'] as const) {
     });
     const navigationsEchouees: string[] = [];
     const rejeuxMoteur: string[] = [];
+    const abandonsRejeu: string[] = [];
+    const etatsGarde: string[] = [];
+    let garde: { requete: Request; posee: number } | undefined;
+    let minuteurGarde: ReturnType<typeof setTimeout> | undefined;
+    let abandonnee: Request | undefined;
+    let fini = false;
+    // Un seul rejeu par test, les deux formes confondues, jamais après la fin.
+    const rejeuPermis = () => !fini && rejeuxMoteur.length === 0;
+    const consignerRejeu = (description: string) => {
+      rejeuxMoteur.push(description);
+      info.annotations.push({ type: 'rejeu-moteur', description });
+    };
+    const leverGarde = (motif: string) => {
+      if (!garde) return;
+      clearTimeout(minuteurGarde);
+      etatsGarde.push(`levée après ${Date.now() - garde.posee} ms (${motif})`);
+      garde = undefined;
+    };
+    page.on('request', request => {
+      if (request.resourceType() !== 'document' || !request.isNavigationRequest()
+        || request.frame() !== page.mainFrame()) return;
+      leverGarde('autre demande de document');
+      // Jamais la première navigation du test, seulement le document courant.
+      if (!rejeuPermis() || documents.length < 2 || request.url() !== page.url()) return;
+      etatsGarde.push('posée');
+      const cetteGarde = garde = { requete: request, posee: Date.now() };
+      const battre = (pasRestants: number) => {
+        minuteurGarde = setTimeout(() => {
+          if (garde !== cetteGarde) return;
+          if (pasRestants > 1) return battre(pasRestants - 1);
+          garde = undefined;
+          if (!rejeuPermis()) return;
+          etatsGarde.push(`échue après ${Date.now() - cetteGarde.posee} ms, navigation rejouée`);
+          abandonnee = request;
+          consignerRejeu(`${new URL(request.url()).pathname} : rechargement sans suite après ${GARDE_RECHARGEMENT_MS} ms`);
+          void page.goto(request.url(), { waitUntil: 'commit' }).catch(erreur => {
+            navigationsEchouees.push(`rejeu impossible : ${(erreur as Error).message}`);
+          });
+        }, GARDE_PAS_MS);
+      };
+      battre(GARDE_RECHARGEMENT_MS / GARDE_PAS_MS);
+    });
+    page.on('framenavigated', frame => {
+      if (frame === page.mainFrame()) leverGarde('navigation du cadre principal');
+    });
     page.on('requestfailed', request => {
       if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return;
       const texte = request.failure()?.errorText ?? '';
       const echec = `${new URL(request.url()).pathname} : ${texte}`;
-      if (ECHEC_MOTEUR_WEBKIT.test(texte) && request.url() === page.url() && rejeuxMoteur.length === 0) {
-        rejeuxMoteur.push(echec);
-        info.annotations.push({ type: 'rejeu-moteur', description: echec });
+      if (request === abandonnee) {
+        abandonsRejeu.push(echec);
+        return;
+      }
+      if (request === garde?.requete) leverGarde('navigation échouée');
+      if (ECHEC_MOTEUR_WEBKIT.test(texte) && request.url() === page.url() && rejeuPermis()) {
+        consignerRejeu(echec);
         void page.reload({ waitUntil: 'commit' }).catch(erreur => {
           navigationsEchouees.push(`rejeu impossible : ${(erreur as Error).message}`);
         });
@@ -68,6 +146,10 @@ for (const panne of ['temporaire', 'persistante', 'module'] as const) {
       if (retabli || (panne === 'temporaire' && appelsChunk > 1)) return route.continue();
       return route.fulfill({ status: 404, contentType: 'text/javascript', body: '' });
     });
+    // Ce bloc ne sert qu'à lever la garde en fin de test, réussi ou non : aucun
+    // rechargement après la fin. Son corps garde son indentation, comme celui
+    // des deux boucles.
+    try {
     await page.goto('/contact?debug=1', { waitUntil: 'commit' });
     if (panne !== 'temporaire') {
       if (panne === 'persistante') {
@@ -94,13 +176,15 @@ for (const panne of ['temporaire', 'persistante', 'module'] as const) {
       await expect(page.getByLabel('Votre nom *', { exact: true })).toBeVisible();
     } catch (erreur) {
       // Dire dans l'échec ce qui s'est passé : documents demandés, navigations
-      // échouées, rejeu éventuel et texte resté à l'écran.
+      // échouées, rejeu éventuel, états de la garde et texte resté à l'écran.
       const etat = await Promise.race([
         page.evaluate(() => document.body.innerText.replace(/\s+/g, ' ').slice(0, 200)),
         new Promise<string>(resolve => setTimeout(() => resolve('(page illisible : navigation en cours)'), 2_000)),
       ]).catch(e => `(page illisible : ${(e as Error).message})`);
       throw new Error(`${(erreur as Error).message}\n\nDocuments demandés : ${JSON.stringify(documents)}`
         + `\nNavigations échouées : ${JSON.stringify(navigationsEchouees)}\nRejeux moteur : ${JSON.stringify(rejeuxMoteur)}`
+        + `\nRequête abandonnée par le rejeu : ${JSON.stringify(abandonsRejeu)}`
+        + `\nGarde du rechargement : ${JSON.stringify(garde ? [...etatsGarde, `en cours depuis ${Date.now() - garde.posee} ms`] : etatsGarde)}`
         + `\nAppels du chunk : ${appelsChunk}`
         + `\nTexte de la page : ${etat}`);
     }
@@ -115,7 +199,12 @@ for (const panne of ['temporaire', 'persistante', 'module'] as const) {
     await page.screenshot({ path: info.outputPath('page-retablie.png'), animations: 'disabled' });
     await info.attach('page-retablie-aria', { body: await page.locator('body').ariaSnapshot(), contentType: 'text/plain' });
     await info.attach('reprise-chunk', { body: JSON.stringify({ simulationTransport: true, cible, panne,
-      documents: documents.length, appelsChunk, evenements, erreursSecondaires, rejeuxMoteur, fournisseur: false }), contentType: 'application/json' });
+      documents: documents.length, appelsChunk, evenements, erreursSecondaires, rejeuxMoteur,
+      gardeRechargement: etatsGarde, fournisseur: false }), contentType: 'application/json' });
+    } finally {
+      fini = true;
+      leverGarde('fin du test');
+    }
   });
 }
 }
