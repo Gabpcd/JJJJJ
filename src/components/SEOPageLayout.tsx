@@ -1,6 +1,6 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight, Mail } from 'lucide-react';
+import { ArrowRight, Phone } from 'lucide-react';
 import { FooterLegal } from '@/components/FooterLegal';
 import { BoutonY2K } from '@/components/y2k/BoutonY2K';
 import { LogoJolene } from '@/components/LogoJolene';
@@ -12,7 +12,7 @@ interface SEOPageLayoutProps {
   heroSubtitle: string;
   ctaText: string;
   ctaHref: string;
-  /** Second appel à l'action, en lien simple (page de contact sur les pages établissement). */
+  /** Second appel à l'action, en lien simple (ancre « #etre-rappele » des pages établissement). */
   ctaSecondaire?: { texte: string; href: string };
 }
 
@@ -53,7 +53,7 @@ export function SEOPageLayout({ children, heroTitle, heroSubtitle, ctaText, ctaH
             </BoutonY2K>
             {ctaSecondaire && (
               <a href={ctaSecondaire.href} className="inline-flex items-center justify-center gap-2 min-h-[44px] rounded-xl border border-primary/40 bg-card px-5 py-2.5 text-sm font-semibold text-primary hover:bg-primary/5 transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
-                <Mail className="h-4 w-4" aria-hidden="true" /> {ctaSecondaire.texte}
+                <Phone className="h-4 w-4" aria-hidden="true" /> {ctaSecondaire.texte}
               </a>
             )}
           </div>

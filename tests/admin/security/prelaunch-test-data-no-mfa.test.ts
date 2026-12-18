@@ -381,7 +381,7 @@ describe('pré-lancement : données test, effets externes et absence de MFA', ()
       '`admin-invoke` | `SYSTEME_ADMIN_PROTEGE`',
     );
     expect(contactForm).toContain("verifyTurnstileToken");
-    expect(contactForm).toContain("applyRateLimit('contact-form'");
+    expect(contactForm).toContain("appliquerQuotaMemoire('contact-form'");
     expect(edgeLaunchInventory).toContain(
       '`contact-form` | `PUBLIC_INBOUND_ALLOWED`',
     );

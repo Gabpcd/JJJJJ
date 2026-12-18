@@ -37,7 +37,7 @@ export async function verifyTurnstileToken(
       return { success: true, hostname: 'localhost' };
     }
     console.error('[Turnstile] secret absent hors bypass local explicite');
-    return { success: false, error: 'Protection anti-bot indisponible. Reessayez plus tard.' };
+    return { success: false, error: 'Protection anti-bot indisponible. Réessayez plus tard.' };
   }
 
   if (!token) {
@@ -62,7 +62,7 @@ export async function verifyTurnstileToken(
       const hostname = String(data.hostname || '').toLowerCase();
       if (!hostname || !allowedHostnames.includes(hostname)) {
         console.warn('[Turnstile] hostname refuse', hostname);
-        return { success: false, error: 'Verification anti-bot invalide.' };
+        return { success: false, error: 'Vérification anti-bot invalide.' };
       }
       return { success: true, hostname: data.hostname, challenge_ts: data.challenge_ts };
     }

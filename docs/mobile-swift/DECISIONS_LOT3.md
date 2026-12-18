@@ -2013,8 +2013,8 @@ Pour chacune : branche poussée, tests verts, corps de PR prêt ; « CI verte + 
   décision déléguée « T10 — coordonnées du profil transmises au géocodage inverse » (revue B8 de T10, m2) : nommer le
   service d'adresse de l'État (`api-adresse.data.gouv.fr`, appelé par `src/lib/geocodage.ts` l.18) parmi les
   destinataires de la politique de confidentialité, dans `src/pages/PageConfidentialite.tsx` — tableau du §3.2
-  « Sous-traitants et processeurs de données » (titre l.92, `<tbody>` l.97-107 : une ligne à ajouter après celle
-  d'APNs / FCM, l.106) et, si la PR le juge utile, la mention de la localisation volontaire du profil au §2.3
+  « Sous-traitants et processeurs de données » (titre l.105, `<tbody>` l.110-120 : une ligne à ajouter après celle
+  d'APNs / FCM, l.119) et, si la PR le juge utile, la mention de la localisation volontaire du profil au §2.3
   (l.49-52). Sources primaires : RGPD art. 4, points 1 et 9, art. 13, paragraphe 1, point e). À instruire dans la PR,
   sur la documentation publiée du service : son opérateur, sa localisation et la qualification (sous-traitant ou
   destinataire responsable de son traitement : le tableau est intitulé « Sous-traitants », la ligne peut devoir aller
@@ -2129,7 +2129,7 @@ délégation par décision (garde `tests/node/check-rpc-contracts-lot3.node.mjs`
     `consentement_cgu_le`) que si cette date existe (`supabase/functions/register-soignant/index.ts` l.216-226,
     l.376-387) : la preuve d'acceptation est la même pour une inscription native et une inscription web ;
   - bases juridiques publiées : la création du compte repose sur l'exécution du contrat (`PageConfidentialite.tsx`
-    l.62, « article 6.1.b du RGPD »), non sur le consentement.
+    l.63, « article 6.1.b du RGPD »), non sur le consentement.
 - **Droit** :
   - TEXTE — Code civil, art. 1119, al. 1 : « Les conditions générales invoquées par une partie n'ont effet à l'égard de
     l'autre » que si elles ont été portées à sa connaissance et acceptées. Case non pré-cochée, acceptation positive,
@@ -2161,10 +2161,10 @@ délégation par décision (garde `tests/node/check-rpc-contracts-lot3.node.mjs`
     **non portée**.
   - Sources : RGPD art. 15, § 3 (copie des données « faisant l'objet d'un traitement ») et art. 20, § 1 (données
     reçues « dans un format structuré, couramment utilisé et lisible par machine » : JSON et CSV conviennent) ;
-    politique de confidentialité de production (`PageConfidentialite.tsx` l.196, l.200, l.208-209).
+    politique de confidentialité de production (`PageConfidentialite.tsx` l.209, l.213, l.221-222).
   - « l'intégralité » est inexact au sens strict : l'export omet par construction le numéro de sécurité sociale
     (`public.sql` l.55321), les données de connexion que la politique déclare (§ 2.5, `PageConfidentialite.tsx`
-    l.57-58) et, après la PR backend de TJ4, le contenu des notes reçues non encore publiées. RGPD art. 5, § 1, a)
+    l.58-59) et, après la PR backend de TJ4, le contenu des notes reçues non encore publiées. RGPD art. 5, § 1, a)
     (données traitées « de manière licite, loyale et transparente ») et art. 12, § 1 (information « d'une façon
     concise, transparente, compréhensible »).
   - **Décision** (corrigée par la revue fraîche B8 de L3-TJ, majeur 2 : la première version maintenait l'affichage
@@ -2258,8 +2258,8 @@ délégation par décision (garde `tests/node/check-rpc-contracts-lot3.node.mjs`
   - art. 23, § 1 : une limitation de la portée des droits (point i) : protection des droits et libertés d'autrui) exige
     une mesure **législative** de l'Union ou d'un État membre ; base non mobilisable par Jolene seule, et non invoquée :
     la décision ne limite pas le droit d'accès, elle fixe le moment de la communication, dans le délai de l'art. 12 ;
-  - politique de confidentialité de production : droit d'accès et copie (`PageConfidentialite.tsx` l.196), portabilité
-    JSON ou CSV (l.200), demande à `support@jolene.app` et réponse sous un mois (l.208-209) : le canal formel du droit
+  - politique de confidentialité de production : droit d'accès et copie (`PageConfidentialite.tsx` l.209), portabilité
+    JSON ou CSV (l.213), demande à `support@jolene.app` et réponse sous un mois (l.221-222) : le canal formel du droit
     d'accès reste ouvert et complet.
 - **Arbitrage** :
   - « exporter les notes non publiées » rend le double-aveugle inopérant pour qui exporte : la note de l'autre partie,
@@ -2517,8 +2517,8 @@ délégation par décision (garde `tests/node/check-rpc-contracts-lot3.node.mjs`
 - **Faits du dépôt.** Le web fait exactement cet envoi depuis l'écran profil (`src/lib/geocodage.ts` l.16-19, appelé
   par `SectionProfilPrincipal.tsx` l.628-632) ; le natif le reproduit sans rien y ajouter (aucun identifiant, aucun
   jeton, aucun cookie : `ApiAdresseGeocodage`, `ApiAdresseGeocodageTests`). La politique de confidentialité
-  (`src/pages/PageConfidentialite.tsx`) annonce la « localisation volontaire du profil » (§2.3, l.51) et sa base
-  juridique (§2.6, l.65), mais son tableau des sous-traitants (§3.2, l.92-108) ne nomme pas ce service.
+  (`src/pages/PageConfidentialite.tsx`) annonce la « localisation volontaire du profil » (§2.3, l.52) et sa base
+  juridique (§2.6, l.66), mais son tableau des sous-traitants (§3.2, l.105-121) ne nomme pas ce service.
 - **Sources primaires (vérifiées sur le texte publié du règlement (UE) 2016/679, EUR-Lex, CELEX 32016R0679, le
   09/11/2026).** Art. 4, point 1 : une personne est identifiable notamment « par référence à un identifiant, tel
   qu'un nom, un numéro d'identification, des données de localisation, un identifiant en ligne » — les coordonnées de

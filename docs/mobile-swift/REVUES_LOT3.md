@@ -2135,7 +2135,7 @@ Diff relu en entier : `origin/feat/ios-lot3...origin/lot3/l3-tj-v2`, quatre comm
   - `InscriptionRapide.tsx` l.68, 264-284, 267, 276 ;
   - `erreurs.ts` l.132-137, 178, 532 ;
   - `SectionConfidentialite.tsx` l.33, 44-45, 73, 111, 114, 123, 131 ;
-  - `PageConfidentialite.tsx` l.57-58, 62, 196, 200, 208-209 ;
+  - `PageConfidentialite.tsx` l.58-59, 63, 209, 213, 221-222 ;
   - `SectionPaiements.tsx` l.259-262, 280, 302, 306, 308, 316, 339 ;
   - `PageConnexion.tsx` l.345 ;
   - `BandeauPaiementDeclare.tsx` l.51, 55, 61, 62, 64, 190, 397, 407 ;
