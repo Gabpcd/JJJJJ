@@ -129,6 +129,15 @@ function renduServeur() {
   return exports;
 }
 
+// Vrai send-email/activation-etablissement.ts (modèles et rendu des décisions d'activation ; non sollicité ici).
+function activationEtablissement() {
+  const exports = {};
+  const code = ts.transpileModule(readFileSync(new URL('../../supabase/functions/send-email/activation-etablissement.ts', import.meta.url), 'utf8'),
+    { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+  runInNewContext(code, { exports, console });
+  return exports;
+}
+
 function handler(s) {
   let serve;
   const modules = {
@@ -139,6 +148,7 @@ function handler(s) {
     // d'utilisateur (admin-auth) reste simulé.
     '../_shared/cles-supabase.ts': chargerClesSupabase(key => s.env[key]),
     './rendu-serveur.ts': renduServeur(),
+    './activation-etablissement.ts': activationEtablissement(),
     '../_shared/appel-service.ts': chargerAppelService({ env: key => s.env[key],
       adminAuth: { verifyAdminOrServiceRole: async () => ({ ok: true }), verifyUserOrServiceRole: async () => ({ ok: true }) } }),
     '../_shared/preferences-alertes-email.ts': { verifierPreferencesEvenementsEmail: async () => { s.calls.push('preferences'); return s.state.preference; } },

@@ -26,7 +26,7 @@
 // Local : JOLENE_PGLITE_MODULES=<node_modules contenant @electric-sql/pglite> node --test tests/postgres/activation-etablissement-annoncee.pg17.mjs
 // CI : PostgreSQL 17 éphémère du job « Paiements — verrous PostgreSQL 17 éphémère », base dédiée.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -38,6 +38,8 @@ import { DUMP_AVANT_ACTIVATION_ETABLISSEMENT, racineAvant } from './schema-avant
 export const MIGRATION = 'supabase/migrations/20261221090000_activation_etablissement_annoncee.sql';
 export const BASE_CI = 'activation_etablissement_banc';
 export const RETOUR = 'db/activation-etablissement-annoncee/retour-arriere.sql';
+/** Retours arrière des migrations postérieures qui ajoutent des fonctions `private.*` rejouées par le chargeur. */
+const RETOURS_POSTERIEURS = ['db/emails-activation-etablissement/retour-arriere.sql'];
 
 const id = n => `ac71a700-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`;
 const ADMIN = id(1);
@@ -364,7 +366,12 @@ test('activation de l’établissement : décision et dossier prêt à vérifier
     const migration = readFileSync(join(RACINE, MIGRATION), 'utf8');
 
     // Le chargeur rejoue la dernière définition de chaque fonction `private.*` des migrations du dépôt, celles de
-    // cette migration comprises : le retour arrière les retire, pour partir de l'état de production.
+    // cette migration comprises : le retour arrière les retire, pour partir de l'état de production. Il en va de même
+    // des migrations postérieures qui ajoutent des fonctions `private.*` (e-mails de l'activation, 20261222090000) :
+    // leur retour arrière passe d'abord, sans sa partie contrainte (le dump épinglé porte déjà la liste de production).
+    for (const posterieur of RETOURS_POSTERIEURS.filter(f => existsSync(join(RACINE, f)))) {
+      await executer(readFileSync(join(RACINE, posterieur), 'utf8').replace(/ALTER TABLE public\.emails_envoyes[\s\S]*$/, ''));
+    }
     await executer(readFileSync(join(RACINE, RETOUR), 'utf8'));
 
     // 1. Constat avant, puis contre-épreuve.

@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
@@ -469,7 +469,12 @@ describe('pré-lancement : données test, effets externes et absence de MFA', ()
     const allowedBlock = sendEmail.match(
       /const ALLOWED_TYPES = new Set\(\[([\s\S]*?)\]\);/,
     )?.[1];
-    const constraintBlock = migration.match(
+    // Dernière migration qui redéfinit la contrainte (20261222090000 depuis les e-mails d'activation).
+    const derniereContrainte = readdirSync(join(root, 'supabase/migrations')).sort()
+      .map((nom) => read(`supabase/migrations/${nom}`))
+      .filter((sql) => sql.includes('ADD CONSTRAINT emails_envoyes_type_check'))
+      .at(-1) ?? migration;
+    const constraintBlock = derniereContrainte.match(
       /ADD CONSTRAINT emails_envoyes_type_check CHECK \([\s\S]*?ARRAY\[([\s\S]*?)\]::text\[\]\)/,
     )?.[1];
     expect(allowedBlock).toBeDefined();

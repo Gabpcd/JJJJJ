@@ -11,6 +11,10 @@ import {
 } from '../_shared/test-account.ts';
 import { clePublique, cleSecrete } from '../_shared/cles-supabase.ts';
 import { donneesTenuesParLeServeur } from './rendu-serveur.ts';
+import {
+  donneesDecisionEtablissement, modeleBienvenueEtablissement, modeleDossierACompleter, modeleEtablissementVerifie,
+  modeleSerieEtabJ1, TYPES_DECISION_ETABLISSEMENT, brouillonMissionPossible, type Briques,
+} from './activation-etablissement.ts';
 
 function getCorsOrigin(req: Request): string {
   const origin = req.headers.get("origin") || "";
@@ -131,6 +135,9 @@ const INFO_BOX = (content: string) =>
 const CARD_BOX = (content: string) =>
   `<div style="background:#FDF2F8;border:1px solid #E04590;border-radius:8px;padding:16px 18px;margin:16px 0;">${content}</div>`;
 
+// Briques passées aux modèles de ./activation-etablissement.ts.
+const BRIQUES: Briques = { appUrl: APP_URL, bouton: BUTTON, encadre: INFO_BOX };
+
 const SECURITY_NOTE = `<p style="font-size:12px;color:#94A3B8;text-align:center;margin-top:20px;">🔒 Pour votre sécurité, connectez-vous à l'app pour consulter les détails.</p>`;
 
 // ─── Template registry ───────────────────────────────────
@@ -167,9 +174,9 @@ const ALLOWED_TYPES = new Set([
   'PUBLICATION_REACTIVEE',
   // [J2.1.B.2.3] contrat de travail SALARIE étab → soignant
   'CONTRAT_TRAVAIL_DEPOSE', 'CONTRAT_TRAVAIL_RAPPEL_ETAB', 'CONTRAT_TRAVAIL_MANQUANT_SOIGNANT',
-  // [J2.3.B] série email welcome onboarding J0-J7
+  // [J2.3.B] série email welcome onboarding J0-J7 (pas de J0 établissement : BIENVENUE_ETABLISSEMENT en tient lieu)
   'SERIE_SOIGNANT_J0','SERIE_SOIGNANT_J1','SERIE_SOIGNANT_J3','SERIE_SOIGNANT_J7',
-  'SERIE_ETAB_J0','SERIE_ETAB_J1','SERIE_ETAB_J3','SERIE_ETAB_J7',
+  'SERIE_ETAB_J1','SERIE_ETAB_J3','SERIE_ETAB_J7',
   // [J2.3.C] alertes filtres sauvegardés
   'NOUVELLES_MISSIONS_FILTRE','NOUVEAUX_SOIGNANTS_FILTRE',
   // [J5.C] pool urgence push email
@@ -188,6 +195,8 @@ const ALLOWED_TYPES = new Set([
   'NOTIFICATION_PUSH_FALLBACK',
   // Confirmation de l'adresse professionnelle d'un établissement
   'CONFIRMATION_EMAIL_PRO_ETAB',
+  // Décision sur le dossier d'activation d'un établissement (déclencheurs de 20261222090000, service seulement)
+  'ETABLISSEMENT_VERIFIE', 'ETABLISSEMENT_DOSSIER_A_COMPLETER',
 ]);
 
 // Ces messages sont indispensables a la securite du compte, a une obligation
@@ -266,20 +275,22 @@ function renderTemplate(type: string, rawData: Record<string, unknown>): Templat
         `),
       };
 
-    case 'BIENVENUE_ETABLISSEMENT':
-      return {
-        subject: 'Bienvenue sur Jolene !',
-        html: WRAPPER(`
-          <h2 style="color:#0F172A;margin:0 0 12px;">Bienvenue ${data.nom || ''} !</h2>
-          <p style="color:#334155;">Votre établissement est enregistré sur Jolene.</p>
-          ${INFO_BOX(`
-            <strong style="color:#0F172A;">1.</strong> Complétez votre profil (SIRET, FINESS, adresse)<br/>
-            <strong style="color:#0F172A;">2.</strong> Publiez votre première mission<br/>
-            <strong style="color:#0F172A;">3.</strong> Recevez des candidatures en quelques heures
-          `)}
-          ${BUTTON('Publier une mission →', `${APP_URL}/etablissement/missions/creer`)}
-        `),
-      };
+    case 'BIENVENUE_ETABLISSEMENT': {
+      // brouillon_mission_serveur : posé par le serveur juste avant le rendu (brouillonMissionPossible), jamais par l'appelant.
+      const modele = modeleBienvenueEtablissement(data.nom_etablissement || '', BRIQUES,
+        data.brouillon_mission_serveur === 'true');
+      return { subject: modele.subject, html: WRAPPER(modele.contenu) };
+    }
+
+    case 'ETABLISSEMENT_VERIFIE': {
+      const modele = modeleEtablissementVerifie(data.nom_etablissement || 'votre établissement', BRIQUES);
+      return { subject: modele.subject, html: WRAPPER(modele.contenu) };
+    }
+
+    case 'ETABLISSEMENT_DOSSIER_A_COMPLETER': {
+      const modele = modeleDossierACompleter(data.nom_etablissement || 'votre établissement', BRIQUES);
+      return { subject: modele.subject, html: WRAPPER(modele.contenu) };
+    }
 
     case 'INVITATION_EQUIPE_ETAB': {
       const lienAcceptation = `${APP_URL}/etab/invitation/${data.token || ''}`;
@@ -1315,43 +1326,10 @@ function renderTemplate(type: string, rawData: Record<string, unknown>): Templat
       };
 
     // ════════ J2.3.B — Série onboarding ÉTABLISSEMENT ════════
-    case 'SERIE_ETAB_J0':
-      return {
-        subject: `Bienvenue sur Jolene, ${data.nom_etablissement || ''} 🎉`,
-        html: WRAPPER(`
-          <h2 style="color:#0F172A;margin:0 0 12px;">Bienvenue ${data.nom_etablissement || ''} !</h2>
-          <p style="color:#334155;">Votre établissement est enregistré sur Jolene. Pour publier votre première mission, <strong>2 étapes essentielles</strong> :</p>
-          ${INFO_BOX(`
-            <strong style="color:#0F172A;">1. Signer le contrat de service Jolene</strong><br/>
-            Définit la relation Jolene ↔ Établissement (commission, obligations, seul employeur SALARIE).<br/><br/>
-            <strong style="color:#0F172A;">2. Déposer votre RIB</strong><br/>
-            Pour la facturation des commissions Jolene (PDF, JPG ou PNG, max 5 Mo, stockage privé sécurisé).
-          `)}
-          <p style="color:#334155;">Tant que ces 2 étapes ne sont pas finalisées, vous ne pouvez pas publier de missions. Un bandeau vous le rappellera dans l'app.</p>
-          ${BUTTON('Finaliser mon inscription →', `${APP_URL}/etablissement/finaliser-inscription`)}
-          <p style="color:#64748B;font-size:13px;margin-top:16px;">Besoin d'aide ? <a href="${APP_URL}/aide" style="color:#9333EA;">Centre d'aide</a> ou <a href="mailto:support@jolene.app" style="color:#9333EA;">support@jolene.app</a>.</p>
-        `),
-      };
-
-    case 'SERIE_ETAB_J1':
-      return {
-        subject: 'Conseils pour attirer les meilleurs soignants',
-        html: WRAPPER(`
-          <h2 style="color:#0F172A;margin:0 0 12px;">Publier une mission attractive</h2>
-          <p style="color:#334155;">Pour maximiser vos chances de recevoir des candidatures de qualité rapidement :</p>
-          ${INFO_BOX(`
-            <strong style="color:#0F172A;">1. Description précise</strong> — Service, équipe, matériel, contexte. Plus vous êtes clair, plus vos candidatures sont pertinentes.<br/><br/>
-            <strong style="color:#0F172A;">2. Taux horaire compétitif</strong> — Comparez avec votre convention collective (FHP, FEHAP, CCU, FPH...) et le marché local.<br/><br/>
-            <strong style="color:#0F172A;">3. Respect des planchers de majoration légaux Jolene :</strong><br/>
-            • Nuit (21h-06h) : minimum <strong>+25 %</strong><br/>
-            • Dimanche : minimum <strong>+25 %</strong><br/>
-            • Jour férié : minimum <strong>+50 %</strong>
-          `)}
-          <p style="color:#334155;">Les missions urgentes (cochez la case lors de la création) bénéficient d'alertes push et SMS auprès des soignants disponibles dans le rayon.</p>
-          ${BUTTON('Publier ma première mission →', `${APP_URL}/etablissement/missions/creer`)}
-          <p style="color:#64748B;font-size:13px;margin-top:16px;">📖 <a href="${APP_URL}/aide/etab-publier-premiere-mission" style="color:#9333EA;">Article complet : Publier ma première mission</a></p>
-        `),
-      };
+    case 'SERIE_ETAB_J1': {
+      const modele = modeleSerieEtabJ1(BRIQUES);
+      return { subject: modele.subject, html: WRAPPER(modele.contenu) };
+    }
 
     case 'SERIE_ETAB_J3':
       return {
@@ -1892,6 +1870,34 @@ Deno.serve(async (req) => {
       templateData = rendu.data;
     }
 
+    // Bienvenue d'un établissement : la phrase sur le brouillon dépend de la ligne parcours_inscription du destinataire,
+    // relue ici ; la valeur éventuellement fournie par l'appelant est écrasée.
+    if (type === 'BIENVENUE_ETABLISSEMENT') {
+      templateData = {
+        ...(templateData || {}),
+        brouillon_mission_serveur: await brouillonMissionPossible(supabaseService, destinataire_id),
+      };
+    }
+
+    // Décisions sur le dossier d'activation : nom et statut relus en base, destinataire vérifié.
+    if (TYPES_DECISION_ETABLISSEMENT.has(type)) {
+      const decision = await donneesDecisionEtablissement(supabaseService, {
+        type,
+        destinataire: destinataire_id,
+        data: donneesAppelant && typeof donneesAppelant === 'object' && !Array.isArray(donneesAppelant)
+          ? donneesAppelant
+          : {},
+      });
+      if (!decision.ok) {
+        console.warn('[send-email] décision d’activation refusée', type, decision.code);
+        return new Response(JSON.stringify({ error: decision.error, code: decision.code }), {
+          status: decision.status,
+          headers: { ...corsHeaders(req), 'Content-Type': 'application/json' },
+        });
+      }
+      templateData = decision.data;
+    }
+
     const stagingInvoiceEmail = await admitStagingInvoiceEmail(
       supabaseService, body, isServiceRole, key => Deno.env.get(key),
     );
@@ -1971,7 +1977,7 @@ Deno.serve(async (req) => {
       'BIENVENUE_ETABLISSEMENT': 'SERIE_ONBOARDING',
       'SERIE_SOIGNANT_J0': 'SERIE_ONBOARDING', 'SERIE_SOIGNANT_J1': 'SERIE_ONBOARDING',
       'SERIE_SOIGNANT_J3': 'SERIE_ONBOARDING', 'SERIE_SOIGNANT_J7': 'SERIE_ONBOARDING',
-      'SERIE_ETAB_J0': 'SERIE_ONBOARDING', 'SERIE_ETAB_J1': 'SERIE_ONBOARDING',
+      'SERIE_ETAB_J1': 'SERIE_ONBOARDING',
       'SERIE_ETAB_J3': 'SERIE_ONBOARDING', 'SERIE_ETAB_J7': 'SERIE_ONBOARDING',
       'MISSION_ACCEPTEE_SOIGNANT': 'CANDIDATURE_ACCEPTEE',
       'MISSION_ACCEPTEE_ETABLISSEMENT': 'CANDIDATURE_RECUE',
@@ -2066,6 +2072,7 @@ Deno.serve(async (req) => {
     //   2. etablissements.email_contact
     //   3. auth.users.email (via SQL direct, plus auth.admin)
     let resolvedEmail: string | null = null;
+    let adresseIntrouvable: 'auth_admin_erreur' | 'auth_admin_exception' | 'aucune_adresse' = 'aucune_adresse';
 
     if (stagingInvoiceEmail) {
       resolvedEmail = stagingInvoiceEmail.recipient;
@@ -2083,13 +2090,38 @@ Deno.serve(async (req) => {
         if (etab?.email_contact) {
           resolvedEmail = etab.email_contact;
         } else {
-          // Dernier fallback : auth.admin (peut échouer avec sb_secret_)
+          // Dernier fallback : auth.admin (peut échouer avec sb_secret_). supabase-js rend ses erreurs dans `error`
+          // sans lever : le champ est lu, pour que l'échec d'un e-mail de décision soit dit (voir plus bas).
           try {
-            const { data: authUser } = await supabaseService.auth.admin.getUserById(destinataire_id);
-            if (authUser?.user?.email) resolvedEmail = authUser.user.email;
-          } catch (_e) { /* silently fall through to 404 */ }
+            const { data: authUser, error: erreurAuth } = await supabaseService.auth.admin.getUserById(destinataire_id);
+            if (erreurAuth) adresseIntrouvable = 'auth_admin_erreur';
+            else if (authUser?.user?.email) resolvedEmail = authUser.user.email;
+          } catch (_e) { adresseIntrouvable = 'auth_admin_exception'; }
         }
       }
+    }
+
+    // Gap connu verrouillé : un membre PROPRIETAIRE ou ADMIN_GROUPE distinct du compte n'a son adresse que par
+    // auth.admin. Si elle n'est pas trouvée, l'e-mail de décision est refusé explicitement et journalisé, jamais un
+    // 404 muet (db/emails-activation-etablissement/LISEZMOI.md, « Adresse des membres »).
+    if (!resolvedEmail && TYPES_DECISION_ETABLISSEMENT.has(type)) {
+      console.warn('[send-email] ADRESSE_MEMBRE_INTROUVABLE', type, adresseIntrouvable);
+      await Promise.resolve(supabaseService.from('journaux_audit').insert({
+        acteur_id: null,
+        type_acteur: 'SYSTEME',
+        action: 'NOTIFICATION_SKIPPED',
+        type_ressource: 'email',
+        id_ressource: destinataire_id,
+        details: { type, canal: 'EMAIL', raison: 'adresse_membre_introuvable', cause: adresseIntrouvable },
+      })).catch(() => {});
+      return new Response(JSON.stringify({
+        error: 'Adresse du destinataire introuvable : e-mail de décision non envoyé '
+          + '(voir db/emails-activation-etablissement/LISEZMOI.md, « Adresse des membres »)',
+        code: 'ADRESSE_MEMBRE_INTROUVABLE',
+      }), {
+        status: 422,
+        headers: { ...corsHeaders(req), 'Content-Type': 'application/json' },
+      });
     }
 
     if (!resolvedEmail) {
