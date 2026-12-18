@@ -10315,9 +10315,10 @@ BEGIN
       v_contact_id := v_b.cible_id::uuid;
       PERFORM public.fn_crm_enregistrer_email_envoye(
         v_contact_id, false, 'Brouillon agent ' || v_b.id || ' (étape ' || COALESCE(v_b.sequence_etape, 2) || ')');
-      -- L'étape 3 annonce « je ne vous relancerai plus » : le CRM ne doit plus
-      -- programmer de relance ni garder de tâche ouverte.
-      IF v_b.sequence_etape = 3 THEN
+      -- La séquence s'arrête à la relance unique (étape 2 depuis le 18/12/2026 ;
+      -- étape 3 pour une ancienne file) : le CRM ne doit plus programmer de
+      -- relance ni garder de tâche ouverte.
+      IF v_b.sequence_etape >= 2 THEN
         UPDATE public.sales_contacts
            SET sequence_active = false, prochaine_action_le = NULL, a_rappeler = false, maj_le = now()
          WHERE id = v_contact_id;
@@ -28061,7 +28062,7 @@ ALTER FUNCTION "public"."fn_creer_mission_multi_jours_v2"("p_intitule" "text", "
 
 
 CREATE OR REPLACE FUNCTION "public"."fn_creer_mission_multi_jours_v3"("p_intitule" "text", "p_description" "text", "p_profession_requise" "public"."type_profession", "p_service" "text", "p_taux_horaire_base" numeric, "p_est_urgente" boolean, "p_niveau_urgence" integer, "p_mode_attribution" "text", "p_specialite_medicale_requise" "text", "p_accepte_non_specialises" boolean, "p_creneaux" "jsonb", "p_type_contrat_recherche" "text", "p_mode_remuneration" "text", "p_retrocession_pct" numeric, "p_nature_tva_prestation" "text") RETURNS "jsonb"
-    LANGUAGE "plpgsql"
+    LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO ''
     AS $$
 DECLARE
@@ -28070,6 +28071,9 @@ DECLARE
   v_nature_effective text;
   v_statut_tva_effectif text;
 BEGIN
+  IF auth.uid() IS NULL OR public.fn_compte_auth_actif() IS NOT TRUE THEN
+    RAISE EXCEPTION 'Non authentifié' USING ERRCODE='28000';
+  END IF;
   IF p_type_contrat_recherche IN ('LIBERAL', 'TOUS')
      AND (
        p_nature_tva_prestation IS NULL
@@ -35683,6 +35687,7 @@ DECLARE
   v_cand RECORD;
   v_attribution jsonb;
   v_message text;
+  v_operation uuid;
 BEGIN
   IF v_uid IS NULL THEN
     RETURN jsonb_build_object('success', false, 'error', 'Non authentifié');
@@ -35710,8 +35715,10 @@ BEGIN
     RETURN jsonb_build_object('success', false, 'error', 'Candidature introuvable');
   END IF;
 
-  IF NOT est_admin() AND v_cand.etablissement_id <> v_etab_id THEN
-    RETURN jsonb_build_object('success', false, 'error', 'Cette candidature n''appartient pas à votre étab');
+  -- Même habilitation que fn_traiter_candidature : permission candidatures sur l'établissement de la mission
+  -- (administration comprise).
+  IF public.fn_a_permission_etablissement('candidatures', v_cand.etablissement_id) IS NOT TRUE THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Non autorisé');
   END IF;
 
   IF v_cand.statut <> 'EN_ATTENTE_VALIDATION_ETAB' THEN
@@ -35744,16 +35751,33 @@ BEGIN
         || jsonb_build_object('error', COALESCE(v_attribution->>'error', 'Attribution impossible'));
     END IF;
 
+    v_operation := gen_random_uuid();
+    INSERT INTO private.candidature_transition_context
+      (operation_id, backend_pid, transaction_id, candidature_id, mission_id, allowed_status)
+    VALUES (v_operation, pg_backend_pid(), txid_current(), p_candidature_id, v_cand.mission_id, 'ACCEPTEE');
     UPDATE candidatures
     SET statut = 'ACCEPTEE', traite_le = NOW()
     WHERE id = p_candidature_id;
+    DELETE FROM private.candidature_transition_context WHERE operation_id = v_operation;
 
+    -- Autres candidatures et propositions de la mission refusées par le contexte de transition canonique,
+    -- limité à ces lignes et à cette transaction.
+    v_operation := gen_random_uuid();
+    INSERT INTO private.candidature_transition_context
+      (operation_id, backend_pid, transaction_id, candidature_id, mission_id, allowed_status)
+    SELECT v_operation, pg_backend_pid(), txid_current(), c.id, c.mission_id, 'REFUSEE'
+      FROM candidatures c
+     WHERE c.mission_id = v_cand.mission_id
+       AND c.id <> p_candidature_id
+       AND c.statut IN ('EN_ATTENTE','EN_ATTENTE_VALIDATION_ETAB','PROPOSEE');
     UPDATE candidatures
     SET statut = 'REFUSEE', traite_le = NOW(),
         motif_refus = COALESCE(motif_refus, 'Mission attribuée à un autre soignant')
-    WHERE mission_id = v_cand.mission_id
-      AND id <> p_candidature_id
+    WHERE id IN (SELECT ctx.candidature_id
+                   FROM private.candidature_transition_context ctx
+                  WHERE ctx.operation_id = v_operation)
       AND statut IN ('EN_ATTENTE','EN_ATTENTE_VALIDATION_ETAB','PROPOSEE');
+    DELETE FROM private.candidature_transition_context WHERE operation_id = v_operation;
 
     INSERT INTO notifications (destinataire_id, type_destinataire, type, titre, corps, lien, type_ressource, id_ressource)
     VALUES (
@@ -35775,10 +35799,15 @@ BEGIN
 
     RETURN jsonb_build_object('success', true, 'action', 'VALIDER', 'mission_id', v_cand.mission_id);
   ELSE
+    v_operation := gen_random_uuid();
+    INSERT INTO private.candidature_transition_context
+      (operation_id, backend_pid, transaction_id, candidature_id, mission_id, allowed_status)
+    VALUES (v_operation, pg_backend_pid(), txid_current(), p_candidature_id, v_cand.mission_id, 'REFUSEE');
     UPDATE candidatures
     SET statut = 'REFUSEE', traite_le = NOW(),
         motif_refus = COALESCE(p_motif_refus, 'Candidature refusée par l''établissement')
     WHERE id = p_candidature_id;
+    DELETE FROM private.candidature_transition_context WHERE operation_id = v_operation;
 
     INSERT INTO notifications (destinataire_id, type_destinataire, type, titre, corps, lien, type_ressource, id_ressource)
     VALUES (
@@ -50257,12 +50286,14 @@ DECLARE
   v_choix text;
   v_candidature_id uuid;
   v_candidature_statut text;
+  v_operation_id uuid;
 BEGIN
   SELECT * INTO v_mission FROM public.missions WHERE id = p_mission_id FOR UPDATE;
   IF NOT FOUND THEN RETURN jsonb_build_object('error', 'Mission introuvable'); END IF;
-  IF NOT public.est_admin()
-     AND v_mission.etablissement_id IS DISTINCT FROM public.mon_etablissement_id() THEN
-    RETURN jsonb_build_object('error', 'Accès refusé');
+  -- Même habilitation que fn_traiter_candidature : permission candidatures sur l'établissement de la mission
+  -- (administration comprise), avant toute écriture et avant le contexte de transition.
+  IF public.fn_a_permission_etablissement('candidatures', v_mission.etablissement_id) IS NOT TRUE THEN
+    RETURN jsonb_build_object('error', 'Non autorisé');
   END IF;
   IF v_mission.statut <> 'OUVERTE' THEN
     RETURN jsonb_build_object('error', 'La mission n’est plus ouverte');
@@ -50299,12 +50330,27 @@ BEGIN
     );
   END IF;
 
+  -- Proposition de plus de 2 h à ce soignant pour cette mission : expirée par le contexte de transition canonique,
+  -- limité à ces lignes et à cette transaction.
+  v_operation_id := gen_random_uuid();
+  INSERT INTO private.candidature_transition_context (
+    operation_id, backend_pid, transaction_id,
+    candidature_id, mission_id, allowed_status
+  )
+  SELECT v_operation_id, pg_backend_pid(), txid_current(), c.id, c.mission_id, 'EXPIREE'
+    FROM public.candidatures c
+   WHERE c.mission_id = p_mission_id
+     AND c.soignant_id = p_soignant_id
+     AND c.statut = 'PROPOSEE'
+     AND c.cree_le < now() - interval '2 hours';
   UPDATE public.candidatures
      SET statut = 'EXPIREE', traite_le = now()
    WHERE mission_id = p_mission_id
      AND soignant_id = p_soignant_id
      AND statut = 'PROPOSEE'
      AND cree_le < now() - interval '2 hours';
+  DELETE FROM private.candidature_transition_context
+   WHERE operation_id = v_operation_id;
 
   SELECT id, statut
     INTO v_candidature_id, v_candidature_statut
@@ -50324,10 +50370,15 @@ BEGIN
       p_mission_id, p_soignant_id, 'PROPOSEE', v_choix
     ) RETURNING id INTO v_candidature_id;
   ELSE
-    PERFORM set_config(
-      'jolene.candidature_reactivation_ctx',
-      p_mission_id::text || ':' || p_soignant_id::text,
-      true
+    -- Nouvelle proposition après un refus ou une expiration : contexte de transition canonique,
+    -- limité à cette ligne et à cette transaction.
+    v_operation_id := gen_random_uuid();
+    INSERT INTO private.candidature_transition_context (
+      operation_id, backend_pid, transaction_id,
+      candidature_id, mission_id, allowed_status
+    ) VALUES (
+      v_operation_id, pg_backend_pid(), txid_current(),
+      v_candidature_id, p_mission_id, 'PROPOSEE'
     );
     UPDATE public.candidatures
        SET statut = 'PROPOSEE',
@@ -50336,7 +50387,8 @@ BEGIN
            motif_refus = NULL,
            cree_le = now()
      WHERE id = v_candidature_id;
-    PERFORM set_config('jolene.candidature_reactivation_ctx', '', true);
+    DELETE FROM private.candidature_transition_context
+     WHERE operation_id = v_operation_id;
   END IF;
 
   PERFORM public.fn_ecrire_audit_safe(
@@ -50608,7 +50660,7 @@ ALTER FUNCTION "public"."fn_protect_bulletin_paie_immutability"() OWNER TO "post
 CREATE OR REPLACE FUNCTION "public"."fn_protect_candidature_statut"() RETURNS "trigger"
     LANGUAGE "plpgsql" SECURITY DEFINER
     SET "search_path" TO 'public'
-    AS $$
+    AS $_$
 BEGIN
   IF COALESCE(current_setting('request.jwt.claim.role', true), '') = 'service_role' THEN
     RETURN NEW;
@@ -50638,6 +50690,16 @@ BEGIN
       NEW.message := OLD.message;
       RETURN NEW;
     END IF;
+    IF OLD.statut IN ('EN_ATTENTE', 'EN_ATTENTE_VALIDATION_ETAB')
+       AND NEW.statut = 'ACCEPTEE' THEN
+      NEW.message := OLD.message;
+      RETURN NEW;
+    END IF;
+    IF OLD.statut IN ('REFUSEE', 'EXPIREE')
+       AND NEW.statut = 'PROPOSEE' THEN
+      NEW.message := OLD.message;
+      RETURN NEW;
+    END IF;
     RAISE EXCEPTION 'Transition de statut candidature non autorisée: % → %', OLD.statut, NEW.statut;
   END IF;
 
@@ -50659,7 +50721,17 @@ BEGIN
           OLD.statut, NEW.statut;
       END IF;
     END IF;
-    IF NEW.message IS DISTINCT FROM OLD.message AND OLD.statut <> 'EN_ATTENTE' THEN
+    IF NEW.message IS DISTINCT FROM OLD.message AND OLD.statut <> 'EN_ATTENTE'
+       AND NOT (
+         -- Suppression du compte (fn_supprimer_mon_compte) : effacement du message seulement, dans la transaction qui
+         -- anonymise le profil du soignant appelant.
+         NEW.message IS NULL
+         AND EXISTS (SELECT 1
+                       FROM public.soignants s
+                      WHERE s.id = auth.uid()
+                        AND s.supprime_le = now()
+                        AND s.email ~ '^[a-f0-9]{64}@supprime[.]jolene[.]app$')
+       ) THEN
       RAISE EXCEPTION 'Vous ne pouvez plus modifier votre message';
     END IF;
     NEW.motif_refus := OLD.motif_refus;
@@ -50668,23 +50740,11 @@ BEGIN
   END IF;
 
   IF public.mon_etablissement_id() IS NOT NULL THEN
-    IF NEW.mission_id IS DISTINCT FROM OLD.mission_id
-       OR NEW.soignant_id IS DISTINCT FROM OLD.soignant_id THEN
-      RAISE EXCEPTION 'Modification interdite';
-    END IF;
-    IF NEW.statut IS DISTINCT FROM OLD.statut
-       AND NOT (
-         (OLD.statut = 'EN_ATTENTE' AND NEW.statut IN ('ACCEPTEE', 'REFUSEE'))
-         OR (OLD.statut = 'EN_ATTENTE_VALIDATION_ETAB' AND NEW.statut IN ('ACCEPTEE', 'REFUSEE'))
-         OR (OLD.statut = 'PROPOSEE' AND NEW.statut IN ('ACCEPTEE', 'REFUSEE', 'EXPIREE'))
-       ) THEN
-      RAISE EXCEPTION 'Transition de statut candidature non autorisée: % → %', OLD.statut, NEW.statut;
-    END IF;
-    RETURN NEW;
+    RAISE EXCEPTION 'Une candidature est modifiée par les fonctions serveur seulement (décision, proposition)';
   END IF;
   RAISE EXCEPTION 'Accès refusé à cette candidature';
 END;
-$$;
+$_$;
 
 
 ALTER FUNCTION "public"."fn_protect_candidature_statut"() OWNER TO "postgres";
@@ -62826,6 +62886,7 @@ DECLARE
   v_mission_id uuid;
   v_result jsonb;
   v_notification jsonb;
+  v_operation uuid := pg_catalog.gen_random_uuid();
 BEGIN
   IF p_decision IS NULL
      OR p_decision NOT IN ('ACCEPTEE', 'REFUSEE') THEN
@@ -62873,10 +62934,17 @@ BEGIN
   END IF;
 
   IF p_decision = 'REFUSEE' THEN
+    -- Décision par le contexte de transition canonique, limité à cette ligne et à cette transaction.
+    INSERT INTO private.candidature_transition_context
+      (operation_id, backend_pid, transaction_id, candidature_id, mission_id, allowed_status)
+    SELECT v_operation, pg_catalog.pg_backend_pid(), pg_catalog.txid_current(), c.id, c.mission_id, 'REFUSEE'
+      FROM public.candidatures c
+     WHERE c.id = p_candidature_id;
     UPDATE public.candidatures
     SET statut = 'REFUSEE', motif_refus = p_motif,
         traite_le = pg_catalog.now()
     WHERE id = p_candidature_id;
+    DELETE FROM private.candidature_transition_context WHERE operation_id = v_operation;
 
     INSERT INTO public.notifications (
       destinataire_id, type, titre, corps, lien, type_destinataire
@@ -62926,6 +62994,19 @@ BEGIN
     RETURN v_result;
   END IF;
 
+  -- Acceptation, puis refus des autres candidatures en attente, par le contexte de transition canonique.
+  INSERT INTO private.candidature_transition_context
+    (operation_id, backend_pid, transaction_id, candidature_id, mission_id, allowed_status)
+  SELECT v_operation, pg_catalog.pg_backend_pid(), pg_catalog.txid_current(), c.id, c.mission_id, 'ACCEPTEE'
+    FROM public.candidatures c
+   WHERE c.id = p_candidature_id;
+  INSERT INTO private.candidature_transition_context
+    (operation_id, backend_pid, transaction_id, candidature_id, mission_id, allowed_status)
+  SELECT v_operation, pg_catalog.pg_backend_pid(), pg_catalog.txid_current(), c.id, c.mission_id, 'REFUSEE'
+    FROM public.candidatures c
+   WHERE c.mission_id = v_candidature.mission_id
+     AND c.id <> p_candidature_id
+     AND c.statut::text IN ('EN_ATTENTE', 'EN_ATTENTE_VALIDATION_ETAB');
   UPDATE public.candidatures
   SET statut = 'ACCEPTEE', traite_le = pg_catalog.now()
   WHERE id = p_candidature_id;
@@ -62936,6 +63017,7 @@ BEGIN
   WHERE mission_id = v_candidature.mission_id
     AND id <> p_candidature_id
     AND statut::text IN ('EN_ATTENTE', 'EN_ATTENTE_VALIDATION_ETAB');
+  DELETE FROM private.candidature_transition_context WHERE operation_id = v_operation;
 
   v_notification := public.fn_notifier_candidature_acceptee(
     v_candidature.mission_id,
@@ -63841,8 +63923,8 @@ BEGIN
       );
 
       BEGIN
-        v_url := public.fn_lire_secret_cron('supabase_url');
-        v_token := public.fn_lire_secret_cron('service_role_key');
+        SELECT NULLIF(btrim(ds.decrypted_secret), '') INTO v_url FROM vault.decrypted_secrets ds WHERE ds.name = 'supabase_url' LIMIT 1;
+        v_token := public.fn_lire_secret_cron();
         IF v_url IS NOT NULL AND v_token IS NOT NULL THEN
           PERFORM net.http_post(
             url := v_url || '/functions/v1/send-email',
@@ -63853,8 +63935,8 @@ BEGIN
               'data', jsonb_build_object('prenom', v_soignant_prenom, 'raison', 'absences_sans_prevenir', 'nb_absences', v_nb_total)
             )
           );
-        END IF;
-      EXCEPTION WHEN OTHERS THEN NULL;
+        ELSE RAISE WARNING 'fn_trg_compteur_absences_sans_prevenir : e-mail COMPTE_SUSPENDU non envoyé (URL ou clé absente du Vault)'; END IF;
+      EXCEPTION WHEN OTHERS THEN RAISE WARNING 'fn_trg_compteur_absences_sans_prevenir : e-mail COMPTE_SUSPENDU non envoyé (SQLSTATE %)', SQLSTATE;
       END;
     END IF;
   END IF;
@@ -70265,7 +70347,7 @@ CREATE TABLE IF NOT EXISTS "public"."emails_envoyes" (
     "idempotency_key" "text",
     CONSTRAINT "emails_envoyes_idempotency_key_check" CHECK ((("idempotency_key" IS NULL) OR ("idempotency_key" ~ '^[A-Za-z0-9][A-Za-z0-9._:-]{7,199}$'::"text"))),
     CONSTRAINT "emails_envoyes_statut_check" CHECK (("statut" = ANY (ARRAY['ENVOYE'::"text", 'DELIVRE'::"text", 'OUVERT'::"text", 'ERREUR'::"text"]))),
-    CONSTRAINT "emails_envoyes_type_check" CHECK (("type" = ANY (ARRAY['BIENVENUE_SOIGNANT'::"text", 'BIENVENUE_ETABLISSEMENT'::"text", 'MISSION_ACCEPTEE'::"text", 'MISSION_ANNULEE'::"text", 'MISSION_TERMINEE'::"text", 'MISSION_RAPPEL'::"text", 'FACTURE_MENSUELLE'::"text", 'FACTURE_PAYEE'::"text", 'DOCUMENT_EXPIRANT'::"text", 'RECAP_HEBDO_SOIGNANT'::"text", 'RECAP_HEBDO_ETABLISSEMENT'::"text", 'CONVERSION_LIBERAL'::"text", 'RESET_MOT_DE_PASSE'::"text", 'GENERAL'::"text", 'MISSION_ACCEPTEE_SOIGNANT'::"text", 'MISSION_ACCEPTEE_ETABLISSEMENT'::"text", 'RAPPEL_MISSION'::"text", 'CONTRAT_A_SIGNER'::"text", 'CONTRAT_SIGNE'::"text", 'FACTURE_EMISE'::"text", 'RAPPEL_FACTURE'::"text", 'ELIGIBLE_LIBERAL'::"text", 'RECAP_HEBDO'::"text", 'RAPPEL_DOCUMENTS'::"text", 'MISSION_URGENTE'::"text", 'MISSION_PROPOSEE'::"text", 'EVALUATION_RECUE'::"text", 'PAIEMENT_CONFIRME'::"text", 'PARRAINAGE_PRIME_VERSEE'::"text", 'ADMIN_BROADCAST'::"text", 'MISSION_NON_POURVUE'::"text", 'PAIEMENT_RAPIDE_RECU'::"text", 'LITIGE_OUVERTURE'::"text", 'LITIGE_NOUVEAU_MESSAGE'::"text", 'LITIGE_ESCALADE_ADMIN'::"text", 'LITIGE_RESOLU_AJUSTE'::"text", 'AVOIR_EMIS'::"text", 'REMBOURSEMENT_CONFIRME'::"text", 'LITIGE_RAPPEL_J1'::"text", 'LITIGE_RAPPEL_J3'::"text", 'LITIGE_RAPPEL_J5'::"text", 'REGULARISATION_SOCIALE_REQUISE'::"text", 'LITIGE_MEDIATION_PRIORITAIRE'::"text", 'COMMISSION_AJUSTEE'::"text", 'CHARGE_FAILED_ETAB'::"text", 'DISPUTE_OUVERTE_ADMIN'::"text", 'DISPUTE_CLOSE_ADMIN'::"text", 'PAYOUT_FAILED_ADMIN'::"text", 'PAYOUT_FAILED_SOIGNANT'::"text", 'PAYOUT_CANCELED_ADMIN'::"text", 'REFUND_ECHEC_ADMIN'::"text", 'PAIEMENT_SOIGNANT_DECLARE'::"text", 'RAPPEL_PAIEMENT_J7'::"text", 'PAIEMENT_RETARD_J21'::"text", 'PUBLICATION_SUSPENDUE'::"text", 'PUBLICATION_REACTIVEE'::"text", 'CONTRAT_TRAVAIL_DEPOSE'::"text", 'CONTRAT_TRAVAIL_RAPPEL_ETAB'::"text", 'CONTRAT_TRAVAIL_MANQUANT_SOIGNANT'::"text", 'SERIE_SOIGNANT_J0'::"text", 'SERIE_SOIGNANT_J1'::"text", 'SERIE_SOIGNANT_J3'::"text", 'SERIE_SOIGNANT_J7'::"text", 'SERIE_ETAB_J0'::"text", 'SERIE_ETAB_J1'::"text", 'SERIE_ETAB_J3'::"text", 'SERIE_ETAB_J7'::"text", 'NOUVELLES_MISSIONS_FILTRE'::"text", 'NOUVEAUX_SOIGNANTS_FILTRE'::"text", 'MISSION_URGENTE_POOL'::"text", 'FAVORI_NOUVELLE_MISSION'::"text", 'COMPTE_SUSPENDU'::"text", 'COMPTE_REACTIVE'::"text", 'RAPPEL_NOTATION_ETAB'::"text", 'RAPPEL_NOTATION_SOIGNANT'::"text", 'INVITATION_EQUIPE_ETAB'::"text", 'DPAE_DECLAREE_SOIGNANT'::"text", 'DPAE_ANNULATION_RAPPEL'::"text", 'NOTIFICATION_PUSH_FALLBACK'::"text", 'CONFIRMATION_EMAIL_PRO_ETAB'::"text"])))
+    CONSTRAINT "emails_envoyes_type_check" CHECK (("type" = ANY (ARRAY['BIENVENUE_SOIGNANT'::"text", 'BIENVENUE_ETABLISSEMENT'::"text", 'MISSION_ACCEPTEE'::"text", 'MISSION_ANNULEE'::"text", 'MISSION_TERMINEE'::"text", 'MISSION_RAPPEL'::"text", 'FACTURE_MENSUELLE'::"text", 'FACTURE_PAYEE'::"text", 'DOCUMENT_EXPIRANT'::"text", 'RECAP_HEBDO_SOIGNANT'::"text", 'RECAP_HEBDO_ETABLISSEMENT'::"text", 'CONVERSION_LIBERAL'::"text", 'RESET_MOT_DE_PASSE'::"text", 'GENERAL'::"text", 'MISSION_ACCEPTEE_SOIGNANT'::"text", 'MISSION_ACCEPTEE_ETABLISSEMENT'::"text", 'RAPPEL_MISSION'::"text", 'CONTRAT_A_SIGNER'::"text", 'CONTRAT_SIGNE'::"text", 'FACTURE_EMISE'::"text", 'RAPPEL_FACTURE'::"text", 'ELIGIBLE_LIBERAL'::"text", 'RECAP_HEBDO'::"text", 'RAPPEL_DOCUMENTS'::"text", 'MISSION_URGENTE'::"text", 'MISSION_PROPOSEE'::"text", 'EVALUATION_RECUE'::"text", 'PAIEMENT_CONFIRME'::"text", 'PARRAINAGE_PRIME_VERSEE'::"text", 'ADMIN_BROADCAST'::"text", 'MISSION_NON_POURVUE'::"text", 'PAIEMENT_RAPIDE_RECU'::"text", 'LITIGE_OUVERTURE'::"text", 'LITIGE_NOUVEAU_MESSAGE'::"text", 'LITIGE_ESCALADE_ADMIN'::"text", 'LITIGE_RESOLU_AJUSTE'::"text", 'AVOIR_EMIS'::"text", 'REMBOURSEMENT_CONFIRME'::"text", 'LITIGE_RAPPEL_J1'::"text", 'LITIGE_RAPPEL_J3'::"text", 'LITIGE_RAPPEL_J5'::"text", 'REGULARISATION_SOCIALE_REQUISE'::"text", 'LITIGE_MEDIATION_PRIORITAIRE'::"text", 'COMMISSION_AJUSTEE'::"text", 'CHARGE_FAILED_ETAB'::"text", 'DISPUTE_OUVERTE_ADMIN'::"text", 'DISPUTE_CLOSE_ADMIN'::"text", 'PAYOUT_FAILED_ADMIN'::"text", 'PAYOUT_FAILED_SOIGNANT'::"text", 'PAYOUT_CANCELED_ADMIN'::"text", 'REFUND_ECHEC_ADMIN'::"text", 'PAIEMENT_SOIGNANT_DECLARE'::"text", 'RAPPEL_PAIEMENT_J7'::"text", 'PAIEMENT_RETARD_J21'::"text", 'PUBLICATION_SUSPENDUE'::"text", 'PUBLICATION_REACTIVEE'::"text", 'CONTRAT_TRAVAIL_DEPOSE'::"text", 'CONTRAT_TRAVAIL_RAPPEL_ETAB'::"text", 'CONTRAT_TRAVAIL_MANQUANT_SOIGNANT'::"text", 'SERIE_SOIGNANT_J0'::"text", 'SERIE_SOIGNANT_J1'::"text", 'SERIE_SOIGNANT_J3'::"text", 'SERIE_SOIGNANT_J7'::"text", 'SERIE_ETAB_J1'::"text", 'SERIE_ETAB_J3'::"text", 'SERIE_ETAB_J7'::"text", 'NOUVELLES_MISSIONS_FILTRE'::"text", 'NOUVEAUX_SOIGNANTS_FILTRE'::"text", 'MISSION_URGENTE_POOL'::"text", 'FAVORI_NOUVELLE_MISSION'::"text", 'COMPTE_SUSPENDU'::"text", 'COMPTE_REACTIVE'::"text", 'RAPPEL_NOTATION_ETAB'::"text", 'RAPPEL_NOTATION_SOIGNANT'::"text", 'INVITATION_EQUIPE_ETAB'::"text", 'DPAE_DECLAREE_SOIGNANT'::"text", 'DPAE_ANNULATION_RAPPEL'::"text", 'NOTIFICATION_PUSH_FALLBACK'::"text", 'CONFIRMATION_EMAIL_PRO_ETAB'::"text", 'ETABLISSEMENT_VERIFIE'::"text", 'ETABLISSEMENT_DOSSIER_A_COMPLETER'::"text"])))
 );
 
 ALTER TABLE ONLY "public"."emails_envoyes" FORCE ROW LEVEL SECURITY;
@@ -76659,6 +76741,10 @@ CREATE OR REPLACE TRIGGER "trg_00_bloquer_retrocession_prelaunch" BEFORE INSERT 
 
 
 
+CREATE OR REPLACE TRIGGER "trg_00_candidature_date_serveur" BEFORE INSERT OR UPDATE OF "cree_le" ON "public"."candidatures" FOR EACH ROW EXECUTE FUNCTION "private"."fn_trg_candidature_date_serveur"();
+
+
+
 CREATE OR REPLACE TRIGGER "trg_00_normaliser_nature_correction_facture" BEFORE INSERT OR UPDATE OF "type_document", "facture_precedente_id", "litige_id", "nature_correction" ON "public"."factures_honoraires" FOR EACH ROW EXECUTE FUNCTION "public"."fn_normaliser_nature_correction_facture"();
 
 
@@ -77595,6 +77681,10 @@ CREATE OR REPLACE TRIGGER "trg_verrouiller_proposition_litige_en_attente" BEFORE
 
 
 
+CREATE OR REPLACE TRIGGER "trg_zz_annoncer_decision_etablissement" AFTER UPDATE OF "statut_verification" ON "public"."etablissements" FOR EACH ROW WHEN ((("old"."statut_verification" IS DISTINCT FROM "new"."statut_verification") AND ("new"."statut_verification" = ANY (ARRAY['VERIFIE'::"text", 'REJETE'::"text"])))) EXECUTE FUNCTION "private"."fn_trg_annoncer_decision_etablissement"();
+
+
+
 CREATE OR REPLACE TRIGGER "trg_zz_geler_mission" BEFORE UPDATE ON "public"."missions" FOR EACH ROW EXECUTE FUNCTION "public"."fn_geler_mission_a_assignation"();
 
 
@@ -77611,6 +77701,10 @@ CREATE OR REPLACE TRIGGER "trg_zz_invalider_provenance_rib_etablissement" BEFORE
 
 
 
+CREATE OR REPLACE TRIGGER "trg_zz_signaler_dossier_etablissement_complet" AFTER UPDATE ON "public"."etablissements" FOR EACH ROW WHEN ((("new"."supprime_le" IS NULL) AND (COALESCE("new"."statut_verification", 'EN_ATTENTE'::"text") = ANY (ARRAY['EN_ATTENTE'::"text", 'EN_COURS'::"text"])) AND ("new"."siret" IS NOT NULL) AND ("new"."finess" IS NOT NULL) AND ("new"."contrat_service_signe" IS TRUE) AND ("new"."representant_piece_s3_key" IS NOT NULL) AND (("new"."rattachement_verifie" IS TRUE) OR ("new"."justificatif_fonction_s3_key" IS NOT NULL)) AND (NOT (("old"."supprime_le" IS NULL) AND (COALESCE("old"."statut_verification", 'EN_ATTENTE'::"text") = ANY (ARRAY['EN_ATTENTE'::"text", 'EN_COURS'::"text"])) AND ("old"."siret" IS NOT NULL) AND ("old"."finess" IS NOT NULL) AND ("old"."contrat_service_signe" IS TRUE) AND ("old"."representant_piece_s3_key" IS NOT NULL) AND (("old"."rattachement_verifie" IS TRUE) OR ("old"."justificatif_fonction_s3_key" IS NOT NULL)))))) EXECUTE FUNCTION "private"."fn_trg_signaler_dossier_etablissement_complet"();
+
+
+
 CREATE CONSTRAINT TRIGGER "trg_zz_taux_minimum_salarie_creation" AFTER INSERT ON "public"."missions" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION "private"."fn_trg_verifier_taux_minimum_salarie"();
 
 
@@ -77620,6 +77714,10 @@ CREATE CONSTRAINT TRIGGER "trg_zz_taux_minimum_salarie_modification" AFTER UPDAT
 
 
 CREATE OR REPLACE TRIGGER "trg_zzz_corriger_strategie_facturation" BEFORE UPDATE OF "statut" ON "public"."missions" FOR EACH ROW EXECUTE FUNCTION "public"."fn_corriger_strategie_facturation_assignation"();
+
+
+
+CREATE OR REPLACE TRIGGER "trg_zzz_email_etablissement_verifie" AFTER UPDATE OF "statut_verification" ON "public"."etablissements" FOR EACH ROW WHEN ((("old"."statut_verification" IS DISTINCT FROM "new"."statut_verification") AND ("new"."statut_verification" = 'VERIFIE'::"text"))) EXECUTE FUNCTION "private"."fn_trg_email_etablissement_verifie"();
 
 
 
@@ -78940,7 +79038,9 @@ CREATE POLICY "css_select" ON "public"."contrats_service_signatures" FOR SELECT 
 
 
 
-CREATE POLICY "ctm_insert" ON "public"."contrats_travail_missions" FOR INSERT TO "authenticated" WITH CHECK ((( SELECT "public"."est_admin"() AS "est_admin") OR (("etablissement_id" = ( SELECT "public"."mon_etablissement_id"() AS "mon_etablissement_id")) AND ( SELECT "public"."fn_a_permission_etablissement"('contrats'::"text", "contrats_travail_missions"."etablissement_id") AS "fn_a_permission_etablissement"))));
+CREATE POLICY "ctm_insert" ON "public"."contrats_travail_missions" FOR INSERT TO "authenticated" WITH CHECK ((("ia_resultat" IS NULL) AND ("ia_coherent" IS NULL) AND ("ia_verifie_le" IS NULL) AND (EXISTS ( SELECT 1
+   FROM "public"."missions" "m"
+  WHERE (("m"."id" = "contrats_travail_missions"."mission_id") AND ("m"."etablissement_id" = "contrats_travail_missions"."etablissement_id") AND ("m"."soignant_assigne_id" = "contrats_travail_missions"."soignant_id")))) AND (( SELECT "public"."est_admin"() AS "est_admin") OR (("etablissement_id" = ( SELECT "public"."mon_etablissement_id"() AS "mon_etablissement_id")) AND ( SELECT "public"."fn_a_permission_etablissement"('contrats'::"text", "contrats_travail_missions"."etablissement_id") AS "fn_a_permission_etablissement")))));
 
 
 
@@ -79535,11 +79635,9 @@ CREATE POLICY "pol_cand_delete" ON "public"."candidatures" FOR DELETE TO "authen
 
 
 
-CREATE POLICY "pol_cand_insert" ON "public"."candidatures" FOR INSERT TO "authenticated" WITH CHECK (((("soignant_id" = ( SELECT "auth"."uid"() AS "uid")) AND (EXISTS ( SELECT 1
+CREATE POLICY "pol_cand_insert" ON "public"."candidatures" FOR INSERT TO "authenticated" WITH CHECK ((( SELECT "public"."est_admin"() AS "est_admin") OR (("statut" = 'PROPOSEE'::"text") AND ("acceptee_a" IS NULL) AND ("traite_le" IS NULL) AND ("motif_refus" IS NULL) AND ("type_contrat_choisi" IS NULL) AND (EXISTS ( SELECT 1
    FROM "public"."missions" "m"
-  WHERE (("m"."id" = "candidatures"."mission_id") AND "private"."fn_comptes_meme_cohorte_test"(( SELECT "auth"."uid"() AS "uid"), "m"."etablissement_id"))))) OR ( SELECT "public"."est_admin"() AS "est_admin") OR (EXISTS ( SELECT 1
-   FROM "public"."missions" "m"
-  WHERE (("m"."id" = "candidatures"."mission_id") AND ("m"."etablissement_id" = ( SELECT "public"."mon_etablissement_id"() AS "mon_etablissement_id")) AND "private"."fn_comptes_meme_cohorte_test"("candidatures"."soignant_id", "m"."etablissement_id") AND ( SELECT "public"."fn_a_permission_etablissement"('candidatures'::"text", "m"."etablissement_id") AS "fn_a_permission_etablissement"))))));
+  WHERE (("m"."id" = "candidatures"."mission_id") AND ("m"."etablissement_id" = ( SELECT "public"."mon_etablissement_id"() AS "mon_etablissement_id")) AND "private"."fn_comptes_meme_cohorte_test"("candidatures"."soignant_id", "m"."etablissement_id") AND ( SELECT "public"."fn_a_permission_etablissement"('candidatures'::"text", "m"."etablissement_id") AS "fn_a_permission_etablissement")))))));
 
 
 
@@ -81238,7 +81336,7 @@ GRANT ALL ON TABLE "public"."externalisation_actions" TO "service_role";
 
 
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE "public"."missions" TO "authenticated";
+GRANT SELECT,INSERT,DELETE ON TABLE "public"."missions" TO "authenticated";
 GRANT ALL ON TABLE "public"."missions" TO "service_role";
 
 
@@ -83741,7 +83839,6 @@ GRANT ALL ON FUNCTION "public"."fn_donner_consentement_ping_gps"("p_consent" boo
 
 
 REVOKE ALL ON FUNCTION "public"."fn_ecrire_audit"("p_acteur_id" "uuid", "p_type_acteur" "text", "p_action" "text", "p_type_ressource" "text", "p_id_ressource" "uuid", "p_cle_s3" "text", "p_details" "jsonb", "p_ip" "inet", "p_navigateur" "text") FROM PUBLIC;
-GRANT ALL ON FUNCTION "public"."fn_ecrire_audit"("p_acteur_id" "uuid", "p_type_acteur" "text", "p_action" "text", "p_type_ressource" "text", "p_id_ressource" "uuid", "p_cle_s3" "text", "p_details" "jsonb", "p_ip" "inet", "p_navigateur" "text") TO "authenticated";
 GRANT ALL ON FUNCTION "public"."fn_ecrire_audit"("p_acteur_id" "uuid", "p_type_acteur" "text", "p_action" "text", "p_type_ressource" "text", "p_id_ressource" "uuid", "p_cle_s3" "text", "p_details" "jsonb", "p_ip" "inet", "p_navigateur" "text") TO "service_role";
 
 
@@ -87304,7 +87401,7 @@ GRANT ALL ON TABLE "public"."evaluations" TO "service_role";
 
 
 
-GRANT SELECT,INSERT,UPDATE ON TABLE "public"."notations_missions" TO "authenticated";
+GRANT SELECT ON TABLE "public"."notations_missions" TO "authenticated";
 GRANT ALL ON TABLE "public"."notations_missions" TO "service_role";
 
 
@@ -87440,7 +87537,7 @@ GRANT ALL ON TABLE "public"."invoice_audit_log" TO "service_role";
 
 
 
-GRANT SELECT,INSERT ON TABLE "public"."journaux_audit" TO "authenticated";
+GRANT SELECT ON TABLE "public"."journaux_audit" TO "authenticated";
 GRANT ALL ON TABLE "public"."journaux_audit" TO "service_role";
 
 
@@ -87539,7 +87636,7 @@ GRANT ALL ON TABLE "public"."paiements_mission" TO "service_role";
 
 
 
-GRANT SELECT,INSERT,UPDATE ON TABLE "public"."paiements_soignant" TO "authenticated";
+GRANT SELECT,INSERT ON TABLE "public"."paiements_soignant" TO "authenticated";
 GRANT ALL ON TABLE "public"."paiements_soignant" TO "service_role";
 
 
@@ -87574,7 +87671,7 @@ GRANT ALL ON TABLE "public"."parrainages" TO "service_role";
 
 
 
-GRANT SELECT,INSERT ON TABLE "public"."parrainages_etablissements" TO "authenticated";
+GRANT SELECT ON TABLE "public"."parrainages_etablissements" TO "authenticated";
 GRANT ALL ON TABLE "public"."parrainages_etablissements" TO "service_role";
 
 
@@ -87585,7 +87682,7 @@ GRANT ALL ON TABLE "public"."partages_rib" TO "service_role";
 
 
 GRANT ALL ON TABLE "public"."pauses_presence" TO "service_role";
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE "public"."pauses_presence" TO "authenticated";
+GRANT SELECT,DELETE,UPDATE ON TABLE "public"."pauses_presence" TO "authenticated";
 
 
 
@@ -87613,7 +87710,7 @@ GRANT SELECT ON TABLE "public"."presence_status" TO "authenticated";
 
 
 
-GRANT SELECT,INSERT,DELETE,UPDATE ON TABLE "public"."presences" TO "authenticated";
+GRANT SELECT,DELETE,UPDATE ON TABLE "public"."presences" TO "authenticated";
 GRANT ALL ON TABLE "public"."presences" TO "service_role";
 
 
@@ -87662,7 +87759,7 @@ GRANT ALL ON TABLE "public"."rate_limits" TO "service_role";
 
 
 GRANT ALL ON TABLE "public"."reclamations" TO "service_role";
-GRANT SELECT,INSERT ON TABLE "public"."reclamations" TO "authenticated";
+GRANT SELECT ON TABLE "public"."reclamations" TO "authenticated";
 
 
 
@@ -87670,7 +87767,7 @@ GRANT ALL ON TABLE "public"."reclamations_score" TO "service_role";
 
 
 
-GRANT SELECT,INSERT,UPDATE ON TABLE "public"."reclamations_scoring" TO "authenticated";
+GRANT SELECT,UPDATE ON TABLE "public"."reclamations_scoring" TO "authenticated";
 GRANT ALL ON TABLE "public"."reclamations_scoring" TO "service_role";
 
 
@@ -87726,7 +87823,7 @@ GRANT ALL ON TABLE "public"."sales_templates" TO "service_role";
 
 
 
-GRANT SELECT,INSERT,UPDATE ON TABLE "public"."scans_pointage" TO "authenticated";
+GRANT SELECT ON TABLE "public"."scans_pointage" TO "authenticated";
 GRANT ALL ON TABLE "public"."scans_pointage" TO "service_role";
 
 

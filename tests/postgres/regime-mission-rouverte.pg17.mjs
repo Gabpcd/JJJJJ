@@ -27,11 +27,11 @@
 // le staging.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { charger, moteurPglite, moteurPsql, parametresRequis, RACINE } from '../../scripts/mobile/staging-lot5-banc-sql.mjs';
-import { DUMP_AVANT_REGIME_ROUVERTE, etatDuDumpCourant, racineAvant } from './schema-avant-migration.mjs';
+import { DUMP_AVANT_REGIME_ROUVERTE, etatDuDumpCourant, md5, racineAvant } from './schema-avant-migration.mjs';
 
 export const MIGRATIONS = [
   'supabase/migrations/20261212120000_regime_mission_rouverte.sql',
@@ -224,6 +224,14 @@ export const CREATIONS = [
   { schema: 'public', nom: 'dec_proteger_signature_contrat', avant: '74fc529a241273583515084a5e27a1d5', apres: '0a9ca587f70235487c98088b19365708' },
 ];
 
+// Redéfinitions postérieures aux migrations de ce banc. 20261220100000 (#1278) puis 20261220103000 (#1278) redéfinissent
+// fn_etab_valider_acceptation_urgence ; la re-baseline du 18/12/2026 porte le corps de la seconde.
+const REDEFINITIONS_ULTERIEURES = {
+  'public.fn_etab_valider_acceptation_urgence': {
+    migration: '20261220103000_candidatures_decisions_serveur.sql', md5: '08869826ff23f910d2da1ef0b599e5a6',
+  },
+};
+
 test('dump épinglé AVANT les migrations ; dump courant AVANT ou APRÈS (sans base)', () => {
   const avant = racineAvant(DUMP_AVANT_REGIME_ROUVERTE);
   try {
@@ -234,7 +242,33 @@ test('dump épinglé AVANT les migrations ; dump courant AVANT ou APRÈS (sans b
     avant.nettoyer();
   }
   const courant = etatDuDumpCourant(CREATIONS);
-  assert.ok(['AVANT', 'APRES'].includes(courant.etat), `dump courant incohérent avec les migrations : ${JSON.stringify(courant.fonctions)}`);
+  // Une fonction redéfinie ensuite par une migration déclarée dans REDEFINITIONS_ULTERIEURES compte APRÈS quand le
+  // dump porte exactement le corps de cette migration, la dernière du dépôt qui la définit ; rien d'autre n'est admis.
+  const fonctions = courant.fonctions.map(f => {
+    const r = REDEFINITIONS_ULTERIEURES[f.fonction];
+    return r && f.etat === 'AUTRE' && f.empreinte === r.md5 ? { ...f, etat: 'APRES' } : f;
+  });
+  const etats = [...new Set(fonctions.map(f => f.etat))];
+  assert.ok(etats.length === 1 && ['AVANT', 'APRES'].includes(etats[0]), `dump courant incohérent avec les migrations : ${JSON.stringify(fonctions)}`);
+});
+
+test('redéfinitions ultérieures déclarées : corps de la dernière migration du dépôt qui définit la fonction (sans base)', () => {
+  const dossier = join(RACINE, 'supabase/migrations');
+  for (const [fonction, r] of Object.entries(REDEFINITIONS_ULTERIEURES)) {
+    const [, nom] = fonction.split('.');
+    const entete = `CREATE OR REPLACE FUNCTION public.${nom}(`;
+    const definissantes = readdirSync(dossier).filter(n => n.endsWith('.sql')).sort()
+      .filter(n => readFileSync(join(dossier, n), 'utf8').includes(entete));
+    assert.equal(definissantes.at(-1), r.migration, `${fonction} : dernière migration qui la définit`);
+    const sql = readFileSync(join(dossier, r.migration), 'utf8');
+    assert.equal(sql.split(entete).length, 2, `${fonction} : une seule définition dans ${r.migration}`);
+    const suite = sql.slice(sql.indexOf(entete));
+    const ouverture = /\bAS\s+(\$[A-Za-z0-9_]*\$)/.exec(suite);
+    const debut = ouverture.index + ouverture[0].length;
+    assert.equal(md5(suite.slice(debut, suite.indexOf(ouverture[1], debut))), r.md5, `${fonction} : corps de ${r.migration}`);
+    const declaree = CREATIONS.find(c => `${c.schema}.${c.nom}` === fonction);
+    assert.ok(declaree && r.md5 !== declaree.avant && r.md5 !== declaree.apres, `${fonction} : redéfinition distincte des corps du banc`);
+  }
 });
 
 // Mission 26 après le refus (ou l'échec) de l'annulation par l'ancien titulaire : le libéral reste titulaire, au régime

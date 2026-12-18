@@ -225,6 +225,14 @@ test('câblage CI : banc PostgreSQL 17 dédié et ce contrôle', () => {
   assert.match(workflow, /node --test tests\/node\/prospection-zones-textes\.node\.mjs/);
   const banc = read('tests/postgres/prospection-zones-textes.pg17.mjs');
   assert.match(banc, /BASE_CI = 'prospection_zones_banc'/);
+  // Dump épinglé d'avant la migration (le dump re-baseliné porte le corps redéfini du décideur), récupéré par la CI
+  // dans le même job, avant l'étape du banc.
+  assert.ok(banc.includes('racineAvant(DUMP_AVANT_PROSPECTION_ZONES'), 'dump épinglé d\'avant chargé par le banc');
+  const epingle = /DUMP_AVANT_PROSPECTION_ZONES = Object\.freeze\(\{\s+commit: '([0-9a-f]{40})'/.exec(read('tests/postgres/schema-avant-migration.mjs'))?.[1];
+  const recuperation = epingle ? workflow.indexOf(`git fetch --no-tags --depth=1 origin ${epingle}`) : -1;
+  const etape = workflow.indexOf('PGDATABASE=prospection_zones_banc node --test');
+  assert.ok(recuperation >= 0 && recuperation < etape, 'dump épinglé récupéré par la CI avant le banc');
+  assert.doesNotMatch(workflow.slice(recuperation, etape), /\n {2}[a-z0-9-]+:\n {4}name:/, 'récupération et banc dans le même job');
   // Données fictives seulement dans le banc : FINESS « BZ », domaines réservés.
   for (const [, adresse] of banc.matchAll(/'([a-z0-9._-]+@[a-z0-9.-]+)'/g)) {
     assert.match(adresse, /\.(test|invalid)$|\.mssante\.fr$|\.apicrypt\.org$/, `${adresse} : domaine non réservé`);

@@ -5,6 +5,8 @@
 > sur le serveur, pas de choisir entre les deux quand ils divergent. La décision (§8) revient à la
 > fondatrice (HARD STOP n°4 pour le texte, B9 pour le calcul).
 
+**Suite :** écarts n°1 et n°2 et point du § 6 résolus par #1225 (voie 1 du § 8 : contrat de service v1.0.1 du 10/12/2026, § 4.3 et § 4.4 réécrits).
+
 ## 1. En bref
 
 - Le contrat de service de l'établissement (§ 4.3) définit l'assiette par une parenthèse :
