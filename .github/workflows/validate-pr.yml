@@ -231,6 +231,9 @@ jobs:
       - name: Missions, contrats de travail et nouvelle proposition (B9) — droits, politique, RPC des clients, câblage sans réseau
         run: node --test tests/node/missions-contrats-ecritures-serveur.node.mjs
 
+      - name: Statut d'une proposition (B9) — déclencheur, fonctions serveur, clients, câblage sans réseau
+        run: node --test tests/node/propositions-statut-serveur.node.mjs
+
       - name: Commission d'une mission non terminée (B9) — sans plafond générique, escrow et lignes stockées, sans réseau
         run: node --test tests/node/commission-plafond.node.mjs
 
@@ -1259,6 +1262,14 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE missions_contrats_banc'
           PGDATABASE=missions_contrats_banc node --test tests/postgres/missions-contrats-ecritures-serveur.pg17.mjs
+      - name: Statut d'une proposition (B9) — règle appliquée sur le schéma du dépôt (base dédiée)
+        # Migration 20261220100000 après les migrations précédentes du dépôt (même dump épinglé). Préflight refusé
+        # (corps, propriétaire, droits, inventaire, liste fermée des fonctions qui modifient les candidatures, contrainte
+        # du contexte, déclencheur) ; migration et rejeu ; changement direct du statut d'une proposition refusé à
+        # l'établissement ; chemins serveur identiques avant et après ; contre-épreuves ; retour arrière.
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE propositions_statut_banc'
+          PGDATABASE=propositions_statut_banc node --test tests/postgres/propositions-statut-serveur.pg17.mjs
       - name: Alignement staging — résolution des alias du catalogue
         run: node --test tests/postgres/align-staging-catalogue.pg17.mjs
       - name: Factures — émission atomique et reprise email PostgreSQL 17 isolé
