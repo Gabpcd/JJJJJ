@@ -91,7 +91,8 @@ describe('Activation : ce qui reste à faire avant la première mission', () => 
   it('affiche le motif d’un refus', async () => {
     mocks.dossier = { ...base, statut_verification: 'REJETE', motif_rejet: 'Le justificatif ne mentionne pas l’établissement.' };
     rendre();
-    expect(await screen.findByText(/Votre dossier n’a pas été validé : Le justificatif ne mentionne pas l’établissement\./)).toBeInTheDocument();
+    expect(await screen.findByText('L’équipe Jolene n’a pas pu valider votre dossier.')).toBeInTheDocument();
+    expect(screen.getByTestId('refus-dossier')).toHaveTextContent('Motif indiqué par l’équipe Jolene : Le justificatif ne mentionne pas l’établissement.');
   });
 
   it('refus du FINESS en revue manuelle (statut resté EN_COURS) : le motif est affiché', async () => {
@@ -112,7 +113,7 @@ describe('Activation : ce qui reste à faire avant la première mission', () => 
   it('dossier complet mais refusé : ne prétend pas qu’une validation est en cours', async () => {
     mocks.dossier = { ...base, statut_verification: 'REJETE', motif_rejet: 'Pièce illisible.', representant_identite_verifiee: true, rattachement_verifie: true, rattachement_methode: 'AUTO_DIRIGEANT' };
     rendre();
-    expect(await screen.findByText('Dossier non validé')).toBeInTheDocument();
+    expect((await screen.findAllByText('Dossier non validé')).length).toBeGreaterThan(0);
     expect(screen.queryByText('Dossier complet — validation finale en cours')).not.toBeInTheDocument();
   });
 

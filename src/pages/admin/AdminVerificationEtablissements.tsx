@@ -391,7 +391,7 @@ export default function AdminVerificationEtablissements() {
     }
     setConfirmation({
       titre: 'Rejeter tout le dossier ?',
-      description: `${etab.nom || 'Établissement'} ne pourra plus publier de mission. Le motif saisi sera conservé dans l’audit.`,
+      description: `${etab.nom || 'Établissement'} ne pourra plus publier de mission. Le motif saisi sera montré à l’établissement et conservé dans l’audit.`,
       libelleAction: 'Confirmer le rejet du dossier',
       destructive: true,
       executer: () => rejeterDossier(etab),
