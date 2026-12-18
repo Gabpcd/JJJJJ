@@ -10,7 +10,8 @@
 
 import { createClient } from 'npm:@supabase/supabase-js@2.99.2';
 import { jsonResponse, preflightResponse } from '../_shared/cors.ts';
-import { applyRateLimit, getClientIp } from '../_shared/rate-limit.ts';
+import { getClientIp } from '../_shared/rate-limit.ts';
+import { appliquerQuotaMemoire } from '../_shared/quota-memoire.ts';
 import { verifyTurnstileToken } from '../_shared/verify-turnstile.ts';
 import { cleSecrete } from '../_shared/cles-supabase.ts';
 import { cleEmpreinte, empreinteQuota } from '../_shared/empreinte-quota.ts';
@@ -21,6 +22,16 @@ import {
   sujetRappel,
   validerDemandeRappel,
 } from '../_shared/demande-rappel.ts';
+
+/**
+ * Fenêtre des quotas du contact et de l'IP, en base (fn_verifier_rate_limit) comme en mémoire : 22 h. La tâche
+ * nettoyage-rate-limits purge ces lignes dès 22 h d'âge (migration 20261223090000), toutes les heures : une
+ * empreinte vit au plus 23 h, sous les 24 h annoncées par la politique de confidentialité (§ 2.7,
+ * DUREE_MAX_EMPREINTES_RAPPEL_HEURES). Les trois nombres sont liés par tests/node/purge-empreintes-contact.node.mjs.
+ * L'appel de la RPC écrit la valeur en littéral (79200) : la garde statique des fenêtres de rate_limits ne lit que
+ * des entiers littéraux ; le test vérifie qu'ils sont égaux à cette constante.
+ */
+const FENETRE_QUOTA_CONTACT_SECONDES = 22 * 3600;
 
 const esc = (value: string) => value
   .replace(/&/g, '&amp;')
@@ -48,7 +59,7 @@ Deno.serve(async (req) => {
     }
     const ip = getClientIp(req);
     const ipEmpreinte = ip === 'unknown' ? null : await empreinteQuota(cle, 'ip', ip);
-    if (ipEmpreinte && applyRateLimit('contact-form', ipEmpreinte, { max: 3, windowMs: 60 * 60_000 })) {
+    if (ipEmpreinte && appliquerQuotaMemoire('contact-form', ipEmpreinte, { max: 3, fenetreMs: 60 * 60_000 })) {
       return jsonResponse(req, { error: 'Trop de messages. Réessayez plus tard.' }, 429);
     }
 
@@ -76,7 +87,7 @@ Deno.serve(async (req) => {
         subject: sujetRappel(demande),
         html: corpsHtmlRappel(demande, esc),
         replyTo: demande.email || null,
-        quotaAtteint: demande.email ? 'Quota quotidien atteint pour cette adresse.' : 'Quota quotidien atteint pour ce numéro.',
+        quotaAtteint: demande.email ? 'Trop de demandes pour cette adresse. Réessayez plus tard.' : 'Trop de demandes pour ce numéro. Réessayez plus tard.',
       };
     } else {
       const nom = String(body.nom || '').trim().slice(0, 120);
@@ -98,12 +109,12 @@ Deno.serve(async (req) => {
           <p style="white-space:pre-wrap">${esc(message)}</p>
         </div>`,
         replyTo: email,
-        quotaAtteint: 'Quota quotidien atteint pour cette adresse.',
+        quotaAtteint: 'Trop de demandes pour cette adresse. Réessayez plus tard.',
       };
     }
 
     const contactEmpreinte = await empreinteQuota(cle, 'contact', envoi.cleQuota);
-    if (applyRateLimit('contact-form-email', contactEmpreinte, { max: 3, windowMs: 24 * 60 * 60_000 })) {
+    if (appliquerQuotaMemoire('contact-form-email', contactEmpreinte, { max: 3, fenetreMs: FENETRE_QUOTA_CONTACT_SECONDES * 1000 })) {
       return jsonResponse(req, { error: envoi.quotaAtteint }, 429);
     }
 
@@ -119,14 +130,14 @@ Deno.serve(async (req) => {
       p_cle: contactEmpreinte,
       p_action: 'edge_contact_email',
       p_max_tentatives: 3,
-      p_fenetre_secondes: 86400,
+      p_fenetre_secondes: 79200,
     })];
     if (ipEmpreinte) {
       checks.push(admin.rpc('fn_verifier_rate_limit', {
         p_cle: ipEmpreinte,
         p_action: 'edge_contact_ip',
         p_max_tentatives: 10,
-        p_fenetre_secondes: 86400,
+        p_fenetre_secondes: 79200,
       }));
     }
     const rateChecks = await Promise.all(checks);
@@ -135,7 +146,7 @@ Deno.serve(async (req) => {
       return jsonResponse(req, { error: 'Service temporairement indisponible.' }, 503);
     }
     if (rateChecks.some(({ data }) => data !== true)) {
-      return jsonResponse(req, { error: 'Quota quotidien atteint.' }, 429);
+      return jsonResponse(req, { error: 'Trop de demandes. Réessayez plus tard.' }, 429);
     }
 
     const resendKey = Deno.env.get('RESEND_API_KEY');

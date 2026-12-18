@@ -108,10 +108,10 @@ describe('contact-form : ce qui est stocké et journalisé', () => {
 
   it('le quota mémoire de l\'instance est indexé par l\'empreinte, jamais par l\'IP ou le contact', () => {
     const source = readFileSync(path.join(RACINE, 'supabase/functions/contact-form/index.ts'), 'utf8');
-    const appels = source.match(/applyRateLimit\([^)]*\)/g) ?? [];
+    const appels = source.match(/(?:applyRateLimit|appliquerQuotaMemoire)\([^)]*\)/g) ?? [];
     expect(appels).toEqual([
-      "applyRateLimit('contact-form', ipEmpreinte, { max: 3, windowMs: 60 * 60_000 })",
-      "applyRateLimit('contact-form-email', contactEmpreinte, { max: 3, windowMs: 24 * 60 * 60_000 })",
+      "appliquerQuotaMemoire('contact-form', ipEmpreinte, { max: 3, fenetreMs: 60 * 60_000 })",
+      "appliquerQuotaMemoire('contact-form-email', contactEmpreinte, { max: 3, fenetreMs: FENETRE_QUOTA_CONTACT_SECONDES * 1000 })",
     ]);
     expect(source).not.toMatch(/crypto\.subtle\.digest/);
   });
@@ -132,7 +132,7 @@ describe('contact-form : quotas toujours appliqués', () => {
     const corps = { ...CONTACT, email: 'quota-mail@example.invalid' };
     for (let n = 1; n <= 3; n += 1) expect((await executerContactForm(ENTREE, corps, { ip: ipNeuve() })).status).toBe(200);
     const refus = await executerContactForm(ENTREE, corps, { ip: ipNeuve() });
-    expect([refus.status, refus.json]).toEqual([429, { error: 'Quota quotidien atteint pour cette adresse.' }]);
+    expect([refus.status, refus.json]).toEqual([429, { error: 'Trop de demandes pour cette adresse. Réessayez plus tard.' }]);
   });
 
   it('téléphone : même numéro écrit autrement, même quota ; message adapté au numéro', async () => {
@@ -141,12 +141,46 @@ describe('contact-form : quotas toujours appliqués', () => {
       expect((await executerContactForm(ENTREE, { ...RAPPEL, telephone }, { ip: ipNeuve() })).status).toBe(200);
     }
     const refus = await executerContactForm(ENTREE, { ...RAPPEL, telephone: '06.98.76.54.32' }, { ip: ipNeuve() });
-    expect([refus.status, refus.json]).toEqual([429, { error: 'Quota quotidien atteint pour ce numéro.' }]);
+    expect([refus.status, refus.json]).toEqual([429, { error: 'Trop de demandes pour ce numéro. Réessayez plus tard.' }]);
   });
 
   it('quota distribué atteint (rate_limits) : refus, aucun envoi', async () => {
     const r = await executerContactForm(ENTREE, { ...CONTACT, email: 'distribue@example.invalid' }, { ip: ipNeuve(), quotaOk: false });
-    expect([r.status, r.json]).toEqual([429, { error: 'Quota quotidien atteint.' }]);
+    expect([r.status, r.json]).toEqual([429, { error: 'Trop de demandes. Réessayez plus tard.' }]);
     expect(r.envois).toHaveLength(0);
+  });
+});
+
+describe('quota mémoire borné (module partagé) : aucune entrée gardée au-delà de sa fenêtre', () => {
+  it('la 4e demande est refusée dans la fenêtre ; l\'entrée est retirée à la fin de la fenêtre, sans nouvel appel', async () => {
+    vi.useFakeTimers();
+    try {
+      const { appliquerQuotaMemoire, entreesQuotaMemoire } = await import('../../../supabase/functions/_shared/quota-memoire');
+      const fenetreMs = 22 * 3600 * 1000;
+      const p = `banc-${Math.random()}`;
+      expect([1, 2, 3].map(() => appliquerQuotaMemoire(p, 'empreinte-a', { max: 3, fenetreMs }))).toEqual([false, false, false]);
+      vi.advanceTimersByTime(fenetreMs - 1);
+      expect(appliquerQuotaMemoire(p, 'empreinte-a', { max: 3, fenetreMs })).toBe(true);
+      expect(entreesQuotaMemoire(p)).toBe(1);
+      vi.advanceTimersByTime(1);
+      expect(entreesQuotaMemoire(p)).toBe(0);
+      // Nouvelle fenêtre : la demande suivante repart de un.
+      expect(appliquerQuotaMemoire(p, 'empreinte-a', { max: 3, fenetreMs })).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('un appel retire aussi les entrées échues du périmètre (si un minuteur n\'a pas tourné)', async () => {
+    const { appliquerQuotaMemoire, entreesQuotaMemoire } = await import('../../../supabase/functions/_shared/quota-memoire');
+    const p = `banc-${Math.random()}`;
+    const maintenant = Date.now();
+    const spy = vi.spyOn(Date, 'now').mockReturnValue(maintenant);
+    const pause = vi.spyOn(globalThis, 'setTimeout').mockImplementation((() => 0) as unknown as typeof setTimeout);
+    appliquerQuotaMemoire(p, 'ancienne', { max: 3, fenetreMs: 1000 });
+    spy.mockReturnValue(maintenant + 1000);
+    appliquerQuotaMemoire(p, 'nouvelle', { max: 3, fenetreMs: 1000 });
+    expect(entreesQuotaMemoire(p)).toBe(1);
+    pause.mockRestore();
   });
 });

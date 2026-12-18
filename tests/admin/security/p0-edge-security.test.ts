@@ -213,7 +213,7 @@ describe('P0 Edge security guards', () => {
     expect(helper).toContain('/^http:\\/\\/(localhost|127\\.0\\.0\\.1)');
     expect(helper).toContain('Protection anti-bot indisponible');
     expect(contact).toContain('verifyTurnstileToken(');
-    expect(contact).toContain("applyRateLimit('contact-form'");
+    expect(contact).toContain("appliquerQuotaMemoire('contact-form'");
     expect(contact).toContain("p_action: 'edge_contact_email'");
     expect(contact).toContain("p_action: 'edge_contact_ip'");
   });

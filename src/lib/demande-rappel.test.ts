@@ -138,7 +138,7 @@ describe('fonction Edge contact-form : la demande de rappel passe par les mêmes
 
   it('applique les quotas (mémoire et base) au message de rappel comme au message de contact', () => {
     const aiguillage = source.indexOf('body.type === TYPE_RAPPEL_ETABLISSEMENT');
-    for (const garde of ["applyRateLimit('contact-form-email'", "p_action: 'edge_contact_email'", "p_action: 'edge_contact_ip'"]) {
+    for (const garde of ["appliquerQuotaMemoire('contact-form-email'", "p_action: 'edge_contact_email'", "p_action: 'edge_contact_ip'"]) {
       expect(source.indexOf(garde), garde).toBeGreaterThan(aiguillage);
     }
     expect(source).toContain("empreinteQuota(cle, 'contact', envoi.cleQuota)");

@@ -147,6 +147,9 @@ jobs:
       - name: E-mails de l'activation d'un établissement — textes validés, rendu serveur, déclencheurs et retour arrière, sans base
         run: node --test tests/node/emails-activation-etablissement.node.mjs
 
+      - name: Empreintes du formulaire de contact — durée affichée, fenêtre des quotas et seuil de purge liés, sans base
+        run: node --test tests/node/purge-empreintes-contact.node.mjs
+
       - name: Gardes du témoin seed Connect sans réseau
         run: node --test tests/node/connect-test-fixture-rollback.node.mjs
 
@@ -1317,6 +1320,14 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE emails_activation_banc'
           PGDATABASE=emails_activation_banc node --test tests/postgres/emails-activation-etablissement.pg17.mjs
+      - name: Purge des empreintes du formulaire de contact — tâche nettoyage-rate-limits (base dédiée)
+        # Migration 20261223090000 après le bloc pg_cron de 20261220090000 (extrait du fichier), substitut de pg_cron
+        # (cron.job et fonctions aux mêmes paramètres). Préflight refusé (tâche absente, en double, horaire ou commande
+        # inattendus) ; migration et rejeu : même tâche, même état actif ; lignes du formulaire de 21 h gardées, de
+        # 22 h 01 supprimées ; autre clé de 24 h gardée, de 25 h 01 supprimée ; sans pg_cron, aucune action ; aucun résidu.
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE purge_empreintes_banc'
+          PGDATABASE=purge_empreintes_banc node --test tests/postgres/purge-empreintes-contact.pg17.mjs
       - name: Alignement staging — résolution des alias du catalogue
         run: node --test tests/postgres/align-staging-catalogue.pg17.mjs
       - name: Factures — émission atomique et reprise email PostgreSQL 17 isolé

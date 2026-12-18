@@ -38,9 +38,11 @@ export const MENTION_DONNEES_RAPPEL = "Vos coordonnées servent à vous recontac
 export const LIEN_CONFIDENTIALITE = { href: '/confidentialite', label: 'Politique de confidentialité' };
 
 /**
- * Durée maximale, annoncée au § 2.7 de la politique de confidentialité, de conservation des empreintes
- * techniques (empreintes HMAC à clé serveur, `supabase/functions/_shared/empreinte-quota.ts`) du contact et de l'adresse IP qui limitent les envois répétés
- * (`fn_verifier_rate_limit`, fenêtre de 24 h ; purge des compteurs). Borne haute volontaire : la purge
- * des compteurs doit passer à 25 h. Seul endroit à changer si la durée annoncée change.
+ * Durée maximale, annoncée au § 2.7 de la politique de confidentialité (texte validé le 18/12/2026 :
+ * « 24 heures au plus »), de conservation des empreintes techniques du contact et de l'adresse IP qui
+ * limitent les envois répétés (HMAC à clé serveur, `supabase/functions/_shared/empreinte-quota.ts`).
+ * Tenue par le code : fenêtre de quota de 22 h dans `contact-form`, purge de ces lignes dès 22 h d'âge par
+ * la tâche horaire (migration 20261223090000), soit 23 h au plus. Liens vérifiés par
+ * `tests/node/purge-empreintes-contact.node.mjs` ; la page n'écrit la durée que par cette constante.
  */
-export const DUREE_MAX_EMPREINTES_RAPPEL_HEURES = 48;
+export const DUREE_MAX_EMPREINTES_RAPPEL_HEURES = 24;
