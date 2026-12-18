@@ -153,6 +153,17 @@ export const DUMP_AVANT_ACTIVATION_ETABLISSEMENT = Object.freeze({
   sha256: 'eddf2fd7bf008267af8b75ecbb0103c569164242880f9f3ec635ce648e38ff99',
 });
 
+/**
+ * Dump avant la migration 20261218090000 (prospection : zones et textes) : re-baseline du 15/12/2026 (#1261), le dump
+ * de main quand la migration a été écrite et rejouée par son banc. La re-baseline du 18/12/2026 y porte le corps de
+ * public.fn_admin_growth_brouillon_decider redéfini par cette migration : son préflight refuserait de la rejouer.
+ */
+export const DUMP_AVANT_PROSPECTION_ZONES = Object.freeze({
+  commit: 'acd2f19266b0536ce9f3e8e950f00059e335f218',
+  blob: '789f8199f865f180b71e1508abb6590ebce63890',
+  sha256: 'eddf2fd7bf008267af8b75ecbb0103c569164242880f9f3ec635ce648e38ff99',
+});
+
 const git = args => execFileSync('git', args, { cwd: RACINE, encoding: 'utf8', maxBuffer: 1 << 28,
   stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' } });
 

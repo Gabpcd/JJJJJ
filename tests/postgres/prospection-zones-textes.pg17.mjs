@@ -1,8 +1,9 @@
 // Prospection : zones, textes, rotation et relance unique (migration 20261218090000) — preuve en exécution.
 //
-// Schéma du dépôt (dump public courant : la migration ne touche que des fonctions `private`, la configuration et les
-// brouillons), fonctions `private` relues dans les migrations SANS celle-ci (état LIVE d'avant), puis la migration
-// telle quelle. Chaque parcours tourne dans une transaction annulée, sous le rôle de connexion (les agents sont des
+// Schéma du dépôt : dump public épinglé d'avant la migration (tests/postgres/schema-avant-migration.mjs ; la migration
+// redéfinit aussi public.fn_admin_growth_brouillon_decider, que le dump re-baseliné porte déjà), fonctions `private`
+// relues dans les migrations SANS celle-ci (état LIVE d'avant), puis la migration telle quelle. Un test sans base
+// vérifie que le dump courant porte le corps d'avant ou celui de la migration, rien d'autre. Chaque parcours tourne dans une transaction annulée, sous le rôle de connexion (les agents sont des
 // fonctions `private` appelées par le cron) ; aucune donnée réelle : établissements, adresses et numéros fictifs.
 //
 // Prouvé ici :
@@ -28,11 +29,11 @@
 // CI : PostgreSQL 17 éphémère du job « Paiements — verrous PostgreSQL 17 éphémère », base dédiée.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { charger, moteurPglite, moteurPsql, RACINE } from '../../scripts/mobile/staging-lot5-banc-sql.mjs';
+import { corpsDuDump, DUMP_AVANT_PROSPECTION_ZONES, md5, racineAvant } from './schema-avant-migration.mjs';
 
 export const MIGRATION = '20261218090000_prospection_zones_et_textes.sql';
 export const BASE_CI = 'prospection_zones_banc';
@@ -45,17 +46,35 @@ async function moteur() {
   return { ...moteurPsql({ spawn: spawnSync }), fermer: async () => {} };
 }
 
-/** Racine temporaire : le dump courant et toutes les migrations du dépôt antérieures à celle-ci (état d'avant). */
-function racineSansMigration() {
-  const dossier = mkdtempSync(join(tmpdir(), 'jolene-prospection-zones-'));
-  mkdirSync(join(dossier, 'supabase/schema'), { recursive: true });
-  mkdirSync(join(dossier, 'supabase/migrations'), { recursive: true });
-  symlinkSync(join(RACINE, 'supabase/schema/public.sql'), join(dossier, 'supabase/schema/public.sql'));
-  for (const f of readdirSync(join(RACINE, 'supabase/migrations')).filter(n => n.endsWith('.sql') && n < MIGRATION)) {
-    symlinkSync(join(RACINE, 'supabase/migrations', f), join(dossier, 'supabase/migrations', f));
-  }
-  return { racine: dossier, nettoyer: () => rmSync(dossier, { recursive: true, force: true }) };
+/** Racine temporaire : le dump épinglé d'avant et toutes les migrations du dépôt antérieures à celle-ci (état d'avant). */
+const racineSansMigration = () => racineAvant(DUMP_AVANT_PROSPECTION_ZONES, { avantVersion: MIGRATION.slice(0, 14) });
+
+/** Corps LIVE d'avant de public.fn_admin_growth_brouillon_decider, celui qu'exige le préflight de la migration. */
+export const DECIDEUR_AVANT = 'db09549ce03961bae2e18a89dad6a12b';
+
+/** Corps de public.fn_admin_growth_brouillon_decider dans une migration écrite au format pg_get_functiondef. */
+function corpsDeMigration(sql, nom) {
+  const i = sql.indexOf(`CREATE OR REPLACE FUNCTION public.${nom}(`);
+  assert.ok(i >= 0, `${nom} absente de la migration`);
+  const suite = sql.slice(i);
+  const ouverture = /\bAS\s+(\$[A-Za-z0-9_]*\$)/.exec(suite);
+  const debut = ouverture.index + ouverture[0].length;
+  return suite.slice(debut, suite.indexOf(ouverture[1], debut));
 }
+
+test('dump épinglé AVANT la migration ; dump courant AVANT ou APRÈS (sans base)', () => {
+  const avant = racineSansMigration();
+  try {
+    const dump = readFileSync(join(avant.racine, 'supabase/schema/public.sql'), 'utf8');
+    assert.equal(md5(corpsDuDump(dump, 'public', 'fn_admin_growth_brouillon_decider') ?? ''), DECIDEUR_AVANT, 'dump épinglé : corps d\'avant');
+  } finally {
+    avant.nettoyer();
+  }
+  const apres = md5(corpsDeMigration(readFileSync(join(RACINE, 'supabase/migrations', MIGRATION), 'utf8'), 'fn_admin_growth_brouillon_decider'));
+  assert.notEqual(apres, DECIDEUR_AVANT);
+  const courant = md5(corpsDuDump(readFileSync(join(RACINE, 'supabase/schema/public.sql'), 'utf8'), 'public', 'fn_admin_growth_brouillon_decider') ?? '');
+  assert.ok([DECIDEUR_AVANT, apres].includes(courant), `dump courant : corps ${courant}, ni celui d'avant ni celui de la migration`);
+});
 
 export const MENTION = 'Vos coordonnées professionnelles proviennent des annuaires publics des établissements de santé (répertoire FINESS et Annuaire Santé). Si vous ne souhaitez plus être contacté par Jolene, répondez simplement « STOP » à cet email : nous ne vous écrirons plus.';
 export const SIGNATURE = 'Gabrielle\nFondatrice de Jolene\nhttps://jolene.app';

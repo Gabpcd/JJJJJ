@@ -34,11 +34,11 @@ public struct SupabaseEtabPresencesGateway: EtabPresencesPort {
     public static let etatRPC = PointageQuery.rpcEtat
     /// Sens de l'établissement vers le soignant (`SensNotation`, `NotationRapide.tsx` l.27).
     public static let sens = "ETAB_VERS_SOIGNANT"
-    // source: supabase/schema/public.sql l.66538 (fn_valider_presence)
+    // source: supabase/schema/public.sql l.66620 (fn_valider_presence)
     static let dejaValidee = "Déjà validée"
-    // source: supabase/schema/public.sql l.26710 (fn_contester_presence)
+    // source: supabase/schema/public.sql l.26711 (fn_contester_presence)
     static let motifObligatoire = "Le motif est obligatoire (3 caractères min.)"
-    /// Refus « déjà notée » du serveur (`public.sql` l.28290), reconnu comme le web (`includes('déjà notée')`).
+    /// Refus « déjà notée » du serveur (`public.sql` l.28294), reconnu comme le web (`includes('déjà notée')`).
     static let marqueDejaNotee = "déjà notée"
     static let longueurMinMotif = 3
     public static let lectureFallback = "Impossible de charger les présences. Réessayez."
