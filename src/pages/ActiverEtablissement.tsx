@@ -231,9 +231,10 @@ export default function ActiverEtablissement() {
     ? etab.motif_rejet.slice(PREFIXE_REFUS_FINESS.length).trim() : null;
   // Motif saisi par l'équipe au refus du dossier (écran d'administration : « montré tel quel à l'établissement »).
   const motifRefus = dossierRefuse ? (etab?.motif_rejet || '').trim() : '';
-  // Dossier refusé : un seul moyen de contact sur la page, l'adresse écrite dans le message de refus. Les commandes
-  // qui ouvrent le formulaire de contact ne sont pas affichées.
-  const contactParFormulaire = !dossierRefuse;
+  // Dossier refusé : l'adresse écrite dans le message de refus tient lieu de contact. Le bouton de contact du bandeau
+  // (il suivrait cette adresse) et le lien de contact du bas de l'étape de vérification ne sont pas affichés. Le bouton
+  // du bloc SIRET reste : sa phrase demande de contacter l'équipe, phrase et bouton vont ensemble.
+  const contactHorsBlocSiret = !dossierRefuse;
   // Même prédicat que le verrou backend de publication. Une validation FINESS
   // seule ne doit jamais afficher l'établissement comme activé.
   const verificationEtablissementOk = siretOk && finessOk && identiteOk && rattachOk;
@@ -633,7 +634,7 @@ export default function ActiverEtablissement() {
                 <BoutonY2K size="sm" variant="secondary" onClick={() => navigate('/etablissement/missions/creer')}>
                   Préparer ma mission
                 </BoutonY2K>
-                {contactParFormulaire && (
+                {contactHorsBlocSiret && (
                   <BoutonY2K size="sm" variant="ghost" className="gap-1" onClick={() => setContactOuvert(true)} iconeGauche={<MessageCircle className="h-4 w-4" />}>
                     Contacter l’équipe Jolene
                   </BoutonY2K>
@@ -775,11 +776,9 @@ export default function ActiverEtablissement() {
                       <p className="text-xs text-muted-foreground">
                         Le SIRET {etab?.siret} n’a pas pu être vérifié automatiquement à l’inscription (nom différent de la raison sociale, activité hors santé ou registre indisponible). Cette vérification est nécessaire pour publier : contactez l’équipe Jolene pour la faire aboutir.
                       </p>
-                      {contactParFormulaire && (
-                        <BoutonY2K size="sm" variant="secondary" onClick={() => setContactOuvert(true)}>
-                          Contacter l’équipe Jolene
-                        </BoutonY2K>
-                      )}
+                      <BoutonY2K size="sm" variant="secondary" onClick={() => setContactOuvert(true)}>
+                        Contacter l’équipe Jolene
+                      </BoutonY2K>
                     </>
                   )}
                 </section>
@@ -998,7 +997,7 @@ export default function ActiverEtablissement() {
                     <p className="text-xs text-muted-foreground">
                       Si aucune de ces méthodes n'aboutit, un administrateur Jolene validera manuellement votre rattachement après examen de votre dossier.
                     </p>
-                    {contactParFormulaire && (
+                    {contactHorsBlocSiret && (
                       <button type="button" className="text-xs font-medium text-primary underline" onClick={() => setContactOuvert(true)}>
                         Une question sur votre dossier ? Contacter l’équipe Jolene
                       </button>

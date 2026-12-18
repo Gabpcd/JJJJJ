@@ -1,11 +1,13 @@
 import React from 'react';
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import ActiverEtablissement from './ActiverEtablissement';
 
-// Page d'activation d'un dossier refusé : un seul moyen de contact (l'adresse écrite dans le message de refus) et pas
-// de phrase sur la préparation de la mission « jusqu'à la fin de l'activation ». Aucun texte n'est modifié : les
+// Page d'activation d'un dossier refusé : l'adresse écrite dans le message de refus tient lieu de contact. Le bouton
+// de contact du bandeau (il suivrait cette adresse), le lien de contact du bas de l'étape de vérification et la phrase
+// sur la préparation de la mission « jusqu'à la fin de l'activation » ne sont pas affichés. Le bouton du bloc SIRET
+// reste : sa phrase demande de contacter l'équipe, phrase et bouton vont ensemble. Aucun texte n'est modifié : les
 // blocs existants sont affichés ou non selon le statut du dossier.
 Element.prototype.scrollIntoView = vi.fn();
 
@@ -67,7 +69,7 @@ const commandesContact = () => screen.queryAllByRole('button', { name: CONTACT }
 
 beforeEach(() => { mocks.dossier = { ...enCours }; mocks.contact = []; });
 
-describe('Activation — dossier refusé : un seul moyen de contact, pas de phrase sur le brouillon', () => {
+describe('Activation — dossier refusé : pas de bouton de contact à la suite de l’adresse, pas de phrase sur le brouillon', () => {
   it('dossier complet refusé : l’adresse du message de refus, aucune commande de contact, phrase absente', async () => {
     mocks.dossier = { ...enCours, ...complet, ...refuse };
     rendre();
@@ -83,17 +85,39 @@ describe('Activation — dossier refusé : un seul moyen de contact, pas de phra
     expect(mocks.contact).toEqual([]);
   });
 
-  it('dossier refusé avec des éléments à reprendre : étape ouverte, toujours un seul moyen de contact', async () => {
+  it('dossier refusé avec des pièces à reprendre, SIRET vérifié : étape ouverte, aucune commande de contact', async () => {
+    mocks.dossier = { ...enCours, ...refuse, motif_rejet: null };
+    rendre();
+    const refus = await screen.findByTestId('refus-dossier');
+    expect(refus).toHaveTextContent('Reprenez les éléments à compléter ci-dessous, ou écrivez à support@jolene.app.');
+    // L'étape 2 est ouverte : son texte de bas d'étape reste, sans son lien de contact.
+    expect(await screen.findByTestId('activation-siret')).toHaveTextContent('Vérifié auprès de l’INSEE');
+    expect(screen.getByText(/^Si aucune de ces méthodes n'aboutit/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Une question sur votre dossier/ })).not.toBeInTheDocument();
+    expect(liensAdresse()).toHaveLength(1);
+    expect(commandesContact()).toHaveLength(0);
+    expect(screen.queryByText(PHRASE)).not.toBeInTheDocument();
+  });
+
+  it('dossier refusé, SIRET non vérifié : la phrase du bloc SIRET garde son bouton de contact, seul bouton de contact de la page', async () => {
     mocks.dossier = { ...enCours, ...refuse, motif_rejet: null, siret_verifie: false };
     rendre();
     const refus = await screen.findByTestId('refus-dossier');
     expect(refus).toHaveTextContent('Reprenez les éléments à compléter ci-dessous, ou écrivez à support@jolene.app.');
-    // L'étape 2 est ouverte : ses textes restent, sans leurs commandes de contact.
-    expect(await screen.findByTestId('activation-siret')).toHaveTextContent('Cette vérification est nécessaire pour publier : contactez l’équipe Jolene pour la faire aboutir.');
+    const blocSiret = await screen.findByTestId('activation-siret');
+    expect(blocSiret).toHaveTextContent('Cette vérification est nécessaire pour publier : contactez l’équipe Jolene pour la faire aboutir.');
+    const bouton = within(blocSiret).getByRole('button', { name: 'Contacter l’équipe Jolene' });
+    // Seul bouton de contact : ni celui du bandeau (à la suite de l'adresse), ni le lien du bas de l'étape.
+    expect(commandesContact()).toEqual([bouton]);
     expect(screen.getByText(/^Si aucune de ces méthodes n'aboutit/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Une question sur votre dossier/ })).not.toBeInTheDocument();
     expect(liensAdresse()).toHaveLength(1);
-    expect(commandesContact()).toHaveLength(0);
     expect(screen.queryByText(PHRASE)).not.toBeInTheDocument();
+    // Le bouton ouvre le formulaire de contact, comme sur un dossier en cours.
+    expect(screen.queryByRole('dialog', { name: 'Contacter Jolene' })).not.toBeInTheDocument();
+    fireEvent.click(bouton);
+    expect(screen.getByRole('dialog', { name: 'Contacter Jolene' })).toBeInTheDocument();
+    expect(mocks.contact.length).toBeGreaterThan(0);
   });
 
   it('contre-épreuve — dossier en cours : phrase affichée, commandes de contact présentes, aucune adresse', async () => {
