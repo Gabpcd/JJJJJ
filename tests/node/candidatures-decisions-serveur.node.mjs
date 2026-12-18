@@ -193,16 +193,60 @@ test('clients : aucune modification directe d\'une candidature (web, iOS hors te
   assert.deepEqual(trouvees, [], 'modification directe d\'une candidature par un client');
 });
 
+/** Retire les commentaires SQL (ligne et bloc) d'un corps de fonction. */
+const sansCommentairesSql = corps => corps.replace(/\/\*[\s\S]*?\*\//g, ' ').replace(/--[^\n]*/g, '');
+/** Insertion du contexte de transition, avec ou sans guillemets, avec ou sans espaces autour du point. */
+const INSERTION_CONTEXTE = /\binsert\s+into\s+"?private"?\s*\.\s*"?candidature_transition_context"?/i;
+const LIMITE = 'limite de la garde : elle lit le texte des définitions dans les migrations du dépôt et ne suit pas les appels '
+  + 'indirects ; la preuve de comportement est le banc tests/postgres/candidatures-decisions-serveur.pg17.mjs';
 /**
- * Fonctions qui posent le contexte de transition sans l'habilitation candidatures, chacune avec son contrôle (liste
- * fermée, même liste que la post-condition de la migration).
+ * Contrôle attendu avant la première insertion du contexte, pour chaque fonction qui le pose : condition sur le
+ * résultat, puis sortie. Côté établissement, l'habilitation candidatures porte sur l'établissement de la MISSION, lu
+ * dans public.missions (source) avant le contrôle.
  */
-const POSEURS_HORS_ETABLISSEMENT = Object.freeze({
-  // Le soignant répond à sa propre proposition.
-  'public.fn_repondre_proposition': /soignant_id\s+IS\s+DISTINCT\s+FROM\s+auth\.uid\(\)/,
-  // Tâche système : schéma private, non exposé aux comptes.
-  'private.fn_retirer_missions_revue_store': null,
+const habilitationSur = variable => new RegExp(String.raw`\bIF\s+public\.fn_a_permission_etablissement\(\s*'candidatures'\s*,\s*`
+  + variable.replace('.', String.raw`\.`) + String.raw`\s*\)\s+IS\s+NOT\s+TRUE\s+THEN\s+RETURN\b`, 'i');
+const CONTROLES = Object.freeze({
+  'public.fn_traiter_candidature': {
+    controle: habilitationSur('v_mission.etablissement_id'),
+    source: /\bSELECT\s+mi\.\*\s+INTO\s+v_mission\s+FROM\s+public\.missions\s+mi\s+WHERE\s+mi\.id\s*=/i,
+  },
+  'public.fn_proposer_mission_soignant': {
+    controle: habilitationSur('v_mission.etablissement_id'),
+    source: /\bSELECT\s+\*\s+INTO\s+v_mission\s+FROM\s+public\.missions\s+WHERE\s+id\s*=\s*p_mission_id\b/i,
+  },
+  'public.fn_etab_valider_acceptation_urgence': {
+    controle: habilitationSur('v_cand.etablissement_id'),
+    source: /\bSELECT\s+c\.\*\s*,\s*m\.etablissement_id\s*,[^;]*?\bINTO\s+v_cand\s+FROM\s+(?:public\.)?candidatures\s+c\s+JOIN\s+(?:public\.)?missions\s+m\s+ON\s+m\.id\s*=\s*c\.mission_id\b/i,
+  },
+  // Côté soignant : il répond à sa propre proposition.
+  'public.fn_repondre_proposition': {
+    controle: /\bIF\s+v_candidature\.soignant_id\s+IS\s+DISTINCT\s+FROM\s+auth\.uid\(\)\s+THEN\s+RETURN\b/i,
+    source: /\bSELECT\s+c\.\*\s+INTO\s+v_candidature\s+FROM\s+public\.candidatures\s+c\s+WHERE\s+c\.id\s*=\s*p_candidature_id\b/i,
+  },
 });
+/** Tâches système : schéma private, non exposées aux comptes (liste fermée). */
+const POSEURS_SYSTEME = Object.freeze(['private.fn_retirer_missions_revue_store']);
+/** Liste fermée des fonctions qui posent le contexte sans l'habilitation candidatures (même liste que la post-condition). */
+const POSEURS_HORS_ETABLISSEMENT = Object.freeze(['public.fn_repondre_proposition', ...POSEURS_SYSTEME]);
+
+/** Erreurs du contrôle d'une fonction qui pose le contexte de transition (vide si conforme). */
+function verifierPoseur(nom, corpsBrut) {
+  const corps = sansCommentairesSql(corpsBrut);
+  const insertion = corps.search(INSERTION_CONTEXTE);
+  if (insertion < 0) return [];
+  if (POSEURS_SYSTEME.includes(nom)) return nom.startsWith('private.') ? [] : [`${nom} : tâche système attendue dans le schéma private`];
+  const attendu = CONTROLES[nom];
+  if (!attendu) return [`${nom} : pose le contexte de transition hors de la liste vérifiée (${LIMITE})`];
+  const controle = corps.search(attendu.controle);
+  const source = corps.search(attendu.source);
+  const erreurs = [];
+  if (controle < 0) erreurs.push(`${nom} : contrôle attendu absent ou de forme différente (${LIMITE})`);
+  else if (controle > insertion) erreurs.push(`${nom} : contrôle placé après la première insertion du contexte (${LIMITE})`);
+  if (source < 0 || (controle >= 0 && source > controle)) erreurs.push(`${nom} : variable contrôlée non lue avant le contrôle à la source attendue (${LIMITE})`);
+  return erreurs;
+}
+
 /** Dernière définition de chaque fonction dans les migrations du dépôt, rejouées dans l'ordre. */
 function dernieresDefinitions() {
   const defs = new Map();
@@ -215,33 +259,59 @@ function dernieresDefinitions() {
   return defs;
 }
 
-test('principe : une fonction qui pose le contexte de transition côté établissement contrôle l\'habilitation candidatures avant de le poser', () => {
-  const contexte = /INSERT\s+INTO\s+private\.candidature_transition_context/i;
-  const habilitation = /fn_a_permission_etablissement\(\s*'candidatures'/;
-  const poseurs = [...dernieresDefinitions()].filter(([, d]) => contexte.test(d.corps));
+test('principe : une fonction qui pose le contexte de transition contrôle l\'habilitation de l\'appelant avant de le poser', () => {
+  const defs = dernieresDefinitions();
+  const poseurs = [...defs].filter(([, d]) => INSERTION_CONTEXTE.test(sansCommentairesSql(d.corps)));
   const noms = poseurs.map(([n]) => n).sort();
-  // Les fonctions de la liste fermée existent et posent bien le contexte (liste tenue à jour).
-  for (const nom of Object.keys(POSEURS_HORS_ETABLISSEMENT)) assert.ok(noms.includes(nom), `${nom} : absente ou sans contexte`);
-  for (const nom of ['public.fn_traiter_candidature', 'public.fn_etab_valider_acceptation_urgence', 'public.fn_proposer_mission_soignant']) {
-    assert.ok(noms.includes(nom), `${nom} attendue parmi les fonctions qui posent le contexte`);
+  for (const nom of [...Object.keys(CONTROLES), ...POSEURS_SYSTEME]) {
+    assert.ok(noms.includes(nom), `${nom} attendue parmi les fonctions qui posent le contexte (${LIMITE})`);
   }
-  for (const [nom, { corps: c, fichier }] of poseurs) {
-    const posContexte = c.search(contexte);
-    if (Object.hasOwn(POSEURS_HORS_ETABLISSEMENT, nom)) {
-      const controle = POSEURS_HORS_ETABLISSEMENT[nom];
-      if (controle === null) assert.match(nom, /^private\./, `${nom} : tâche système attendue dans le schéma private`);
-      else {
-        const pos = c.search(controle);
-        assert.ok(pos >= 0 && pos < posContexte, `${nom} (${fichier}) : contrôle du soignant appelant avant le contexte`);
-      }
-      continue;
-    }
-    const pos = c.search(habilitation);
-    assert.ok(pos >= 0 && pos < posContexte, `${nom} (${fichier}) : habilitation candidatures avant le contexte de transition`);
-  }
+  for (const [nom, { corps, fichier }] of poseurs) assert.deepEqual(verifierPoseur(nom, corps), [], `${nom} (${fichier})`);
   // Même liste fermée dans la post-condition de la migration.
-  for (const nom of Object.keys(POSEURS_HORS_ETABLISSEMENT)) assert.ok(migration.includes(`'${nom}'`), `post-condition : ${nom}`);
+  for (const nom of POSEURS_HORS_ETABLISSEMENT) assert.ok(migration.includes(`'${nom}'`), `post-condition : ${nom}`);
   assert.match(migration, /pose le contexte de transition sans contrôler l''habilitation candidatures/);
+});
+
+test('principe : la garde refuse un contrôle présent mais inopérant', () => {
+  const defs = dernieresDefinitions();
+  const proposer = defs.get('public.fn_proposer_mission_soignant').corps;
+  const valider = defs.get('public.fn_etab_valider_acceptation_urgence').corps;
+  const repondre = defs.get('public.fn_repondre_proposition').corps;
+  const habilitation = "IF public.fn_a_permission_etablissement('candidatures', v_mission.etablissement_id) IS NOT TRUE THEN";
+  const insertion = 'INSERT INTO private.candidature_transition_context';
+  assert.equal(proposer.split(habilitation).length - 1, 1, habilitation);
+  assert.ok(proposer.indexOf(insertion) > proposer.indexOf(habilitation), insertion);
+  const bloc = proposer.slice(proposer.indexOf(habilitation), proposer.indexOf('END IF;', proposer.indexOf(habilitation)) + 'END IF;'.length);
+  const mutations = {
+    resultat_ignore: ['public.fn_proposer_mission_soignant', proposer.replace(bloc,
+      "PERFORM public.fn_a_permission_etablissement('candidatures', v_mission.etablissement_id);")],
+    branche_morte: ['public.fn_proposer_mission_soignant', proposer.replace(habilitation,
+      "IF false AND public.fn_a_permission_etablissement('candidatures', v_mission.etablissement_id) IS NOT TRUE THEN")],
+    autre_etablissement: ['public.fn_proposer_mission_soignant', proposer.replace(habilitation,
+      "IF public.fn_a_permission_etablissement('candidatures', public.mon_etablissement_id()) IS NOT TRUE THEN")],
+    controle_en_commentaire: ['public.fn_proposer_mission_soignant', proposer.replace(bloc, bloc.split('\n').map(l => `-- ${l}`).join('\n'))],
+    controle_en_commentaire_bloc: ['public.fn_proposer_mission_soignant', proposer.replace(bloc, `/* ${bloc} */`)],
+    insertion_avec_espaces: ['public.fn_proposer_mission_soignant', proposer.replace(bloc, '')
+      .replaceAll(insertion, 'INSERT INTO private . candidature_transition_context')],
+    insertion_entre_guillemets: ['public.fn_proposer_mission_soignant', proposer.replace(bloc, '')
+      .replaceAll(insertion, 'INSERT INTO "private"."candidature_transition_context"')],
+    controle_apres_insertion: ['public.fn_proposer_mission_soignant', (() => {
+      const sans = proposer.replace(bloc, '');
+      const fin = sans.indexOf(';', sans.indexOf(insertion)) + 1;
+      return `${sans.slice(0, fin)}\n  ${bloc}\n${sans.slice(fin)}`;
+    })()],
+    etablissement_hors_mission: ['public.fn_etab_valider_acceptation_urgence',
+      valider.replace(/\bm\.etablissement_id\s*,/, 'c.soignant_id AS etablissement_id,')],
+    soignant_non_controle: ['public.fn_repondre_proposition',
+      repondre.replace('IF v_candidature.soignant_id IS DISTINCT FROM auth.uid() THEN', 'IF v_candidature.soignant_id IS NULL THEN')],
+    fonction_hors_liste: ['public.fonction_banc', proposer],
+  };
+  for (const [cas, [nom, corps]] of Object.entries(mutations)) {
+    assert.notEqual(corps, defs.get(nom)?.corps, `${cas} : mutation sans effet`);
+    const erreurs = verifierPoseur(nom, corps);
+    assert.ok(erreurs.length > 0, `${cas} : la garde aurait dû refuser (${LIMITE})`);
+    assert.ok(erreurs.every(e => e.includes(LIMITE) || e.includes('schéma private')), `${cas} : message sans la limite`);
+  }
 });
 
 test('câblage : test statique et banc lancés par validate-pr', () => {
