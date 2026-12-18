@@ -101,7 +101,8 @@ const ECARTS = [
 
 test('une seule migration de ce lot, horodatée après la dernière de main, sans transaction ni $$', () => {
   const noms = readdirSync(new URL('../../supabase/migrations/', import.meta.url)).filter(f => f.endsWith('.sql'));
-  assert.deepEqual(noms.filter(f => /prospection_ciblage/.test(f)), [MIGRATION]);
+  // Par la version, pas par un mot du nom : une autre migration de prospection ne doit pas faire rougir ce test.
+  assert.deepEqual(noms.filter(f => f.startsWith(MIGRATION.slice(0, 14))), [MIGRATION]);
   assert.ok(MIGRATION.slice(0, 14) > '20261223090000');
   assert.doesNotMatch(code, /^\s*(BEGIN|COMMIT|ROLLBACK)\s*;/im, 'pas de transaction interne');
   assert.doesNotMatch(migration, /\$\$/, 'délimiteurs nommés seulement');
