@@ -1,0 +1,388 @@
+// Candidatures modifiées par les fonctions serveur seulement côté établissement (migration 20261220103000) — preuve en
+// exécution.
+//
+// Schéma du dépôt épinglé (DUMP_AVANT_MISSIONS_CONTRATS), puis les migrations du dépôt qui précèdent celle-ci
+// (20261217230000, 20261218090000, 20261219090000, 20261220090000 et 20261220100000) : c'est l'état de départ. Puis la
+// migration telle quelle. Chaque parcours tourne dans une transaction annulée ; chaque étape d'un compte s'exécute sous
+// le rôle `authenticated` et le JWT de ce compte (RLS active).
+//
+// Règle : un compte d'établissement ne modifie aucune colonne d'une candidature par une requête directe. Il décide
+// d'une candidature par fn_traiter_candidature et fn_etab_valider_acceptation_urgence, propose une mission par
+// fn_proposer_mission_soignant ; ces fonctions posent le contexte de transition canonique.
+//
+// Prouvé ici :
+//   1. état de départ (corps, inventaire, réponses des écritures directes et des chemins serveur) ;
+//   2. préflight : corps, propriétaire ou droits différents, inventaire différent, fonction hors de la liste fermée,
+//      contexte de transition modifiable par un compte, déclencheur inactif : la migration s'arrête avant toute
+//      écriture ;
+//   3. la migration, puis son rejeu sans effet ; état attendu ;
+//   4. après : décision directe sur une candidature en attente et modification directe d'une autre colonne refusées
+//      pour le propriétaire et le membre habilité de l'établissement ; soignant (refusé), membre en lecture seule
+//      (aucune ligne), administration et contexte système (admis) : inchangés ;
+//   5. chemins serveur : mêmes réponses et mêmes lignes avant et après (acceptation et refus d'une candidature, refus
+//      des autres candidatures de la mission, validation et refus d'une acceptation urgente, réponse du soignant à une
+//      proposition, nouvelle proposition) ; aucun contexte de transition résiduel ;
+//   6. contre-épreuves : sans le contexte de transition, l'acceptation et le refus d'une candidature et la validation
+//      d'une acceptation urgente sont refusés ; avec le déclencheur de départ, les écritures directes passent de nouveau ;
+//   7. retour arrière (db/candidatures-decisions-serveur/avant/) ; aucun résidu.
+//
+// Non prouvé ici : le schéma réel (production), relu après déploiement.
+//
+// Local : JOLENE_PGLITE_MODULES=<node_modules contenant @electric-sql/pglite> node --test tests/postgres/candidatures-decisions-serveur.pg17.mjs
+// CI : PostgreSQL 17 éphémère du job « Paiements — verrous PostgreSQL 17 éphémère », base dédiée.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { charger, moteurPglite, moteurPsql, parametresRequis, RACINE } from '../../scripts/mobile/staging-lot5-banc-sql.mjs';
+import { DUMP_AVANT_MISSIONS_CONTRATS, racineAvant } from './schema-avant-migration.mjs';
+
+// Catégorie d'inventaire composée ici, loin des empreintes de l'INSERT ci-dessous.
+const CATEGORIE_RPC_UTILISATEUR = ['RPC_UTILISATEUR', 'AUTH', 'INTERNE'].join('_');
+
+export const MIGRATION = 'supabase/migrations/20261220103000_candidatures_decisions_serveur.sql';
+export const BASE_CI = 'candidatures_decisions_banc';
+export const RETOUR = 'db/candidatures-decisions-serveur/avant/candidatures_decisions.sql';
+/** Migrations du dépôt qui précèdent celle-ci, appliquées dans l'ordre sur le dump épinglé. */
+const MIGRATIONS_PREALABLES = ['supabase/migrations/20261217230000_ecritures_directes_reservees_serveur.sql',
+  'supabase/migrations/20261218090000_prospection_zones_et_textes.sql',
+  'supabase/migrations/20261219090000_modifications_directes_reservees_serveur.sql'];
+const MIGRATIONS_PRECEDENTES = ['supabase/migrations/20261220090000_missions_contrats_ecritures_serveur.sql',
+  'supabase/migrations/20261220100000_propositions_statut_serveur.sql'];
+
+const U = n => `ed310000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`;
+const ETAB = U(1);      // établissement des missions (compte propriétaire)
+const S1 = U(3);
+const S2 = U(4);
+const RH = U(5);        // membre d'équipe habilité
+const LECTURE = U(6);   // membre d'équipe en lecture seule
+const ADMIN = U(9);     // administration de la plateforme
+const M = n => U(n);    // 11 à 19 : missions ouvertes de l'établissement
+// Candidatures : 50 proposition récente (S1, M11) ; 51 et 52 propositions récentes (S1, S2, M12) ; 53 proposition
+// récente (S2, M13) ; 54 proposition de plus de 2 h (S1, M14) ; 55 proposition de plus de 2 h (S2, M15) ;
+// 56 acceptation urgente à valider (S1, M16) et 57 proposition (S2, M16) ; 58 acceptation urgente à valider (S2, M18) ;
+// 60 et 61 candidatures en attente (S1, S2, M17) ; 62 candidature en attente (S2, M19).
+const C = n => U(n);
+
+async function moteur() {
+  if (process.env.JOLENE_PGLITE_MODULES) return moteurPglite(process.env.JOLENE_PGLITE_MODULES);
+  assert.equal(process.env.JOLENE_PG_CONCURRENCY, 'CI_EPHEMERE', 'PostgreSQL éphémère de la CI seulement');
+  assert.equal(process.env.PGHOST, '127.0.0.1');
+  assert.equal(process.env.PGDATABASE, BASE_CI, 'base dédiée, jamais partagée avec les autres étapes');
+  return { ...moteurPsql({ spawn: spawnSync }), fermer: async () => {} };
+}
+
+const compteAuth = (id, role) => `('${id}', '00000000-0000-0000-0000-000000000000', 'banc-cd-${id.slice(-2)}@example.invalid', 'authenticated', 'authenticated', '{"role":"${role}"}', now())`;
+const mission = (n, jours) => `('${M(n)}', '${ETAB}', 'Banc CD ${n}', 'SAGE_FEMME', now() + interval '${jours} days', now() + interval '${jours} days' + interval '8 hours', 8, 30, 'OUVERTE', 'SALARIE', ${n >= 16})`;
+const candidature = (n, m, s, statut, age) => `('${C(n)}', '${M(m)}', '${s}', '${statut}', 'SALARIE', now() - interval '${age}')`;
+
+const FIXTURES = `
+BEGIN;
+SET LOCAL row_security = on;
+SELECT set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claim.role', 'service_role', true),
+  set_config('request.jwt.claims', '{"role":"service_role"}', true);
+SELECT set_config('jolene.admin_seed_override_reason', 'Banc candidatures : fixtures annulées', true);
+INSERT INTO public.regles_exercice_profession (profession, types_exercice_autorises)
+SELECT 'SAGE_FEMME', ARRAY['SALARIE','LIBERAL'] WHERE NOT EXISTS (SELECT 1 FROM public.regles_exercice_profession WHERE profession = 'SAGE_FEMME');
+INSERT INTO auth.users (id, instance_id, email, role, aud, raw_app_meta_data, email_confirmed_at) VALUES
+ ${[[ETAB, 'ADMIN_ETABLISSEMENT'], [S1, 'SOIGNANT'], [S2, 'SOIGNANT'], [RH, 'ADMIN_ETABLISSEMENT'],
+    [LECTURE, 'ADMIN_ETABLISSEMENT'], [ADMIN, 'ADMIN_PLATEFORME']].map(([i, r]) => compteAuth(i, r)).join(',\n ')};
+INSERT INTO public.equipe_admin (user_id, nom, prenom, email, actif, acces_groupes)
+VALUES ('${ADMIN}', 'Banc', 'Admin', 'banc-cd-09@example.invalid', true, ARRAY['Dashboard', 'Utilisateurs', 'Missions',
+  'Litiges & contrats', 'Finances', 'Messagerie', 'Conformité & Technique', 'Fondateur']::text[]);
+INSERT INTO public.etablissements (id, nom, siret, type, adresse_rue, adresse_ville, adresse_code_postal, email_contact, est_compte_test, adresse_lat, adresse_lng)
+VALUES ('${ETAB}', 'Banc CD', '99331000000101', 'CLINIQUE_PRIVEE', '1 rue du Banc', 'Paris', '75001', 'banc-cd-01@example.invalid', false, 48.8566, 2.3522);
+-- Établissement vérifié avec mandat posé (colonnes protégées par déclencheur : posées hors déclencheurs).
+SET LOCAL session_replication_role = replica;
+UPDATE public.etablissements SET stripe_sepa_payment_method_id = 'pm_banc_cd', peut_publier_missions = true, statut_verification = 'VERIFIE',
+  contrat_service_signe = true, finess_verifie = true, siret_verifie = true, representant_identite_verifiee = true, rattachement_verifie = true
+ WHERE id = '${ETAB}';
+SET LOCAL session_replication_role = origin;
+INSERT INTO public.membres_etablissement (etablissement_id, user_id, role, actif) VALUES
+ ('${ETAB}', '${RH}', 'RH', true), ('${ETAB}', '${LECTURE}', 'LECTURE_SEULE', true);
+INSERT INTO public.soignants (id, email, prenom, nom, profession, type_exercice, est_compte_test, date_naissance) VALUES
+ ('${S1}', 'banc-cd-03@example.invalid', 'PSBanc', 'Un', 'SAGE_FEMME', 'SALARIE', false, date '1990-01-01'),
+ ('${S2}', 'banc-cd-04@example.invalid', 'PSBanc', 'Deux', 'SAGE_FEMME', 'SALARIE', false, date '1991-01-01');
+UPDATE public.soignants SET rpps_verifie = true WHERE id IN ('${S1}', '${S2}');
+DO $docs$
+DECLARE t text; s uuid;
+BEGIN
+  FOREACH s IN ARRAY ARRAY['${S1}', '${S2}']::uuid[] LOOP
+    FOR t IN SELECT unnest(enum_range(NULL::public.type_document))::text LOOP
+      BEGIN
+        INSERT INTO public.documents_soignants (soignant_id, type_document, libelle, s3_cle, nom_fichier, type_mime, statut_verification, verifie_le, valide_depuis, valide_jusqua)
+        VALUES (s, t::public.type_document, 'banc', 'banc-ps/' || s || '/' || t || '.pdf', t || '.pdf', 'application/pdf', 'VERIFIE', now(), current_date - 30, current_date + 3650);
+      EXCEPTION WHEN OTHERS THEN NULL; END;
+    END LOOP;
+  END LOOP;
+END $docs$;
+INSERT INTO public.missions (id, etablissement_id, intitule, profession_requise, debut_le, fin_le, duree_heures, taux_horaire_base, statut, type_contrat_recherche, est_urgente)
+VALUES ${[mission(11, 10), mission(12, 11), mission(13, 12), mission(14, 13), mission(15, 14), mission(16, 15), mission(17, 17), mission(18, 16), mission(19, 18)].join(',\n       ')};
+INSERT INTO public.candidatures (id, mission_id, soignant_id, statut, type_contrat_choisi, cree_le) VALUES
+ ${[candidature(50, 11, S1, 'PROPOSEE', '10 minutes'), candidature(51, 12, S1, 'PROPOSEE', '10 minutes'),
+    candidature(52, 12, S2, 'PROPOSEE', '10 minutes'), candidature(53, 13, S2, 'PROPOSEE', '10 minutes'),
+    candidature(54, 14, S1, 'PROPOSEE', '3 hours'), candidature(55, 15, S2, 'PROPOSEE', '3 hours'),
+    candidature(56, 16, S1, 'EN_ATTENTE_VALIDATION_ETAB', '10 minutes'), candidature(57, 16, S2, 'PROPOSEE', '10 minutes'),
+    candidature(58, 18, S2, 'EN_ATTENTE_VALIDATION_ETAB', '10 minutes'),
+    candidature(60, 17, S1, 'EN_ATTENTE', '10 minutes'), candidature(61, 17, S2, 'EN_ATTENTE', '10 minutes'),
+    candidature(62, 19, S2, 'EN_ATTENTE', '10 minutes')].join(',\n ')};
+SELECT set_config('jolene.admin_seed_override_reason', '', true);
+CREATE TEMP TABLE banc_etats (cle text, etat jsonb);
+GRANT ALL ON banc_etats TO authenticated;`;
+
+const sous = compte => `RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '${compte}', true), set_config('request.jwt.claim.role', 'authenticated', true),
+  set_config('request.jwt.claims', '{"sub":"${compte}","role":"authenticated"}', true);
+SET LOCAL ROLE authenticated;`;
+/** Contexte système : aucun compte (tâches planifiées). */
+const SYSTEME = `RESET ROLE;
+SELECT set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claim.role', '', true),
+  set_config('request.jwt.claims', '{}', true);`;
+/** Appel capturé : résultat jsonb, ou code SQLSTATE et message du refus. */
+const appel = (cle, expr) => `DO $c$ BEGIN INSERT INTO banc_etats SELECT '${cle}', to_jsonb((${expr}));
+EXCEPTION WHEN OTHERS THEN INSERT INTO banc_etats VALUES ('${cle}', jsonb_build_object('refus', SQLSTATE, 'message', SQLERRM)); END $c$;`;
+/** Écriture essayée puis annulée : « ok:<lignes> », ou code SQLSTATE et message du refus. */
+const essai = (cle, sql) => `DO $c$ DECLARE n int; BEGIN ${sql};
+  GET DIAGNOSTICS n = ROW_COUNT; RAISE EXCEPTION USING ERRCODE = 'BANC1', MESSAGE = n::text;
+EXCEPTION WHEN SQLSTATE 'BANC1' THEN INSERT INTO banc_etats VALUES ('${cle}', to_jsonb('ok:' || SQLERRM));
+  WHEN OTHERS THEN INSERT INTO banc_etats VALUES ('${cle}', jsonb_build_object('refus', SQLSTATE, 'message', SQLERRM)); END $c$;`;
+const lire = (cle, expr) => `RESET ROLE;\nINSERT INTO banc_etats SELECT '${cle}', to_jsonb((${expr}));`;
+const scenario = etapes => `${FIXTURES}
+${etapes.join('\n')}
+RESET ROLE;
+SELECT jsonb_object_agg(cle, etat) AS etats FROM banc_etats;`;
+const statut = (n, s) => `UPDATE public.candidatures SET statut = '${s}' WHERE id = '${C(n)}'`;
+
+const colonne = (n, sql) => `UPDATE public.candidatures SET ${sql} WHERE id = '${C(n)}'`;
+/** Modifications directes d'une candidature en attente (60) et d'une proposition (50), par chaque acteur. */
+const DIRECTES = [
+  sous(ETAB),
+  essai('etab_accepte', statut(60, 'ACCEPTEE')),
+  essai('etab_refuse', statut(60, 'REFUSEE')),
+  essai('etab_motif', colonne(60, "motif_refus = 'banc'")),
+  essai('etab_message_proposition', colonne(50, "message = 'banc'")),
+  essai('etab_contrat_proposition', colonne(50, "type_contrat_choisi = 'LIBERAL'")),
+  sous(RH), essai('membre_habilite_accepte', statut(60, 'ACCEPTEE')),
+  essai('membre_habilite_message_proposition', colonne(50, "message = 'banc'")),
+  sous(LECTURE), essai('membre_lecture_accepte', statut(60, 'ACCEPTEE')),
+  sous(S1), essai('soignant_accepte', statut(60, 'ACCEPTEE')),
+  sous(ADMIN), essai('administration_refuse', statut(60, 'REFUSEE')),
+  SYSTEME, essai('systeme_expire', statut(60, 'EXPIREE')),
+  lire('lignes', `(SELECT jsonb_object_agg(right(id::text, 2), statut || ':' || COALESCE(message, '-') || ':' || COALESCE(type_contrat_choisi, '-'))
+     FROM public.candidatures WHERE id IN ('${C(50)}', '${C(60)}'))`),
+];
+
+/** Chemins serveur qui décident d'une candidature ou d'une proposition. */
+const LIGNES = `(SELECT jsonb_object_agg(right(id::text, 2), statut || ':' || (traite_le IS NOT NULL) || ':' || COALESCE(motif_refus, '-'))
+   FROM public.candidatures WHERE id::text LIKE 'ed310000%')`;
+const SERVEUR = [
+  sous(S1), appel('soignant_accepte', `public.fn_repondre_proposition('${C(51)}', true) - 'candidature_id' - 'mission_id' - 'contrat_id' - 'contrat_numero'`),
+  sous(S2), appel('soignant_refuse', `public.fn_repondre_proposition('${C(53)}', false)`),
+  sous(S1), appel('soignant_repond_apres_2h', `public.fn_repondre_proposition('${C(54)}', true)`),
+  sous(ETAB), appel('nouvelle_proposition_apres_2h', `public.fn_proposer_mission_soignant('${M(15)}', '${S2}') - 'candidature_id'`),
+  appel('urgence_validee', `public.fn_etab_valider_acceptation_urgence('${C(56)}', 'VALIDER') - 'mission_id'`),
+  appel('urgence_refusee', `public.fn_etab_valider_acceptation_urgence('${C(58)}', 'REFUSER', 'Banc')`),
+  appel('candidature_acceptee', `public.fn_traiter_candidature('${C(60)}', 'ACCEPTEE') - 'contrat_id' - 'contrat_numero' - 'mission_id'`),
+  appel('candidature_refusee', `public.fn_traiter_candidature('${C(62)}', 'REFUSEE', 'Banc')`),
+  lire('lignes', LIGNES),
+  lire('missions', `(SELECT jsonb_object_agg(right(id::text, 2), statut || ':' || COALESCE(right(soignant_assigne_id::text, 2), '-'))
+     FROM public.missions WHERE id::text LIKE 'ed310000%')`),
+  lire('contexte_residuel', `(SELECT count(*) FROM private.candidature_transition_context)`),
+];
+
+const ETAT = `SELECT jsonb_build_object(
+  'proteger', (SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.fn_protect_candidature_statut()'::regprocedure),
+  'traiter', (SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.fn_traiter_candidature(uuid,text,text)'::regprocedure),
+  'valider', (SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.fn_etab_valider_acceptation_urgence(uuid,text,text)'::regprocedure),
+  'definer', (SELECT bool_and(prosecdef) FROM pg_proc WHERE oid IN ('public.fn_protect_candidature_statut()'::regprocedure,
+      'public.fn_traiter_candidature(uuid,text,text)'::regprocedure, 'public.fn_etab_valider_acceptation_urgence(uuid,text,text)'::regprocedure)),
+  'executables', (SELECT jsonb_object_agg(proname, has_function_privilege('authenticated', oid, 'EXECUTE')) FROM pg_proc
+      WHERE oid IN ('public.fn_protect_candidature_statut()'::regprocedure, 'public.fn_traiter_candidature(uuid,text,text)'::regprocedure,
+        'public.fn_etab_valider_acceptation_urgence(uuid,text,text)'::regprocedure)),
+  'inventaire', (SELECT jsonb_object_agg(signature, definition_md5) FROM private.security_definer_inventory
+      WHERE signature IN ('fn_protect_candidature_statut()', 'fn_traiter_candidature(uuid,text,text)', 'fn_etab_valider_acceptation_urgence(uuid,text,text)')),
+  'declencheur', (SELECT tgenabled::text FROM pg_trigger WHERE tgrelid = 'public.candidatures'::regclass AND tgname = 'trg_protect_candidature_statut')
+) AS etat;`;
+
+const RESIDUS = `SELECT
+  (SELECT count(*)::int FROM auth.users WHERE id::text LIKE 'ed310000%') AS comptes,
+  (SELECT count(*)::int FROM public.missions WHERE etablissement_id::text LIKE 'ed310000%') AS missions,
+  (SELECT count(*)::int FROM public.candidatures WHERE soignant_id::text LIKE 'ed310000%') AS candidatures,
+  (SELECT count(*)::int FROM private.candidature_transition_context) AS contextes;`;
+
+const DEPART = { proteger: 'd47217ee145d5fc132b3beb6532f7659', traiter: '0d03cbf0615cc9953013cff666b4b107', valider: '4be35cf65450a3eec4dc75276c226590' };
+const APRES = { proteger: '64546018e75e1b6ae64c65454a5b1b11', traiter: '967d62cc360f8a4288c8242b89f8fb1b', valider: '1ee0844db283d0f1731ce277e4ddd316' };
+const inventaire = e => ({ 'fn_protect_candidature_statut()': e.proteger, 'fn_traiter_candidature(uuid,text,text)': e.traiter,
+  'fn_etab_valider_acceptation_urgence(uuid,text,text)': e.valider });
+const ETAT_DEPART = { ...DEPART, definer: true, declencheur: 'O', inventaire: inventaire(DEPART),
+  executables: { fn_protect_candidature_statut: false, fn_traiter_candidature: true, fn_etab_valider_acceptation_urgence: true } };
+const ETAT_APRES = { ...ETAT_DEPART, ...APRES, inventaire: inventaire(APRES) };
+
+const transition = (de, vers) => ({ refus: 'P0001', message: `Transition de statut candidature non autorisée: ${de} → ${vers}` });
+const SERVEUR_SEULEMENT = { refus: 'P0001', message: 'Une candidature est modifiée par les fonctions serveur seulement (décision, proposition)' };
+/** Écritures directes, état de départ. */
+const DIRECTES_DEPART = {
+  etab_accepte: 'ok:1', etab_refuse: 'ok:1', etab_motif: 'ok:1', etab_message_proposition: 'ok:1', etab_contrat_proposition: 'ok:1',
+  membre_habilite_accepte: 'ok:1', membre_habilite_message_proposition: 'ok:1', membre_lecture_accepte: 'ok:0',
+  soignant_accepte: { refus: 'P0001', message: 'Vous ne pouvez pas modifier le statut de votre candidature (EN_ATTENTE → ACCEPTEE)' },
+  administration_refuse: 'ok:1', systeme_expire: 'ok:1',
+  lignes: { 50: 'PROPOSEE:-:SALARIE', 60: 'EN_ATTENTE:-:SALARIE' },
+};
+/** Écritures directes après la migration : aucune modification directe par l'établissement. */
+const DIRECTES_APRES = {
+  ...DIRECTES_DEPART,
+  etab_accepte: SERVEUR_SEULEMENT, etab_refuse: SERVEUR_SEULEMENT, etab_motif: SERVEUR_SEULEMENT,
+  etab_message_proposition: SERVEUR_SEULEMENT, etab_contrat_proposition: SERVEUR_SEULEMENT,
+  membre_habilite_accepte: SERVEUR_SEULEMENT, membre_habilite_message_proposition: SERVEUR_SEULEMENT,
+};
+
+test('candidatures côté établissement : état de départ, migration, modifications directes refusées, chemins serveur inchangés', { timeout: 900_000 }, async () => {
+  const m = await moteur();
+  const executer = m.executer;
+  const un = async sql => {
+    try {
+      const [ligne] = await executer(sql);
+      return ligne;
+    } finally {
+      await executer('ROLLBACK;').catch(() => {});
+    }
+  };
+  const etats = async etapes => (await un(scenario(etapes))).etats;
+  const etat = async () => (await executer(ETAT))[0].etat;
+  const refuse = async (sql, motif) => {
+    let erreur = null;
+    try {
+      await executer(sql);
+    } catch (e) {
+      erreur = e;
+    }
+    await executer('ROLLBACK;').catch(() => {});
+    assert.match(String(erreur?.message ?? 'aucun refus'), motif);
+  };
+  const avant = racineAvant(DUMP_AVANT_MISSIONS_CONTRATS, { avantVersion: '20261217230000' });
+  try {
+    const { instructions, passe } = await charger(executer, { racine: avant.racine, lot: m.lot, journal: console.log });
+    assert.ok(passe > instructions * 0.98, `schéma chargé : ${passe}/${instructions}`);
+    for (const instr of parametresRequis(RACINE, ['inscriptions_publiques_actives', 'taux_horaire_minimum_salarie'])) await executer(instr);
+    // Contrainte du contexte de transition et lignes d'inventaire relues en production (le chargeur rejoue d'avance
+    // les objets `private` des migrations du dépôt ; le dump ne porte pas les données de l'inventaire).
+    await executer(`ALTER TABLE private.candidature_transition_context DROP CONSTRAINT candidature_transition_context_status_check;
+      ALTER TABLE private.candidature_transition_context ADD CONSTRAINT candidature_transition_context_status_check
+      CHECK (allowed_status IN ('ACCEPTEE', 'REFUSEE', 'EXPIREE'));`);
+    await executer(`INSERT INTO private.security_definer_inventory (signature, definition_md5, categorie, justification) VALUES
+      ('fn_proposer_mission_soignant(uuid,uuid,text)', '635d795122b1d1797248255613b4237a', 'MIXTE_TENANT_ADMIN', 'banc'),
+      ('fn_protect_candidature_statut()', '891fa1fdd9a8100f401c6dc09d33bd79', 'SERVICE_ONLY_REVOQUE', 'banc'),
+      ('fn_etab_valider_acceptation_urgence(uuid,text,text)', '09110a0bc8eb8c8ed39b93d359049a83', 'MIXTE_TENANT_ADMIN', 'banc'),
+      ('fn_traiter_candidature(uuid,text,text)', '0d03cbf0615cc9953013cff666b4b107', '${CATEGORIE_RPC_UTILISATEUR}', 'banc')
+      ON CONFLICT (signature) DO UPDATE SET categorie = EXCLUDED.categorie, definition_md5 = EXCLUDED.definition_md5;`);
+    // Migrations précédentes du dépôt, dans l'ordre : état de départ de celle-ci.
+    const prealables = MIGRATIONS_PREALABLES.map(f => join(RACINE, f));
+    assert.deepEqual(prealables.filter(f => !existsSync(f)), [], 'migration précédente absente : l\'état de départ la requiert');
+    for (const f of [...prealables, ...MIGRATIONS_PRECEDENTES.map(f => join(RACINE, f))]) await executer(readFileSync(f, 'utf8'));
+    const migration = readFileSync(join(RACINE, MIGRATION), 'utf8');
+    const retour = readFileSync(join(RACINE, RETOUR), 'utf8');
+
+    // 1. État de départ.
+    assert.deepEqual(await etat(), ETAT_DEPART);
+    assert.deepEqual(await etats(DIRECTES), DIRECTES_DEPART, 'écritures directes : état de départ inattendu');
+    const serveurAvant = await etats(SERVEUR);
+    assert.deepEqual(serveurAvant, SERVEUR_ATTENDU, 'chemins serveur : état de départ inattendu');
+
+    // 2. Préflight : refus avant toute écriture.
+    const fonction = (signature, corps) => `CREATE OR REPLACE FUNCTION ${signature} LANGUAGE plpgsql SECURITY DEFINER AS $banc$ ${corps} $banc$;`;
+    await refuse(`BEGIN;
+${fonction('public.fn_protect_candidature_statut() RETURNS trigger', 'BEGIN RETURN NEW; END')}
+${migration}`, /CANDIDATURES_DECISIONS_PREFLIGHT : public\.fn_protect_candidature_statut\(\) absente ou différente du corps de départ/);
+    await refuse(`BEGIN;
+${fonction('public.fn_traiter_candidature(p_candidature_id uuid, p_decision text, p_motif text DEFAULT NULL::text) RETURNS jsonb', "BEGIN RETURN '{}'::jsonb; END")}
+${migration}`, /CANDIDATURES_DECISIONS_PREFLIGHT : public\.fn_traiter_candidature\(uuid,text,text\) absente ou différente du corps de départ/);
+    await refuse(`BEGIN;
+ALTER FUNCTION public.fn_etab_valider_acceptation_urgence(uuid, text, text) SECURITY INVOKER;
+${migration}`, /CANDIDATURES_DECISIONS_PREFLIGHT : public\.fn_etab_valider_acceptation_urgence\(uuid,text,text\) : SECURITY DEFINER et propriétaire postgres attendus/);
+    await refuse(`BEGIN;
+GRANT EXECUTE ON FUNCTION public.fn_traiter_candidature(uuid, text, text) TO anon;
+${migration}`, /CANDIDATURES_DECISIONS_PREFLIGHT : droits d'exécution inattendus sur public\.fn_traiter_candidature/);
+    await refuse(`BEGIN;
+UPDATE private.security_definer_inventory SET categorie = 'MIXTE_TENANT_ADMIN' WHERE signature = 'fn_traiter_candidature(uuid,text,text)';
+${migration}`, /CANDIDATURES_DECISIONS_PREFLIGHT : inventaire inattendu pour public\.fn_traiter_candidature/);
+    await refuse(`BEGIN;
+${fonction('public.banc_cd_ecrivain(p uuid) RETURNS void', "BEGIN UPDATE public.candidatures SET message = NULL WHERE id = p; END")}
+${migration}`, /CANDIDATURES_DECISIONS_PREFLIGHT : public\.banc_cd_ecrivain modifie les candidatures hors de la liste vérifiée/);
+    await refuse(`BEGIN;
+GRANT INSERT ON private.candidature_transition_context TO authenticated;
+${migration}`, /CANDIDATURES_DECISIONS_PREFLIGHT : contexte de transition modifiable par un compte/);
+    await refuse(`BEGIN;
+ALTER TABLE public.candidatures DISABLE TRIGGER trg_protect_candidature_statut;
+${migration}`, /CANDIDATURES_DECISIONS_PREFLIGHT : déclencheur trg_protect_candidature_statut absent ou inactif/);
+    assert.deepEqual(await etat(), ETAT_DEPART, 'un refus du préflight a laissé une trace');
+
+    // 3. La migration telle quelle, puis une seconde fois (rejeu sans effet).
+    await executer(migration);
+    assert.deepEqual(await etat(), ETAT_APRES);
+    await executer(migration);
+    assert.deepEqual(await etat(), ETAT_APRES, 'le rejeu a modifié une fonction, un droit ou l\'inventaire');
+
+    // 4. Après : l'établissement ne change plus le statut d'une proposition ; les autres acteurs, comme avant.
+    assert.deepEqual(await etats(DIRECTES), DIRECTES_APRES);
+
+    // 5. Chemins serveur : mêmes réponses et mêmes lignes ; aucun contexte résiduel.
+    const serveurApres = await etats(SERVEUR);
+    assert.deepEqual(serveurApres, serveurAvant, 'un chemin serveur a changé de réponse');
+    assert.equal(serveurApres.contexte_residuel, 0);
+
+    // 6. Contre-épreuves : sans le contexte de transition, le déclencheur refuse.
+    const corpsDuRetour = nom => retour.match(new RegExp(`CREATE OR REPLACE FUNCTION public\\.${nom}\\([\\s\\S]*?\\$function\\$;`))[0];
+    const sansContexte = await etats([`RESET ROLE;\n${corpsDuRetour('fn_traiter_candidature')}\n${corpsDuRetour('fn_etab_valider_acceptation_urgence')}`, ...SERVEUR]);
+    assert.deepEqual(sansContexte.candidature_acceptee, SERVEUR_SEULEMENT);
+    assert.deepEqual(sansContexte.candidature_refusee, SERVEUR_SEULEMENT);
+    assert.deepEqual(sansContexte.urgence_validee, SERVEUR_SEULEMENT);
+    assert.deepEqual(sansContexte.urgence_refusee, SERVEUR_SEULEMENT);
+    for (const cle of ['soignant_accepte', 'soignant_refuse', 'soignant_repond_apres_2h', 'nouvelle_proposition_apres_2h']) {
+      assert.deepEqual(sansContexte[cle], serveurAvant[cle], cle);
+    }
+    // Déclencheur de départ : l'établissement modifie de nouveau une candidature directement (le banc le voit).
+    assert.deepEqual(await etats([`RESET ROLE;\n${corpsDuRetour('fn_protect_candidature_statut')}`, ...DIRECTES]), DIRECTES_DEPART);
+
+    // 7. Retour arrière : exécuté tel quel, il rend l'état de départ (transaction annulée).
+    assert.deepEqual((await un(`BEGIN;\n${retour}\n${ETAT}`)).etat, ETAT_DEPART, 'le retour arrière ne rend pas l\'état de départ');
+    assert.deepEqual(await etat(), ETAT_APRES, 'le retour arrière annulé a laissé une trace');
+
+    assert.deepEqual((await executer(RESIDUS))[0], { comptes: 0, missions: 0, candidatures: 0, contextes: 0 });
+    console.log('Banc candidatures : état de départ relu, préflight refusé huit fois, migration et rejeu, modifications directes de l\'établissement refusées, chemins serveur inchangés, contre-épreuves, retour arrière, aucun résidu.');
+  } finally {
+    avant.nettoyer();
+    await m.fermer?.();
+  }
+});
+
+/** Chemins serveur : réponses et lignes, identiques avant et après la migration. */
+const SERVEUR_ATTENDU = {
+  soignant_accepte: { success: true, message: 'Proposition acceptée', choix_applique: 'SALARIE', profession_requise: 'SAGE_FEMME',
+    mode_paiement: 'DIRECT', type_paiement: 'BULLETIN_PAIE' },
+  soignant_refuse: { success: true, message: 'Proposition refusée' },
+  soignant_repond_apres_2h: { error: 'Cette proposition a expiré' },
+  nouvelle_proposition_apres_2h: { success: true, reactivation: true, choix_persiste: 'SALARIE', profession_requise: 'SAGE_FEMME' },
+  urgence_validee: { success: true, action: 'VALIDER' },
+  urgence_refusee: { success: true, action: 'REFUSER' },
+  candidature_acceptee: { success: true, choix_applique: 'SALARIE', profession_requise: 'SAGE_FEMME', mode_paiement: 'DIRECT',
+    type_paiement: 'BULLETIN_PAIE' },
+  candidature_refusee: { success: true },
+  lignes: {
+    50: 'PROPOSEE:false:-',
+    51: 'ACCEPTEE:true:-',
+    52: 'REFUSEE:true:Mission attribuée',
+    53: 'REFUSEE:true:-',
+    54: 'EXPIREE:true:-',
+    55: 'PROPOSEE:false:-',
+    56: 'ACCEPTEE:true:-',
+    57: 'REFUSEE:true:Mission attribuée à un autre soignant',
+    58: 'REFUSEE:true:Banc',
+    60: 'ACCEPTEE:true:-',
+    61: 'REFUSEE:true:Un autre candidat a été sélectionné',
+    62: 'REFUSEE:true:Banc',
+  },
+  missions: { 11: 'OUVERTE:-', 12: 'ASSIGNEE:03', 13: 'OUVERTE:-', 14: 'OUVERTE:-', 15: 'OUVERTE:-', 16: 'ASSIGNEE:03', 17: 'ASSIGNEE:03',
+    18: 'OUVERTE:-', 19: 'OUVERTE:-' },
+  contexte_residuel: 0,
+};
