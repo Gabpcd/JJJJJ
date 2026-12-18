@@ -22,8 +22,14 @@
 //   5. chemins serveur : mêmes réponses et mêmes lignes avant et après (acceptation et refus d'une candidature, refus
 //      des autres candidatures de la mission, validation et refus d'une acceptation urgente, réponse du soignant à une
 //      proposition, nouvelle proposition) ; aucun contexte de transition résiduel ;
+//   5 bis. validation d'une acceptation urgente pendant qu'une candidature arrive sur la mission : validation réussie,
+//      la candidature arrivée entre-temps garde son statut (refus limité aux lignes du contexte posé) ;
+//   5 ter. décision par un administrateur de groupe : admise s'il est membre ADMIN_GROUPE de l'équipe de
+//      l'établissement de la mission ; refusée pour l'administrateur d'un autre groupe, l'administrateur du groupe sans
+//      ligne d'équipe dans l'établissement et le membre en lecture seule ;
 //   6. contre-épreuves : sans le contexte de transition, l'acceptation et le refus d'une candidature et la validation
-//      d'une acceptation urgente sont refusés ; avec le déclencheur de départ, les écritures directes passent de nouveau ;
+//      d'une acceptation urgente sont refusés ; refus des autres candidatures relu par le prédicat de la mission : la
+//      validation échoue pendant la course ; avec le déclencheur de départ, les écritures directes passent de nouveau ;
 //   7. retour arrière (db/candidatures-decisions-serveur/avant/) ; aucun résidu.
 //
 // Non prouvé ici : le schéma réel (production), relu après déploiement.
@@ -55,11 +61,19 @@ const S2 = U(4);
 const RH = U(5);        // membre d'équipe habilité
 const LECTURE = U(6);   // membre d'équipe en lecture seule
 const ADMIN = U(9);     // administration de la plateforme
-const M = n => U(n);    // 11 à 19 : missions ouvertes de l'établissement
+const ETAB2 = U(2);     // établissement d'un autre groupe
+const GROUPE = U(7);    // administrateur du groupe de l'établissement, membre ADMIN_GROUPE de l'établissement
+const GROUPE_AUTRE = U(8);   // administrateur d'un autre groupe, membre ADMIN_GROUPE de l'établissement de ce groupe
+const GROUPE_SANS = U(10);   // administrateur du groupe de l'établissement, sans ligne d'équipe dans l'établissement
+const S3 = U(22);       // soignant dont la candidature arrive pendant une validation
+const G1 = U(20);       // groupe de l'établissement
+const G2 = U(21);       // autre groupe
+const M = n => U(n);    // 11 à 19 et 24 : missions ouvertes de l'établissement
 // Candidatures : 50 proposition récente (S1, M11) ; 51 et 52 propositions récentes (S1, S2, M12) ; 53 proposition
 // récente (S2, M13) ; 54 proposition de plus de 2 h (S1, M14) ; 55 proposition de plus de 2 h (S2, M15) ;
 // 56 acceptation urgente à valider (S1, M16) et 57 proposition (S2, M16) ; 58 acceptation urgente à valider (S2, M18) ;
-// 60 et 61 candidatures en attente (S1, S2, M17) ; 62 candidature en attente (S2, M19).
+// 60 et 61 candidatures en attente (S1, S2, M17) ; 62 candidature en attente (S2, M19) ; 63 et 64 candidatures en
+// attente (S1, S2, M24) ; 65 : candidature de S3 créée pendant une validation (scénario de course).
 const C = n => U(n);
 
 async function moteur() {
@@ -84,28 +98,37 @@ INSERT INTO public.regles_exercice_profession (profession, types_exercice_autori
 SELECT 'SAGE_FEMME', ARRAY['SALARIE','LIBERAL'] WHERE NOT EXISTS (SELECT 1 FROM public.regles_exercice_profession WHERE profession = 'SAGE_FEMME');
 INSERT INTO auth.users (id, instance_id, email, role, aud, raw_app_meta_data, email_confirmed_at) VALUES
  ${[[ETAB, 'ADMIN_ETABLISSEMENT'], [S1, 'SOIGNANT'], [S2, 'SOIGNANT'], [RH, 'ADMIN_ETABLISSEMENT'],
-    [LECTURE, 'ADMIN_ETABLISSEMENT'], [ADMIN, 'ADMIN_PLATEFORME']].map(([i, r]) => compteAuth(i, r)).join(',\n ')};
+    [LECTURE, 'ADMIN_ETABLISSEMENT'], [ADMIN, 'ADMIN_PLATEFORME'], [ETAB2, 'ADMIN_ETABLISSEMENT'], [GROUPE, 'ADMIN_GROUPE'],
+    [GROUPE_AUTRE, 'ADMIN_GROUPE'], [GROUPE_SANS, 'ADMIN_GROUPE'], [S3, 'SOIGNANT']].map(([i, r]) => compteAuth(i, r)).join(',\n ')};
 INSERT INTO public.equipe_admin (user_id, nom, prenom, email, actif, acces_groupes)
 VALUES ('${ADMIN}', 'Banc', 'Admin', 'banc-cd-09@example.invalid', true, ARRAY['Dashboard', 'Utilisateurs', 'Missions',
   'Litiges & contrats', 'Finances', 'Messagerie', 'Conformité & Technique', 'Fondateur']::text[]);
 INSERT INTO public.etablissements (id, nom, siret, type, adresse_rue, adresse_ville, adresse_code_postal, email_contact, est_compte_test, adresse_lat, adresse_lng)
-VALUES ('${ETAB}', 'Banc CD', '99331000000101', 'CLINIQUE_PRIVEE', '1 rue du Banc', 'Paris', '75001', 'banc-cd-01@example.invalid', false, 48.8566, 2.3522);
+VALUES ('${ETAB}', 'Banc CD', '99331000000101', 'CLINIQUE_PRIVEE', '1 rue du Banc', 'Paris', '75001', 'banc-cd-01@example.invalid', false, 48.8566, 2.3522),
+       ('${ETAB2}', 'Banc CD autre', '99331000000202', 'CLINIQUE_PRIVEE', '2 rue du Banc', 'Paris', '75001', 'banc-cd-02@example.invalid', false, 48.8566, 2.3522);
+INSERT INTO public.groupes_sante (id, nom) VALUES ('${G1}', 'Banc CD groupe'), ('${G2}', 'Banc CD autre groupe');
 -- Établissement vérifié avec mandat posé (colonnes protégées par déclencheur : posées hors déclencheurs).
 SET LOCAL session_replication_role = replica;
 UPDATE public.etablissements SET stripe_sepa_payment_method_id = 'pm_banc_cd', peut_publier_missions = true, statut_verification = 'VERIFIE',
   contrat_service_signe = true, finess_verifie = true, siret_verifie = true, representant_identite_verifiee = true, rattachement_verifie = true
  WHERE id = '${ETAB}';
+UPDATE public.etablissements SET groupe_sante_id = '${G1}' WHERE id = '${ETAB}';
+UPDATE public.etablissements SET groupe_sante_id = '${G2}' WHERE id = '${ETAB2}';
 SET LOCAL session_replication_role = origin;
 INSERT INTO public.membres_etablissement (etablissement_id, user_id, role, actif) VALUES
- ('${ETAB}', '${RH}', 'RH', true), ('${ETAB}', '${LECTURE}', 'LECTURE_SEULE', true);
+ ('${ETAB}', '${RH}', 'RH', true), ('${ETAB}', '${LECTURE}', 'LECTURE_SEULE', true),
+ ('${ETAB}', '${GROUPE}', 'ADMIN_GROUPE', true), ('${ETAB2}', '${GROUPE_AUTRE}', 'ADMIN_GROUPE', true);
+INSERT INTO public.admins_groupe_sante (groupe_id, utilisateur_id, role) VALUES
+ ('${G1}', '${GROUPE}', 'ADMINISTRATEUR'), ('${G2}', '${GROUPE_AUTRE}', 'ADMINISTRATEUR'), ('${G1}', '${GROUPE_SANS}', 'ADMINISTRATEUR');
 INSERT INTO public.soignants (id, email, prenom, nom, profession, type_exercice, est_compte_test, date_naissance) VALUES
  ('${S1}', 'banc-cd-03@example.invalid', 'PSBanc', 'Un', 'SAGE_FEMME', 'SALARIE', false, date '1990-01-01'),
- ('${S2}', 'banc-cd-04@example.invalid', 'PSBanc', 'Deux', 'SAGE_FEMME', 'SALARIE', false, date '1991-01-01');
-UPDATE public.soignants SET rpps_verifie = true WHERE id IN ('${S1}', '${S2}');
+ ('${S2}', 'banc-cd-04@example.invalid', 'PSBanc', 'Deux', 'SAGE_FEMME', 'SALARIE', false, date '1991-01-01'),
+ ('${S3}', 'banc-cd-22@example.invalid', 'PSBanc', 'Trois', 'SAGE_FEMME', 'SALARIE', false, date '1992-01-01');
+UPDATE public.soignants SET rpps_verifie = true WHERE id IN ('${S1}', '${S2}', '${S3}');
 DO $docs$
 DECLARE t text; s uuid;
 BEGIN
-  FOREACH s IN ARRAY ARRAY['${S1}', '${S2}']::uuid[] LOOP
+  FOREACH s IN ARRAY ARRAY['${S1}', '${S2}', '${S3}']::uuid[] LOOP
     FOR t IN SELECT unnest(enum_range(NULL::public.type_document))::text LOOP
       BEGIN
         INSERT INTO public.documents_soignants (soignant_id, type_document, libelle, s3_cle, nom_fichier, type_mime, statut_verification, verifie_le, valide_depuis, valide_jusqua)
@@ -115,7 +138,7 @@ BEGIN
   END LOOP;
 END $docs$;
 INSERT INTO public.missions (id, etablissement_id, intitule, profession_requise, debut_le, fin_le, duree_heures, taux_horaire_base, statut, type_contrat_recherche, est_urgente)
-VALUES ${[mission(11, 10), mission(12, 11), mission(13, 12), mission(14, 13), mission(15, 14), mission(16, 15), mission(17, 17), mission(18, 16), mission(19, 18)].join(',\n       ')};
+VALUES ${[mission(11, 10), mission(12, 11), mission(13, 12), mission(14, 13), mission(15, 14), mission(16, 15), mission(17, 17), mission(18, 16), mission(19, 18), mission(24, 19)].join(',\n       ')};
 INSERT INTO public.candidatures (id, mission_id, soignant_id, statut, type_contrat_choisi, cree_le) VALUES
  ${[candidature(50, 11, S1, 'PROPOSEE', '10 minutes'), candidature(51, 12, S1, 'PROPOSEE', '10 minutes'),
     candidature(52, 12, S2, 'PROPOSEE', '10 minutes'), candidature(53, 13, S2, 'PROPOSEE', '10 minutes'),
@@ -123,7 +146,8 @@ INSERT INTO public.candidatures (id, mission_id, soignant_id, statut, type_contr
     candidature(56, 16, S1, 'EN_ATTENTE_VALIDATION_ETAB', '10 minutes'), candidature(57, 16, S2, 'PROPOSEE', '10 minutes'),
     candidature(58, 18, S2, 'EN_ATTENTE_VALIDATION_ETAB', '10 minutes'),
     candidature(60, 17, S1, 'EN_ATTENTE', '10 minutes'), candidature(61, 17, S2, 'EN_ATTENTE', '10 minutes'),
-    candidature(62, 19, S2, 'EN_ATTENTE', '10 minutes')].join(',\n ')};
+    candidature(62, 19, S2, 'EN_ATTENTE', '10 minutes'),
+    candidature(63, 24, S1, 'EN_ATTENTE', '10 minutes'), candidature(64, 24, S2, 'EN_ATTENTE', '10 minutes')].join(',\n ')};
 SELECT set_config('jolene.admin_seed_override_reason', '', true);
 CREATE TEMP TABLE banc_etats (cle text, etat jsonb);
 GRANT ALL ON banc_etats TO authenticated;`;
@@ -163,6 +187,9 @@ const DIRECTES = [
   sous(RH), essai('membre_habilite_accepte', statut(60, 'ACCEPTEE')),
   essai('membre_habilite_message_proposition', colonne(50, "message = 'banc'")),
   sous(LECTURE), essai('membre_lecture_accepte', statut(60, 'ACCEPTEE')),
+  sous(GROUPE), essai('administrateur_groupe_accepte', statut(64, 'ACCEPTEE')),
+  sous(GROUPE_AUTRE), essai('administrateur_autre_groupe_accepte', statut(64, 'ACCEPTEE')),
+  sous(GROUPE_SANS), essai('administrateur_groupe_sans_equipe_accepte', statut(64, 'ACCEPTEE')),
   sous(S1), essai('soignant_accepte', statut(60, 'ACCEPTEE')),
   sous(ADMIN), essai('administration_refuse', statut(60, 'REFUSEE')),
   SYSTEME, essai('systeme_expire', statut(60, 'EXPIREE')),
@@ -182,11 +209,48 @@ const SERVEUR = [
   appel('urgence_refusee', `public.fn_etab_valider_acceptation_urgence('${C(58)}', 'REFUSER', 'Banc')`),
   appel('candidature_acceptee', `public.fn_traiter_candidature('${C(60)}', 'ACCEPTEE') - 'contrat_id' - 'contrat_numero' - 'mission_id'`),
   appel('candidature_refusee', `public.fn_traiter_candidature('${C(62)}', 'REFUSEE', 'Banc')`),
+  // Décision par un administrateur de groupe : habilitation lue dans l'équipe de l'établissement de la mission.
+  sous(LECTURE), appel('membre_lecture_traite', `public.fn_traiter_candidature('${C(63)}', 'REFUSEE')`),
+  sous(GROUPE_AUTRE), appel('administrateur_autre_groupe_traite', `public.fn_traiter_candidature('${C(63)}', 'ACCEPTEE')`),
+  sous(GROUPE_SANS), appel('administrateur_groupe_sans_equipe_traite', `public.fn_traiter_candidature('${C(63)}', 'ACCEPTEE')`),
+  sous(GROUPE), appel('administrateur_groupe_accepte', `public.fn_traiter_candidature('${C(63)}', 'ACCEPTEE') - 'contrat_id' - 'contrat_numero' - 'mission_id'`),
   lire('lignes', LIGNES),
   lire('missions', `(SELECT jsonb_object_agg(right(id::text, 2), statut || ':' || COALESCE(right(soignant_assigne_id::text, 2), '-'))
      FROM public.missions WHERE id::text LIKE 'ed310000%')`),
   lire('contexte_residuel', `(SELECT count(*) FROM private.candidature_transition_context)`),
 ];
+
+/**
+ * Validation d'une acceptation urgente (58, M18) pendant qu'une candidature arrive sur la même mission : un déclencheur
+ * du banc crée la candidature 65 (S3) juste après la pose du contexte de refus des autres candidatures, avant leur
+ * refus. La validation réussit ; la candidature arrivée entre-temps garde son statut.
+ */
+const COURSE = [
+  `RESET ROLE;
+CREATE FUNCTION public.banc_cd_course() RETURNS trigger LANGUAGE plpgsql AS $course$
+BEGIN
+  IF current_setting('banc.course', true) = 'armee' AND NOT EXISTS (SELECT 1 FROM nouvelles WHERE allowed_status <> 'REFUSEE') THEN
+    PERFORM set_config('banc.course', 'faite', true);
+    INSERT INTO public.candidatures (id, mission_id, soignant_id, statut, type_contrat_choisi)
+    VALUES ('${C(65)}', '${M(18)}', '${S3}', 'EN_ATTENTE', 'SALARIE');
+  END IF;
+  RETURN NULL;
+END $course$;
+CREATE TRIGGER banc_cd_course AFTER INSERT ON private.candidature_transition_context
+  REFERENCING NEW TABLE AS nouvelles FOR EACH STATEMENT EXECUTE FUNCTION public.banc_cd_course();
+SELECT set_config('banc.course', 'armee', true);`,
+  sous(ETAB), appel('validation', `public.fn_etab_valider_acceptation_urgence('${C(58)}', 'VALIDER') - 'mission_id'`),
+  lire('lignes', `(SELECT jsonb_object_agg(right(id::text, 2), statut || ':' || (traite_le IS NOT NULL))
+     FROM public.candidatures WHERE id IN ('${C(58)}', '${C(65)}'))`),
+  lire('mission', `(SELECT statut || ':' || COALESCE(right(soignant_assigne_id::text, 2), '-') FROM public.missions WHERE id = '${M(18)}')`),
+  lire('arrivee_creee', `current_setting('banc.course', true) = 'faite'`),
+  lire('contexte_residuel', `(SELECT count(*) FROM private.candidature_transition_context)`),
+];
+/** Course, état de départ : la candidature arrivée entre-temps est refusée avec les autres. */
+const COURSE_DEPART = { validation: { success: true, action: 'VALIDER' }, lignes: { 58: 'ACCEPTEE:true', 65: 'REFUSEE:true' },
+  mission: 'ASSIGNEE:04', arrivee_creee: true, contexte_residuel: 0 };
+/** Course, après : validation réussie, la candidature arrivée entre-temps reste en attente. */
+const COURSE_APRES = { ...COURSE_DEPART, lignes: { 58: 'ACCEPTEE:true', 65: 'EN_ATTENTE:false' } };
 
 const ETAT = `SELECT jsonb_build_object(
   'proteger', (SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.fn_protect_candidature_statut()'::regprocedure),
@@ -209,7 +273,7 @@ const RESIDUS = `SELECT
   (SELECT count(*)::int FROM private.candidature_transition_context) AS contextes;`;
 
 const DEPART = { proteger: 'd47217ee145d5fc132b3beb6532f7659', traiter: '0d03cbf0615cc9953013cff666b4b107', valider: '4be35cf65450a3eec4dc75276c226590' };
-const APRES = { proteger: '64546018e75e1b6ae64c65454a5b1b11', traiter: '967d62cc360f8a4288c8242b89f8fb1b', valider: '1ee0844db283d0f1731ce277e4ddd316' };
+const APRES = { proteger: '64546018e75e1b6ae64c65454a5b1b11', traiter: '967d62cc360f8a4288c8242b89f8fb1b', valider: '917a6ccc56f0e3eea09576720190af55' };
 const inventaire = e => ({ 'fn_protect_candidature_statut()': e.proteger, 'fn_traiter_candidature(uuid,text,text)': e.traiter,
   'fn_etab_valider_acceptation_urgence(uuid,text,text)': e.valider });
 const ETAT_DEPART = { ...DEPART, definer: true, declencheur: 'O', inventaire: inventaire(DEPART),
@@ -222,6 +286,7 @@ const SERVEUR_SEULEMENT = { refus: 'P0001', message: 'Une candidature est modifi
 const DIRECTES_DEPART = {
   etab_accepte: 'ok:1', etab_refuse: 'ok:1', etab_motif: 'ok:1', etab_message_proposition: 'ok:1', etab_contrat_proposition: 'ok:1',
   membre_habilite_accepte: 'ok:1', membre_habilite_message_proposition: 'ok:1', membre_lecture_accepte: 'ok:0',
+  administrateur_groupe_accepte: 'ok:1', administrateur_autre_groupe_accepte: 'ok:0', administrateur_groupe_sans_equipe_accepte: 'ok:0',
   soignant_accepte: { refus: 'P0001', message: 'Vous ne pouvez pas modifier le statut de votre candidature (EN_ATTENTE → ACCEPTEE)' },
   administration_refuse: 'ok:1', systeme_expire: 'ok:1',
   lignes: { 50: 'PROPOSEE:-:SALARIE', 60: 'EN_ATTENTE:-:SALARIE' },
@@ -232,6 +297,7 @@ const DIRECTES_APRES = {
   etab_accepte: SERVEUR_SEULEMENT, etab_refuse: SERVEUR_SEULEMENT, etab_motif: SERVEUR_SEULEMENT,
   etab_message_proposition: SERVEUR_SEULEMENT, etab_contrat_proposition: SERVEUR_SEULEMENT,
   membre_habilite_accepte: SERVEUR_SEULEMENT, membre_habilite_message_proposition: SERVEUR_SEULEMENT,
+  administrateur_groupe_accepte: SERVEUR_SEULEMENT,
 };
 
 test('candidatures côté établissement : état de départ, migration, modifications directes refusées, chemins serveur inchangés', { timeout: 900_000 }, async () => {
@@ -285,6 +351,7 @@ test('candidatures côté établissement : état de départ, migration, modifica
     assert.deepEqual(await etats(DIRECTES), DIRECTES_DEPART, 'écritures directes : état de départ inattendu');
     const serveurAvant = await etats(SERVEUR);
     assert.deepEqual(serveurAvant, SERVEUR_ATTENDU, 'chemins serveur : état de départ inattendu');
+    assert.deepEqual(await etats(COURSE), COURSE_DEPART, 'course : état de départ inattendu');
 
     // 2. Préflight : refus avant toute écriture.
     const fonction = (signature, corps) => `CREATE OR REPLACE FUNCTION ${signature} LANGUAGE plpgsql SECURITY DEFINER AS $banc$ ${corps} $banc$;`;
@@ -327,6 +394,7 @@ ${migration}`, /CANDIDATURES_DECISIONS_PREFLIGHT : déclencheur trg_protect_cand
     const serveurApres = await etats(SERVEUR);
     assert.deepEqual(serveurApres, serveurAvant, 'un chemin serveur a changé de réponse');
     assert.equal(serveurApres.contexte_residuel, 0);
+    assert.deepEqual(await etats(COURSE), COURSE_APRES, 'course : la validation doit réussir, la candidature arrivée garde son statut');
 
     // 6. Contre-épreuves : sans le contexte de transition, le déclencheur refuse.
     const corpsDuRetour = nom => retour.match(new RegExp(`CREATE OR REPLACE FUNCTION public\\.${nom}\\([\\s\\S]*?\\$function\\$;`))[0];
@@ -335,9 +403,21 @@ ${migration}`, /CANDIDATURES_DECISIONS_PREFLIGHT : déclencheur trg_protect_cand
     assert.deepEqual(sansContexte.candidature_refusee, SERVEUR_SEULEMENT);
     assert.deepEqual(sansContexte.urgence_validee, SERVEUR_SEULEMENT);
     assert.deepEqual(sansContexte.urgence_refusee, SERVEUR_SEULEMENT);
+    assert.deepEqual(sansContexte.administrateur_groupe_accepte, SERVEUR_SEULEMENT);
     for (const cle of ['soignant_accepte', 'soignant_refuse', 'soignant_repond_apres_2h', 'nouvelle_proposition_apres_2h']) {
       assert.deepEqual(sansContexte[cle], serveurAvant[cle], cle);
     }
+    // Refus des autres candidatures relu par le prédicat de la mission (sans se limiter au contexte) : la validation échoue.
+    const valider = migration.match(/CREATE OR REPLACE FUNCTION public\.fn_etab_valider_acceptation_urgence\([\s\S]*?\$function\$;/)[0];
+    const lignesDuContexte = `    WHERE id IN (SELECT ctx.candidature_id
+                   FROM private.candidature_transition_context ctx
+                  WHERE ctx.operation_id = v_operation)
+`;
+    assert.equal(valider.split(lignesDuContexte).length - 1, 1);
+    const parPredicat = valider.replace(lignesDuContexte, `    WHERE mission_id = v_cand.mission_id
+      AND id <> p_candidature_id
+`);
+    assert.deepEqual((await etats([`RESET ROLE;\n${parPredicat}`, ...COURSE])).validation, SERVEUR_SEULEMENT);
     // Déclencheur de départ : l'établissement modifie de nouveau une candidature directement (le banc le voit).
     assert.deepEqual(await etats([`RESET ROLE;\n${corpsDuRetour('fn_protect_candidature_statut')}`, ...DIRECTES]), DIRECTES_DEPART);
 
@@ -365,6 +445,11 @@ const SERVEUR_ATTENDU = {
   candidature_acceptee: { success: true, choix_applique: 'SALARIE', profession_requise: 'SAGE_FEMME', mode_paiement: 'DIRECT',
     type_paiement: 'BULLETIN_PAIE' },
   candidature_refusee: { success: true },
+  membre_lecture_traite: { error: 'Non autorisé' },
+  administrateur_autre_groupe_traite: { error: 'Non autorisé' },
+  administrateur_groupe_sans_equipe_traite: { error: 'Non autorisé' },
+  administrateur_groupe_accepte: { success: true, choix_applique: 'SALARIE', profession_requise: 'SAGE_FEMME', mode_paiement: 'DIRECT',
+    type_paiement: 'BULLETIN_PAIE' },
   lignes: {
     50: 'PROPOSEE:false:-',
     51: 'ACCEPTEE:true:-',
@@ -378,8 +463,10 @@ const SERVEUR_ATTENDU = {
     60: 'ACCEPTEE:true:-',
     61: 'REFUSEE:true:Un autre candidat a été sélectionné',
     62: 'REFUSEE:true:Banc',
+    63: 'ACCEPTEE:true:-',
+    64: 'REFUSEE:true:Un autre candidat a été sélectionné',
   },
   missions: { 11: 'OUVERTE:-', 12: 'ASSIGNEE:03', 13: 'OUVERTE:-', 14: 'OUVERTE:-', 15: 'OUVERTE:-', 16: 'ASSIGNEE:03', 17: 'ASSIGNEE:03',
-    18: 'OUVERTE:-', 19: 'OUVERTE:-' },
+    18: 'OUVERTE:-', 19: 'OUVERTE:-', 24: 'ASSIGNEE:03' },
   contexte_residuel: 0,
 };

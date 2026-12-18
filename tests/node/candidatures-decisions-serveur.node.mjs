@@ -26,7 +26,7 @@ const BANC = 'tests/postgres/candidatures-decisions-serveur.pg17.mjs';
 const EMPREINTES = Object.freeze({
   fn_protect_candidature_statut: ['d47217ee145d5fc132b3beb6532f7659', '64546018e75e1b6ae64c65454a5b1b11'],
   fn_traiter_candidature: ['0d03cbf0615cc9953013cff666b4b107', '967d62cc360f8a4288c8242b89f8fb1b'],
-  fn_etab_valider_acceptation_urgence: ['4be35cf65450a3eec4dc75276c226590', '1ee0844db283d0f1731ce277e4ddd316'],
+  fn_etab_valider_acceptation_urgence: ['4be35cf65450a3eec4dc75276c226590', '917a6ccc56f0e3eea09576720190af55'],
 });
 /** Liste fermée des fonctions qui modifient les candidatures (préflight). */
 const ECRIVAINS = ['private.fn_retirer_missions_revue_store', 'public.fn_annuler_candidature_soignant',
@@ -122,7 +122,20 @@ test('fonctions serveur : contexte de transition posé puis retiré autour des s
   assert.match(valider, /'REFUSEE'\);\n\s+UPDATE candidatures\n\s+SET statut = 'REFUSEE', traite_le = NOW\(\),\n\s+motif_refus = COALESCE\(p_motif_refus/);
   const contexteDepart = avant.fn_etab_valider_acceptation_urgence;
   assert.equal(contexteDepart.split(CONTEXTE).length - 1, 1);
-  assert.equal(sansContexte(valider, /(?!)/), sansContexte(contexteDepart, /(?!)/), 'fn_etab_valider_acceptation_urgence : rien d\'autre ne change');
+  // Validation : le refus des autres candidatures ne modifie que les lignes du contexte posé (aucune autre ligne).
+  const lignesDuContexte = `    WHERE id IN (SELECT ctx.candidature_id
+                   FROM private.candidature_transition_context ctx
+                  WHERE ctx.operation_id = v_operation)
+      AND statut IN ('EN_ATTENTE','EN_ATTENTE_VALIDATION_ETAB','PROPOSEE');
+`;
+  const predicatDepart = `    WHERE mission_id = v_cand.mission_id
+      AND id <> p_candidature_id
+      AND statut IN ('EN_ATTENTE','EN_ATTENTE_VALIDATION_ETAB','PROPOSEE');
+`;
+  assert.equal(valider.split(lignesDuContexte).length - 1, 1);
+  assert.equal(contexteDepart.split(predicatDepart).length - 1, 1);
+  assert.equal(sansContexte(valider.replace(lignesDuContexte, predicatDepart), /(?!)/), sansContexte(contexteDepart, /(?!)/),
+    'fn_etab_valider_acceptation_urgence : rien d\'autre ne change');
   for (const nom of Object.keys(apres)) assert.doesNotMatch(apres[nom], /set_config\('app\.|session_replication_role/, nom);
 });
 
@@ -149,6 +162,7 @@ const fichiers = (dossier, filtre) => {
 test('clients : aucune modification directe d\'une candidature (web, iOS hors tests, fonctions Edge)', () => {
   const sources = [...fichiers('src', c => /\.(ts|tsx)$/.test(c) && !/\.test\.tsx?$/.test(c)),
     ...fichiers('ios-native/Packages', c => c.endsWith('.swift') && c.includes('/Sources/')),
+    ...fichiers('ios-native/Jolene', c => c.endsWith('.swift')),
     ...fichiers('supabase/functions', c => /\.(ts|js|mjs)$/.test(c))];
   const trouvees = [];
   for (const f of sources) {
