@@ -92,7 +92,8 @@ test('premier établissement : écrans du parcours, de l’inscription à la pub
   dossier.courant = { ...dossier.courant, statut_verification: 'REJETE', motif_rejet: 'Le justificatif ne mentionne pas l’établissement.' };
   await allerA(page, '/etablissement/activer');
   await expect(page.getByRole('heading', { name: /Activer mon établissement/ })).toBeVisible();
-  await expect(page.getByText(/Votre dossier n’a pas été validé : Le justificatif ne mentionne pas l’établissement\./)).toBeVisible();
+  await expect(page.getByText('L’équipe Jolene n’a pas pu valider votre dossier.', { exact: true })).toBeVisible();
+  await expect(page.getByTestId('refus-dossier')).toContainText('Motif indiqué par l’équipe Jolene : Le justificatif ne mentionne pas l’établissement.');
   await preuve(page, 'p09-activer-rejete', info);
   await allerA(page, '/etablissement/tableau-de-bord');
   await expect(page.getByTestId('dashboard-etablissement-ready')).toBeAttached();

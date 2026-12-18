@@ -143,6 +143,16 @@ export const DUMP_AVANT_MISSIONS_CONTRATS = Object.freeze({
   sha256: 'eddf2fd7bf008267af8b75ecbb0103c569164242880f9f3ec635ce648e38ff99',
 });
 
+/**
+ * Dump avant la migration 20261221090000 (activation de l'établissement annoncée) : re-baseline du 15/12/2026 (#1261),
+ * toujours le dump de main au 17/12/2026 ; 20261217100000, appliquée avant, ne touche aucun objet de cette migration.
+ */
+export const DUMP_AVANT_ACTIVATION_ETABLISSEMENT = Object.freeze({
+  commit: 'acd2f19266b0536ce9f3e8e950f00059e335f218',
+  blob: '789f8199f865f180b71e1508abb6590ebce63890',
+  sha256: 'eddf2fd7bf008267af8b75ecbb0103c569164242880f9f3ec635ce648e38ff99',
+});
+
 const git = args => execFileSync('git', args, { cwd: RACINE, encoding: 'utf8', maxBuffer: 1 << 28,
   stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' } });
 

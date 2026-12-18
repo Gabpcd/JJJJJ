@@ -141,6 +141,9 @@ jobs:
       - name: Modifications réservées aux fonctions serveur — migration, retour arrière, clients et suites, sans base
         run: node --test tests/node/modifications-directes-serveur.node.mjs
 
+      - name: Activation de l'établissement annoncée — annonces, prédicat de publication, droits, liens, motif affiché et retour arrière, sans base
+        run: node --test tests/node/activation-etablissement-annoncee.node.mjs
+
       - name: Gardes du témoin seed Connect sans réseau
         run: node --test tests/node/connect-test-fixture-rollback.node.mjs
 
@@ -1295,6 +1298,14 @@ jobs:
         run: |
           psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE suppression_message_banc'
           PGDATABASE=suppression_message_banc node --test tests/postgres/suppression-compte-message-candidature.pg17.mjs
+      - name: Activation de l'établissement annoncée — décisions et dossier prêt à vérifier avant puis après la migration (base dédiée)
+        # Avant : refus et validation par les RPC d'administration muets, dossier complet muet ; contre-épreuve.
+        # Préflight refusé (fonction de blocage, liste des administrateurs, déclencheur homonyme). Puis 20261221090000 et
+        # son rejeu : une notification et un PUSH_NOTIF par destinataire (compte, PROPRIETAIRE, ADMIN_GROUPE ; ni RH ni
+        # inactif), « publier » seulement si possible, échecs avalés, une alerte par cycle ; retour arrière ; aucun résidu.
+        run: |
+          psql -X -v ON_ERROR_STOP=1 -c 'CREATE DATABASE activation_etablissement_banc'
+          PGDATABASE=activation_etablissement_banc node --test tests/postgres/activation-etablissement-annoncee.pg17.mjs
       - name: Alignement staging — résolution des alias du catalogue
         run: node --test tests/postgres/align-staging-catalogue.pg17.mjs
       - name: Factures — émission atomique et reprise email PostgreSQL 17 isolé

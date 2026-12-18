@@ -229,6 +229,8 @@ export default function ActiverEtablissement() {
   const PREFIXE_REFUS_FINESS = 'FINESS rejete en revue manuelle : ';
   const motifRefusFiness = !dossierRefuse && !finessOk && etab?.motif_rejet?.startsWith(PREFIXE_REFUS_FINESS)
     ? etab.motif_rejet.slice(PREFIXE_REFUS_FINESS.length).trim() : null;
+  // Motif saisi par l'équipe au refus du dossier (écran d'administration : « montré tel quel à l'établissement »).
+  const motifRefus = dossierRefuse ? (etab?.motif_rejet || '').trim() : '';
   // Même prédicat que le verrou backend de publication. Une validation FINESS
   // seule ne doit jamais afficher l'établissement comme activé.
   const verificationEtablissementOk = siretOk && finessOk && identiteOk && rattachOk;
@@ -586,13 +588,13 @@ export default function ActiverEtablissement() {
           {toutActive ? <CheckCircle2 className="h-6 w-6 text-jolene-cyan-700 shrink-0 mt-0.5" /> : <Clock className="h-6 w-6 text-amber-600 shrink-0 mt-0.5" />}
           <div className="flex-1">
             <p className="font-semibold text-foreground">
-              {toutActive ? 'Établissement activé' : 'Activation en cours'}
+              {toutActive ? 'Établissement activé' : dossierRefuse ? 'Dossier non validé' : 'Activation en cours'}
             </p>
             <p className="text-sm text-muted-foreground mt-1">
               {toutActive
                 ? 'Votre contrat est signé et votre établissement est vérifié. Vous pouvez publier des missions. Le RIB vous sera demandé à la première facturation.'
                 : dossierRefuse
-                  ? `Votre dossier n’a pas été validé${etab?.motif_rejet ? ` : ${etab.motif_rejet}` : '.'} Corrigez l’élément concerné ci-dessous ou contactez l’équipe Jolene.`
+                  ? 'L’équipe Jolene n’a pas pu valider votre dossier.'
                   : premiereEtapeIncomplete === 1
                     ? 'Étape 1 — contrat de service à compléter.'
                     : verificationEtablissementOk
@@ -601,6 +603,17 @@ export default function ActiverEtablissement() {
                         ? `Le numéro FINESS n’a pas été validé par l’équipe Jolene : ${motifRefusFiness} Corrigez-le ci-dessous ou contactez l’équipe Jolene.`
                         : 'Étape 2 — vérification de l’établissement à compléter.'}
             </p>
+            {dossierRefuse && (
+              <div className="mt-2 space-y-1 text-sm text-foreground" data-testid="refus-dossier">
+                {motifRefus && <p><span className="font-medium">Motif indiqué par l’équipe Jolene :</span> {motifRefus}</p>}
+                <p>
+                  {contratSigne && verificationEtablissementOk
+                    ? 'Pour reprendre votre dossier, écrivez à '
+                    : 'Reprenez les éléments à compléter ci-dessous, ou écrivez à '}
+                  <a href="mailto:support@jolene.app" className="font-medium text-primary underline">support@jolene.app</a>.
+                </p>
+              </div>
+            )}
             {!toutActive && (
               <p className="text-xs text-muted-foreground mt-1">
                 Vous pouvez déjà préparer votre mission : elle reste en brouillon jusqu’à la fin de l’activation.
@@ -731,7 +744,7 @@ export default function ActiverEtablissement() {
                   <p className="text-sm font-medium text-foreground">{dossierRefuse ? 'Dossier non validé' : 'Dossier complet — validation finale en cours'}</p>
                   <p className="text-xs text-muted-foreground">
                     {dossierRefuse
-                      ? 'Le motif est indiqué en haut de page. Contactez l’équipe Jolene pour corriger le dossier.'
+                      ? 'Le motif et la marche à suivre sont indiqués en haut de page.'
                       : 'Les justificatifs sont reçus. L’équipe Jolene examine le dossier ; la publication sera débloquée après sa validation.'}
                   </p>
                 </div>
