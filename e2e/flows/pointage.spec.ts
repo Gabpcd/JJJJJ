@@ -14,7 +14,7 @@
  * Le test suit donc le cycle de vie réel :
  *   seed OUVERTE (service_role) → candidature → fn_traiter_candidature
  *   ACCEPTEE par l'établissement authentifié (→ ASSIGNEE) → EN_COURS →
- *   TERMINEE par l'établissement (pol_mission_update + transitions valides).
+ *   TERMINEE (fn_test_update_mission, service_role, transitions valides).
  *
  * Skip honnête documenté : workflow pointage UI complet (GPS + code arrivée
  * + fenêtre temporelle) testé manuellement. Les RPCs de pointage (QR, code
@@ -83,18 +83,19 @@ test.describe('Flow pointage soignant', () => {
     expect((accept as any)?.success, (accept as any)?.error).toBe(true);
     await seedContratMissionSigne(m!.id, caregiver, { etablissement: etab });
 
-    // Transitions valides du trigger fn_valider_transition_statut_mission :
-    // ASSIGNEE → EN_COURS → TERMINEE, par l'étab (pol_mission_update).
-    const { error: enCoursErr } = await etab
-      .from('missions' as any)
-      .update({ statut: 'EN_COURS' })
-      .eq('id', m!.id);
+    // Mise en état du test : ASSIGNEE → EN_COURS → TERMINEE (transitions valides de
+    // fn_valider_transition_statut_mission), posées par le helper service_role prévu pour
+    // les tests (fn_test_update_mission). Une mission ne se modifie pas par requête directe.
+    const { error: enCoursErr } = await adminClient().rpc('fn_test_update_mission' as any, {
+      p_mission_id: m!.id,
+      p_data: { statut: 'EN_COURS' },
+    });
     expect(enCoursErr).toBeFalsy();
 
-    const { error: termineeErr } = await etab
-      .from('missions' as any)
-      .update({ statut: 'TERMINEE' })
-      .eq('id', m!.id);
+    const { error: termineeErr } = await adminClient().rpc('fn_test_update_mission' as any, {
+      p_mission_id: m!.id,
+      p_data: { statut: 'TERMINEE' },
+    });
     expect(termineeErr).toBeFalsy();
 
     const { data, error } = await adminClient()

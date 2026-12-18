@@ -29,6 +29,7 @@ import { format } from 'date-fns';
 import { fr } from 'date-fns/locale';
 import { PROFESSIONS, BADGES_STATUT } from '@/lib/constantes';
 import { useEtablissementScope } from '@/hooks/useEtablissementScope';
+import { SiPermissionCandidatures } from '@/components/SiPermissionEtab';
 import { logger } from '@/lib/logger';
 import { cn } from '@/lib/utils';
 import { alerteLivree } from '@/lib/alertePushLivree';
@@ -730,16 +731,18 @@ export default function PoolUrgenceEtablissement({ isAdmin = false }: { isAdmin?
                         >
                           <Bell className="h-3 w-3" />
                         </Button>
-                        <Button
-                          size="sm"
-                          variant="outline"
-                          className="text-xs h-7 px-2"
-                          onClick={() => ouvrirProposerMission(s)}
-                          title="Proposer une mission"
-                          aria-label={`Proposer une mission à ${s.prenom} ${s.nom}`}
-                        >
-                          <Send className="h-3 w-3" />
-                        </Button>
+                        <SiPermissionCandidatures administration={isAdmin}>
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="text-xs h-7 px-2"
+                            onClick={() => ouvrirProposerMission(s)}
+                            title="Proposer une mission"
+                            aria-label={`Proposer une mission à ${s.prenom} ${s.nom}`}
+                          >
+                            <Send className="h-3 w-3" />
+                          </Button>
+                        </SiPermissionCandidatures>
                         {!isAdmin && <BoutonFavori soignantId={s.soignant_id} etablissementId={etablissementId} />}
                       </div>
                     </TableCell>
@@ -780,9 +783,11 @@ export default function PoolUrgenceEtablissement({ isAdmin = false }: { isAdmin?
                     <Button type="button" variant="destructive" size="sm" onClick={() => alerterSoignant(soignant)} disabled={soignant.en_mission_maintenant || urgencesAPourvoir.length === 0} aria-label={`Alerter ${soignant.prenom} ${soignant.nom}`}>
                       <Bell className="h-4 w-4" aria-hidden="true" />
                     </Button>
-                    <Button type="button" variant="outline" size="sm" onClick={() => ouvrirProposerMission(soignant)} aria-label={`Proposer une mission à ${soignant.prenom} ${soignant.nom}`}>
-                      <Send className="h-4 w-4" aria-hidden="true" />
-                    </Button>
+                    <SiPermissionCandidatures administration={isAdmin}>
+                      <Button type="button" variant="outline" size="sm" onClick={() => ouvrirProposerMission(soignant)} aria-label={`Proposer une mission à ${soignant.prenom} ${soignant.nom}`}>
+                        <Send className="h-4 w-4" aria-hidden="true" />
+                      </Button>
+                    </SiPermissionCandidatures>
                   </div>
                 </article>
               ))}

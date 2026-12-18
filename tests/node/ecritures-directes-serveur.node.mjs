@@ -138,7 +138,8 @@ test('clients : aucune écriture directe dans les sept tables ; candidatures cr�
   }
   assert.deepEqual(ecrituresTables, [], 'écriture directe d\'un client dans une table fermée');
   assert.deepEqual(insertionsCandidatures.map(([ou]) => ou.replace(/:\d+$/, '')).sort(),
-    ['src/pages/DetailMission.tsx', 'src/pages/MesFavorisEtablissement.tsx'], 'créations directes de candidatures attendues');
+    ['src/pages/MesFavorisEtablissement.tsx'],
+    'création directe de candidature attendue (invitation depuis les favoris) ; la proposition depuis l\'écran de mission passe par fn_proposer_mission_soignant');
   for (const [ou, corps] of insertionsCandidatures) {
     assert.match(corps, /statut: 'PROPOSEE'/, `${ou} : invitation au statut PROPOSEE`);
     assert.doesNotMatch(corps, /acceptee_a|traite_le|motif_refus|type_contrat_choisi/, `${ou} : aucune colonne de traitement`);

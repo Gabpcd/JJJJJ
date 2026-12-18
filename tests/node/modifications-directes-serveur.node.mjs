@@ -199,8 +199,8 @@ test('clients : aucune écriture directe dans les tables fermées ; candidatures
   assert.deepEqual(fermees, [], 'écriture directe d\'un client dans une table fermée');
   assert.deepEqual(nonResolues, [], 'écriture vers une table non résolue : la désigner par un littéral ou une constante du fichier');
   assert.deepEqual(candidatures.map(c => `${c.ou.replace(/:\d+$/, '')} ${c.op}`).sort(), [
-    'src/pages/DetailMission.tsx insert', 'src/pages/DetailMission.tsx update', 'src/pages/MesFavorisEtablissement.tsx insert',
-  ], 'écritures directes de candidatures attendues (invitation et relance d\'une proposition par l\'établissement)');
+    'src/pages/MesFavorisEtablissement.tsx insert',
+  ], 'écriture directe de candidature attendue (invitation par l\'établissement depuis ses favoris) ; la proposition depuis l\'écran de mission passe par fn_proposer_mission_soignant');
   for (const c of candidatures) assert.doesNotMatch(c.corps, /cree_le/, `${c.ou} : date de création posée par le client`);
 });
 

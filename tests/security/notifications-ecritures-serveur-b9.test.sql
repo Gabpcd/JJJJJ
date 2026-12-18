@@ -15,8 +15,9 @@
 --      refusé au tiers, sans notification ; l'établissement de la mission crée
 --      une seule notification CONTRAT_TRAVAIL_DEPOSE pour le soignant assigné,
 --      texte et lien posés par le serveur ; un remplacement n'en crée pas ; une
---      ligne insérée directement qui ne correspond pas à la mission (autre
---      établissement, autre soignant) ne notifie personne ;
+--      ligne qui ne correspond pas à la mission (autre établissement, autre
+--      soignant) est refusée à un compte (42501) et, posée par le serveur, ne
+--      notifie personne ; une ligne conforme insérée directement est notifiée ;
 --   C. relance d'une facture impayée (fn_admin_notifier_relance_facture) :
 --      42501 hors administrateur (soignant, établissement de la facture, autre
 --      établissement, sans session, anon), P0002 pour une facture inconnue ou
@@ -294,6 +295,7 @@ DO $b9_b_depot$
 DECLARE
   v_acteur uuid;
   v_resultat jsonb;
+  v_etat text;
 BEGIN
   -- B1. Tiers : autre établissement, soignant assigné, soignant tiers, appel sans session.
   FOREACH v_acteur IN ARRAY ARRAY['b9e20000-0000-4000-8000-000000000021', 'b9e20000-0000-4000-8000-000000000001',
@@ -323,27 +325,52 @@ BEGIN
     RAISE EXCEPTION 'B9_ECRITURES B3 : remplacement refusé : %', v_resultat;
   END IF;
 
-  -- B4. Insertions directes que ctm_insert laisse passer. 31 : ligne au nom de
-  -- l'établissement 21 sur une mission de l'établissement 20 (la politique impose
-  -- seulement etablissement_id = le sien). 32 : établissement 20, mais soignant tiers.
-  -- 33 : ligne conforme à la mission, notifiée comme un dépôt par la RPC.
+  -- B4. Insertions directes (ctm_insert) : une ligne désigne une mission de l'établissement et son soignant
+  -- attribué. 31 : ligne au nom de l'établissement 21 sur une mission de l'établissement 20 ; 32 : établissement
+  -- 20, autre soignant ; toutes deux refusées (42501). 33 : ligne conforme, notifiée comme un dépôt par la RPC.
   PERFORM set_config('request.jwt.claim.sub', 'b9e20000-0000-4000-8000-000000000021', true);
   PERFORM set_config('request.jwt.claims', '{"sub":"b9e20000-0000-4000-8000-000000000021","role":"authenticated"}', true);
-  INSERT INTO public.contrats_travail_missions (mission_id, etablissement_id, soignant_id, pdf_s3_key, nom_fichier, taille_octets, uploaded_by)
-  VALUES ('b9e20000-0000-4000-8000-000000000031', 'b9e20000-0000-4000-8000-000000000021',
-          'b9e20000-0000-4000-8000-000000000001', 'contrats-travail/b9/intrus.pdf', 'intrus.pdf', 1, 'b9e20000-0000-4000-8000-000000000021');
+  v_etat := NULL;
+  BEGIN
+    INSERT INTO public.contrats_travail_missions (mission_id, etablissement_id, soignant_id, pdf_s3_key, nom_fichier, taille_octets, uploaded_by)
+    VALUES ('b9e20000-0000-4000-8000-000000000031', 'b9e20000-0000-4000-8000-000000000021',
+            'b9e20000-0000-4000-8000-000000000001', 'contrats-travail/b9/intrus.pdf', 'intrus.pdf', 1, 'b9e20000-0000-4000-8000-000000000021');
+  EXCEPTION WHEN insufficient_privilege THEN v_etat := '42501';
+  END;
+  IF v_etat IS DISTINCT FROM '42501' THEN
+    RAISE EXCEPTION 'B9_ECRITURES B4 : ligne d''un autre établissement acceptée';
+  END IF;
   PERFORM set_config('request.jwt.claim.sub', 'b9e20000-0000-4000-8000-000000000020', true);
   PERFORM set_config('request.jwt.claims', '{"sub":"b9e20000-0000-4000-8000-000000000020","role":"authenticated"}', true);
+  v_etat := NULL;
+  BEGIN
+    INSERT INTO public.contrats_travail_missions (mission_id, etablissement_id, soignant_id, pdf_s3_key, nom_fichier, taille_octets, uploaded_by)
+    VALUES ('b9e20000-0000-4000-8000-000000000032', 'b9e20000-0000-4000-8000-000000000020',
+            'b9e20000-0000-4000-8000-000000000002', 'contrats-travail/b9/autre-soignant.pdf', 'autre-soignant.pdf', 1, 'b9e20000-0000-4000-8000-000000000020');
+  EXCEPTION WHEN insufficient_privilege THEN v_etat := '42501';
+  END;
+  IF v_etat IS DISTINCT FROM '42501' THEN
+    RAISE EXCEPTION 'B9_ECRITURES B4 : ligne d''un autre soignant acceptée';
+  END IF;
   INSERT INTO public.contrats_travail_missions (mission_id, etablissement_id, soignant_id, pdf_s3_key, nom_fichier, taille_octets, uploaded_by)
-  VALUES ('b9e20000-0000-4000-8000-000000000032', 'b9e20000-0000-4000-8000-000000000020',
-          'b9e20000-0000-4000-8000-000000000002', 'contrats-travail/b9/autre-soignant.pdf', 'autre-soignant.pdf', 1, 'b9e20000-0000-4000-8000-000000000020'),
-         ('b9e20000-0000-4000-8000-000000000033', 'b9e20000-0000-4000-8000-000000000020',
+  VALUES ('b9e20000-0000-4000-8000-000000000033', 'b9e20000-0000-4000-8000-000000000020',
           'b9e20000-0000-4000-8000-000000000001', 'contrats-travail/b9/conforme.pdf', 'conforme.pdf', 1, 'b9e20000-0000-4000-8000-000000000020');
   PERFORM set_config('request.jwt.claim.sub', '', true);
   PERFORM set_config('request.jwt.claims', '', true);
 END
 $b9_b_depot$;
 RESET ROLE;
+
+-- B4 bis. Les mêmes lignes non conformes, posées par le serveur (service_role) : aucune notification.
+SELECT set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claim.role', 'service_role', true),
+  set_config('request.jwt.claims', '{"role":"service_role"}', true);
+INSERT INTO public.contrats_travail_missions (mission_id, etablissement_id, soignant_id, pdf_s3_key, nom_fichier, taille_octets, uploaded_by)
+VALUES ('b9e20000-0000-4000-8000-000000000031', 'b9e20000-0000-4000-8000-000000000021',
+        'b9e20000-0000-4000-8000-000000000001', 'contrats-travail/b9/intrus.pdf', 'intrus.pdf', 1, 'b9e20000-0000-4000-8000-000000000021'),
+       ('b9e20000-0000-4000-8000-000000000032', 'b9e20000-0000-4000-8000-000000000020',
+        'b9e20000-0000-4000-8000-000000000002', 'contrats-travail/b9/autre-soignant.pdf', 'autre-soignant.pdf', 1, 'b9e20000-0000-4000-8000-000000000020');
+SELECT set_config('request.jwt.claim.sub', '', true), set_config('request.jwt.claim.role', '', true),
+  set_config('request.jwt.claims', '', true);
 
 DO $b9_b_effets$
 DECLARE
