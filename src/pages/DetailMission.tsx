@@ -1165,6 +1165,7 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
                 <div id="bloc-remplacant">
                 <RechercheRemplacantUrgence
                   missionId={m.id}
+                  etablissementId={m.etablissement_id}
                   administration={isAdmin}
                   onPropose={() => {}}
                   onError={(msg) => afficherNotification({ type: 'erreur', message: msg })}
@@ -1434,7 +1435,7 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
                             </div>
                           </td>
                           <td className="py-3">
-                            <SiPermissionCandidatures administration={isAdmin}>
+                            <SiPermissionCandidatures administration={isAdmin} etablissementId={m.etablissement_id}>
                             <Tooltip>
                               <TooltipTrigger asChild>
                                 <span className="inline-block">

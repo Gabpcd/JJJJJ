@@ -13,9 +13,11 @@ interface RechercheRemplacantUrgenceProps {
   onSuccess: (msg: string) => void;
   /** Administration de la plateforme : commande « Proposer » affichée sans permission d'équipe. */
   administration?: boolean;
+  /** Établissement de la mission : la permission d'équipe de la commande « Proposer » est lue pour lui. */
+  etablissementId?: string | null;
 }
 
-export function RechercheRemplacantUrgence({ missionId, onPropose, onError, onSuccess, administration = false }: RechercheRemplacantUrgenceProps) {
+export function RechercheRemplacantUrgence({ missionId, onPropose, onError, onSuccess, administration = false, etablissementId }: RechercheRemplacantUrgenceProps) {
   const [soignants, setSoignants] = useState<RpcSoignantsUrgence[]>([]);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -100,7 +102,7 @@ export function RechercheRemplacantUrgence({ missionId, onPropose, onError, onSu
                     {s.distance_km != null && ` · ${s.distance_km} km`}
                   </p>
                 </div>
-                <SiPermissionCandidatures administration={administration}>
+                <SiPermissionCandidatures administration={administration} etablissementId={etablissementId}>
                   <button
                     onClick={() => proposer(s.soignant_id)}
                     disabled={proposing === s.soignant_id}

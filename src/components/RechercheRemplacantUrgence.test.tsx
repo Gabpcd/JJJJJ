@@ -88,6 +88,15 @@ describe('RechercheRemplacantUrgence — parcours établissement', () => {
     });
   }
 
+  it('établissement de la mission fourni : la permission de la commande « Proposer » est lue pour lui', async () => {
+    mocks.permissions = { role: 'RH', candidatures: true };
+    render(<RechercheRemplacantUrgence missionId="mission-1" etablissementId="etab-mission" onPropose={vi.fn()} onError={vi.fn()} onSuccess={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Rechercher un remplaçant d'urgence/i }));
+    expect(await screen.findByRole('button', { name: 'Proposer' })).toBeInTheDocument();
+    expect(mocks.rpc).toHaveBeenCalledWith('fn_mes_permissions_etab', { p_etablissement_id: 'etab-mission' });
+    expect(mocks.rpc).not.toHaveBeenCalledWith('fn_mes_permissions_etab', { p_etablissement_id: null });
+  });
+
   it('administration de la plateforme : commande affichée sans permission d’équipe', async () => {
     mocks.permissions = { role: null as unknown as string, candidatures: false };
     render(<RechercheRemplacantUrgence missionId="mission-1" administration onPropose={vi.fn()} onError={vi.fn()} onSuccess={vi.fn()} />);

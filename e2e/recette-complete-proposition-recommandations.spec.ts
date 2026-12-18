@@ -277,3 +277,49 @@ for (const role of ['LECTURE_SEULE', 'POINTAGE_ONLY']) {
     expect(state.unknown).toEqual([]); expect(state.external).toEqual([]); expect(state.errors).toEqual([]);
   });
 }
+
+// Compte membre de plusieurs établissements : la commande « Proposer » suit la permission de l'établissement de la
+// mission affichée (celui que le serveur contrôle), pas celle de l'établissement courant du compte. Les droits sont
+// servis ici par établissement demandé ; une demande sans identifiant reçoit ceux de l'établissement courant.
+for (const cas of [
+  { nom: 'permission sur l’établissement courant seulement', cle: 'courant-seul', courant: true, mission: false },
+  { nom: 'permission sur l’établissement de la mission seulement', cle: 'mission-seule', courant: false, mission: true },
+]) {
+  test(`ÉTABLISSEMENT — recommandations, plusieurs établissements, ${cas.nom} : la commande suit l’établissement de la mission, reprise`, async ({ context, page }, info) => {
+    const simulation = creerMissionSimulee(); const { state } = simulation;
+    const { serveur, brancher } = serveurPropositions();
+    await simulation.installer(context, 'ADMIN_ETABLISSEMENT');
+    await page.clock.setFixedTime(new Date(now));
+    await brancher(page);
+    const demandes: Array<string | null> = [];
+    await page.route('**/rest/v1/rpc/fn_mes_permissions_etab', route => {
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      const demande = (route.request().postDataJSON() as { p_etablissement_id?: string | null }).p_etablissement_id ?? null;
+      demandes.push(demande);
+      const candidatures = demande === ids.etablissement ? cas.mission : cas.courant;
+      return route.fulfill({ json: { success: true, role: candidatures ? 'RH' : 'LECTURE_SEULE', etablissement_id: demande,
+        permissions: { lecture: true, missions: false, candidatures, contrats: false, pointage: false } }, headers: cors });
+    });
+    const commandes = () => page.getByRole('tabpanel').getByRole('button', { name: 'Proposer', exact: true });
+    const verifier = async () => {
+      await appuyer(onglet(page), info);
+      await expect(onglet(page)).toHaveAttribute('aria-selected', 'true');
+      for (const r of RECOMMANDATIONS) await expect(ligne(page, `${r.prenom} ${r.nom}`)).toBeVisible();
+      await expect.poll(() => demandes.includes(ids.etablissement), { message: 'permission lue pour l’établissement de la mission' }).toBe(true);
+      await expect(commandes()).toHaveCount(cas.mission ? RECOMMANDATIONS.length : 0);
+    };
+
+    await page.goto(`/etablissement/missions/${ids.mission}`);
+    await verifier();
+    await preuve(page.getByRole('tabpanel'), `recommandations-plusieurs-etablissements-${cas.cle}`, info);
+
+    // Reprise après rechargement : même état.
+    demandes.length = 0;
+    await page.reload();
+    await verifier();
+
+    expect(serveur.appels).toEqual([]);
+    expect(serveur.interdits).toEqual([]);
+    expect(state.unknown).toEqual([]); expect(state.external).toEqual([]); expect(state.errors).toEqual([]);
+  });
+}

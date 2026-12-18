@@ -21,6 +21,12 @@ interface Props {
    * aboutit, le focus va à la commande revenue (useReessaiDroitsEtab).
    */
   siErreur?: (reessayer: () => void, occupe: boolean) => ReactNode;
+  /**
+   * Établissement dont la permission est lue. Absent : l'établissement courant du compte. À fournir quand la commande
+   * porte sur un objet d'un établissement précis (une mission) : le serveur contrôle la permission sur cet
+   * établissement, et un compte membre de plusieurs établissements n'y a pas forcément le même rôle.
+   */
+  etablissementId?: string | null;
 }
 
 /**
@@ -47,8 +53,8 @@ interface Props {
  * - Lecture des droits en échec : `siErreur` s'il est fourni, sinon `fallback`.
  * - Vérification côté backend reste source de vérité (RPC sécurisées).
  */
-export function SiPermissionEtab({ permission, permissions, mode = 'all', children, fallback = null, siErreur }: Props) {
-  const { loading, permissions: perms, echecLecture, recharger } = useEtabPermissions();
+export function SiPermissionEtab({ permission, permissions, mode = 'all', children, fallback = null, siErreur, etablissementId }: Props) {
+  const { loading, permissions: perms, echecLecture, recharger } = useEtabPermissions(etablissementId || undefined);
   const reessai = useReessaiDroitsEtab({ loading, echecLecture, recharger });
 
   const liste = permissions ?? [permission];
@@ -77,9 +83,15 @@ export function SiPermissionEtab({ permission, permissions, mode = 'all', childr
  * Commandes de candidature (proposer une mission à un soignant) : affichées à l'administration de la plateforme, ou
  * au membre d'équipe qui a la permission candidatures (même prédicat que les autres commandes de candidature).
  * Contrôle serveur : fn_proposer_mission_soignant exige la même habilitation (migration 20261220090000). Rien n'est
- * affiché tant que la permission n'est pas connue.
+ * affiché tant que la permission n'est pas connue. `etablissementId` : établissement de la mission concernée, quand
+ * la commande porte sur une mission (la permission est lue pour lui, comme le serveur la contrôle) ; absent,
+ * l'établissement courant du compte.
  */
-export function SiPermissionCandidatures({ administration = false, children }: { administration?: boolean; children: ReactNode }) {
+export function SiPermissionCandidatures({ administration = false, etablissementId, children }: {
+  administration?: boolean;
+  etablissementId?: string | null;
+  children: ReactNode;
+}) {
   if (administration) return <>{children}</>;
-  return <SiPermissionEtab permission="candidatures">{children}</SiPermissionEtab>;
+  return <SiPermissionEtab permission="candidatures" etablissementId={etablissementId}>{children}</SiPermissionEtab>;
 }
