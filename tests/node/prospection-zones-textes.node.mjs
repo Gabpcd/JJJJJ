@@ -122,9 +122,14 @@ test('phrase de commission : réponse de la FAQ de /recruter-soignants, mot pour
   const corps = derniereDefinition(migration, 'private.fn_growth_phrase_commission').corps;
   const phrase = /'((?:[^']|'')+)'/.exec(corps)[1].replaceAll("''", "'");
   // Source du site : réponse à « Combien coûte le service ? » (FAQ_RECRUTER_SOIGNANTS).
-  const faq = /\{ q: "Combien coûte le service \?", r: "([^"]+)" \}/.exec(read('src/lib/seo-contenu/recruter-soignants.ts'));
-  assert.ok(faq, 'réponse de la FAQ introuvable dans src/lib/seo-contenu/recruter-soignants.ts');
-  assert.equal(phrase, faq[1], 'phrase de commission ≠ réponse publiée par la FAQ');
+  // Depuis #1267, la réponse cite PHRASE_COMMISSION (src/lib/seo-contenu/tarifs.ts), source unique des pages publiques :
+  // la constante est résolue ici, le texte publié reste comparé mot pour mot.
+  const commission = /export const PHRASE_COMMISSION = "([^"]+)";/.exec(read('src/lib/seo-contenu/tarifs.ts'))?.[1];
+  const source = read('src/lib/seo-contenu/recruter-soignants.ts');
+  const faq = /\{ q: "Combien coûte le service \?", r: "([^"]+)" \}/.exec(source)?.[1]
+    ?? /\{ q: "Combien coûte le service \?", r: `\$\{PHRASE_COMMISSION\}([^`$]*)` \}/.exec(source)?.[1]?.replace(/^/, commission ?? '\u0000');
+  assert.ok(faq && !faq.includes('\u0000'), 'réponse de la FAQ introuvable dans src/lib/seo-contenu/recruter-soignants.ts');
+  assert.equal(phrase, faq, 'phrase de commission ≠ réponse publiée par la FAQ');
   assert.equal(phrase, '15 % HT de commission sur le montant de la mission, soit 18 % TTC avec la TVA de 20 %, sans abonnement ni frais d\'entrée. Vous ne payez que lorsque vous recrutez.');
   // Une seule source : le script d'appel, l'email et la publication « combien ça coûte » l'appellent, sans la recopier.
   for (const nom of ['private.fn_growth_script_appel', 'private.fn_growth_agent_prospection', 'private.fn_growth_agent_posts']) {
