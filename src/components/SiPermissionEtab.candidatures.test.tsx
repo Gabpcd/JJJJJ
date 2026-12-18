@@ -58,3 +58,59 @@ describe('Commande « Proposer » — permission candidatures', () => {
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
 });
+
+// Compte membre de plusieurs établissements : la commande d'une mission suit la permission de l'établissement de
+// cette mission (celui que le serveur contrôle), pas celle de l'établissement courant du compte.
+describe('Commande « Proposer » — permission lue pour l’établissement de la mission', () => {
+  const ETAB_COURANT = 'etab-courant';
+  const ETAB_MISSION = 'etab-mission';
+  // Rôle par établissement : la lecture sans identifiant répond pour l'établissement courant.
+  const servir = (parEtablissement: Record<string, boolean>) => mocks.rpc.mockImplementation((_nom: string, args: { p_etablissement_id: string | null }) => {
+    const etab = args.p_etablissement_id ?? ETAB_COURANT;
+    const candidatures = parEtablissement[etab] === true;
+    return Promise.resolve({ data: { success: true, role: candidatures ? 'RH' : 'LECTURE_SEULE', etablissement_id: etab, permissions: { candidatures, lecture: true } }, error: null });
+  });
+  const monterMission = (etablissementId?: string | null) => render(
+    <SiPermissionCandidatures etablissementId={etablissementId}><button type="button">Proposer</button></SiPermissionCandidatures>,
+  );
+
+  it('permission sur l’établissement courant seulement : absente pour la mission d’un autre établissement', async () => {
+    servir({ [ETAB_COURANT]: true, [ETAB_MISSION]: false });
+    monterMission(ETAB_MISSION);
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith('fn_mes_permissions_etab', { p_etablissement_id: ETAB_MISSION }));
+    await waitFor(() => expect(commande()).toBeNull());
+    expect(mocks.rpc).not.toHaveBeenCalledWith('fn_mes_permissions_etab', { p_etablissement_id: null });
+  });
+
+  it('permission sur l’établissement de la mission seulement : affichée', async () => {
+    servir({ [ETAB_COURANT]: false, [ETAB_MISSION]: true });
+    monterMission(ETAB_MISSION);
+    await waitFor(() => expect(commande()).not.toBeNull());
+    expect(mocks.rpc).toHaveBeenCalledWith('fn_mes_permissions_etab', { p_etablissement_id: ETAB_MISSION });
+    expect(mocks.rpc).not.toHaveBeenCalledWith('fn_mes_permissions_etab', { p_etablissement_id: null });
+  });
+
+  it('changement de mission affichée : la permission est relue pour le nouvel établissement', async () => {
+    servir({ [ETAB_COURANT]: false, [ETAB_MISSION]: true, 'etab-autre': false });
+    const { rerender } = monterMission(ETAB_MISSION);
+    await waitFor(() => expect(commande()).not.toBeNull());
+    rerender(<SiPermissionCandidatures etablissementId="etab-autre"><button type="button">Proposer</button></SiPermissionCandidatures>);
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith('fn_mes_permissions_etab', { p_etablissement_id: 'etab-autre' }));
+    await waitFor(() => expect(commande()).toBeNull());
+  });
+
+  for (const absent of [undefined, null, '']) {
+    it(`établissement non fourni (${JSON.stringify(absent) ?? 'absent'}) : lecture de l’établissement courant, inchangée`, async () => {
+      servir({ [ETAB_COURANT]: true });
+      monterMission(absent);
+      await waitFor(() => expect(commande()).not.toBeNull());
+      expect(mocks.rpc).toHaveBeenCalledWith('fn_mes_permissions_etab', { p_etablissement_id: null });
+    });
+  }
+
+  it('administration de la plateforme : affichée sans lecture, établissement fourni ou non', () => {
+    render(<SiPermissionCandidatures administration etablissementId={ETAB_MISSION}><button type="button">Proposer</button></SiPermissionCandidatures>);
+    expect(commande()).not.toBeNull();
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+});

@@ -372,6 +372,19 @@ export function resumeSansMention(passage: PassageProspection | null): string | 
   return `Au dernier passage, ${fr(n)} ${pluriel(n, 'adresse laissée', 'adresses laissées')} sans brouillon : origine sans mention d’opposition (adresse modifiée depuis son import).`;
 }
 
+/**
+ * Compteur d'un passage : cibles écartées parce que leur catégorie est hors cible (clé `exclus_categorie_sans_texte`
+ * du résultat de l'agent, la même pour l'agent email et pour l'agent d'appels). Relevé à chaque passage sur toutes les
+ * cibles disponibles : les mêmes reviennent d'un passage à l'autre, les passages ne s'additionnent pas ;
+ * null si le passage n'en a écarté aucune ou ne porte pas la clé.
+ */
+export function resumeHorsCible(details: unknown): string | null {
+  if (typeof details !== 'object' || details === null) return null;
+  const n = (details as Record<string, unknown>).exclus_categorie_sans_texte;
+  if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) return null;
+  return `Écartés : catégorie hors cible (${fr(n)})`;
+}
+
 /** Avertissement à afficher quand l'agent email ne peut plus rien préparer, sinon null. */
 export function alerteCibles(c: CiblesProspection | null, passage: PassageProspection | null = null): AlerteCibles | null {
   if (!c) return null;

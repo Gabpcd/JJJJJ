@@ -37,6 +37,7 @@ import {
   resumeAppels,
   resumeCibles,
   resumeSansMention,
+  resumeHorsCible,
   sourceAdresse,
   sourceFiche,
   telephoneFiche,
@@ -67,6 +68,8 @@ interface RapportCibles {
   le: string;
   cibles: CiblesProspection;
   passage: PassageProspection | null;
+  /** Résultat brut du même passage, pour ses autres compteurs. */
+  details: Record<string, unknown> | null;
 }
 
 /** Durée pendant laquelle le lien d'appel direct reste affiché après une revérification réussie. */
@@ -472,7 +475,7 @@ export default function AdminAgentsCroissance() {
     setErreurCibles(null);
     const dernier = ((data ?? []) as Array<{ debut_le: string; details: Record<string, unknown> | null }>)[0];
     const cibles = lireCibles(dernier?.details?.cibles);
-    setRapportCibles(dernier && cibles ? { le: dernier.debut_le, cibles, passage: lirePassage(dernier.details) } : null);
+    setRapportCibles(dernier && cibles ? { le: dernier.debut_le, cibles, passage: lirePassage(dernier.details), details: dernier.details ?? null } : null);
   }, []);
 
   const basculerPlanification = async (actif: boolean) => {
@@ -717,6 +720,11 @@ export default function AdminAgentsCroissance() {
                 const derniere = derniereParAgent.get(a);
                 const sansCible = a === 'PROSPECTION_ETABLISSEMENT' && alerte?.niveau === 'alerte';
                 const appels = a === 'APPEL_ETABLISSEMENT' && !derniere?.erreur ? resumeAppels(derniere?.details) : null;
+                // Même passage que les autres compteurs de la carte : dernier passage réussi pour l'agent email,
+                // dernier passage (sans erreur) pour les autres agents.
+                const horsCible = a === 'PROSPECTION_ETABLISSEMENT'
+                  ? resumeHorsCible(rapportCibles?.details)
+                  : derniere?.erreur ? null : resumeHorsCible(derniere?.details);
                 return (
                   <CardY2K key={a} hoverLift={false}>
                     <CardY2KContent className="space-y-2">
@@ -742,6 +750,7 @@ export default function AdminAgentsCroissance() {
                       {a === 'PROSPECTION_ETABLISSEMENT' && resumeSansMention(rapportCibles?.passage ?? null) ? (
                         <p className="text-xs text-muted-foreground" data-testid="adresses-sans-mention">{resumeSansMention(rapportCibles?.passage ?? null)}</p>
                       ) : null}
+                      {horsCible ? <p className="text-xs text-muted-foreground" data-testid={`ecartes-hors-cible-${a}`}>{horsCible}</p> : null}
                     </CardY2KContent>
                   </CardY2K>
                 );

@@ -22,6 +22,7 @@ import {
   resumeCibles,
   sourceAdresse,
   resumeSansMention,
+  resumeHorsCible,
   sourceFiche,
   telephoneFiche,
   telephoneNational,
@@ -341,5 +342,21 @@ describe('adresses laissées sans brouillon', () => {
       .toBe('Au dernier passage, 1 adresse laissée sans brouillon : origine sans mention d’opposition (adresse modifiée depuis son import).');
     expect(lisible(resumeSansMention({ premiers_contacts: 3, places_non_pourvues: 0, sans_mention: 4 }) ?? undefined))
       .toContain('4 adresses laissées sans brouillon');
+  });
+});
+
+describe('cibles écartées : catégorie hors cible', () => {
+  it('lit le compteur du passage et ne dit rien quand il est nul, absent ou illisible', () => {
+    expect(resumeHorsCible({ premiers_contacts: 4, exclus_categorie_sans_texte: 3 })).toBe('Écartés : catégorie hors cible (3)');
+    expect(resumeHorsCible({ fiches_appel: 5, exclus_categorie_sans_texte: 1 })).toBe('Écartés : catégorie hors cible (1)');
+    expect(lisible(resumeHorsCible({ exclus_categorie_sans_texte: 1250 }) ?? undefined)).toBe('Écartés : catégorie hors cible (1 250)');
+    expect(resumeHorsCible({ exclus_categorie_sans_texte: 0 })).toBeNull();
+    expect(resumeHorsCible({ exclus_categorie_sans_texte: -2 })).toBeNull();
+    expect(resumeHorsCible({ exclus_categorie_sans_texte: '3' })).toBeNull();
+    expect(resumeHorsCible({ exclus_categorie_sans_texte: Number.NaN })).toBeNull();
+    expect(resumeHorsCible({ exclus_sans_mention: 3 })).toBeNull();
+    expect(resumeHorsCible(null)).toBeNull();
+    expect(resumeHorsCible(undefined)).toBeNull();
+    expect(resumeHorsCible('exclus_categorie_sans_texte')).toBeNull();
   });
 });

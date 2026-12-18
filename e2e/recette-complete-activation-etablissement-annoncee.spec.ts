@@ -140,11 +140,18 @@ async function servirRefus(page: Page, refus: Record<string, unknown>) {
   });
 }
 
+// `etapeOuverte` : l'étape de vérification est dépliée (un élément reste à reprendre). `siretNonVerifie` : le bloc
+// SIRET affiche sa phrase et son bouton de contact.
 for (const cas of [
-  { nom: 'motif saisi, dossier sans élément modifiable', refus: { motif_rejet: 'Le justificatif de fonction ne mentionne pas le signataire.' },
+  { nom: 'motif saisi, dossier sans élément modifiable', cle: 'motif', etapeOuverte: false, siretNonVerifie: false,
+    refus: { motif_rejet: 'Le justificatif de fonction ne mentionne pas le signataire.' },
     attendus: ['Motif indiqué par l’équipe Jolene : Le justificatif de fonction ne mentionne pas le signataire.',
       'Pour reprendre votre dossier, écrivez à support@jolene.app.'], absents: ['Reprenez les éléments à compléter ci-dessous, ou écrivez à support@jolene.app.'] },
-  { nom: 'motif vide, pièce à reprendre', refus: { motif_rejet: null, representant_identite_verifiee: false, rattachement_verifie: false },
+  { nom: 'motif vide, pièce à reprendre', cle: 'sans-motif', etapeOuverte: true, siretNonVerifie: false,
+    refus: { motif_rejet: null, representant_identite_verifiee: false, rattachement_verifie: false },
+    attendus: ['Reprenez les éléments à compléter ci-dessous, ou écrivez à support@jolene.app.'], absents: ['Motif indiqué par l’équipe Jolene :'] },
+  { nom: 'motif vide, SIRET non vérifié', cle: 'siret-non-verifie', etapeOuverte: true, siretNonVerifie: true,
+    refus: { motif_rejet: null, siret_verifie: false },
     attendus: ['Reprenez les éléments à compléter ci-dessous, ou écrivez à support@jolene.app.'], absents: ['Motif indiqué par l’équipe Jolene :'] },
 ]) {
   test(`page d’activation d’un dossier refusé : ${cas.nom}, rechargement`, async ({ page }, info) => {
@@ -160,14 +167,34 @@ for (const cas of [
       for (const t of cas.absents) await expect(refus).not.toContainText(t);
       await expect(refus.getByRole('link', { name: 'support@jolene.app' })).toHaveAttribute('href', 'mailto:support@jolene.app');
       await expect(page.getByText(/REJETE|Le statut final est/)).toHaveCount(0);
+      // Dossier refusé : l'adresse du message de refus tient lieu de contact. Ni bouton de contact à sa suite dans le
+      // bandeau, ni lien de contact au bas de l'étape de vérification, ni phrase sur la mission gardée en brouillon
+      // « jusqu'à la fin de l'activation ». Les autres commandes du bandeau restent. Le bloc SIRET garde son bouton
+      // quand il affiche sa phrase (SIRET non vérifié) : c'est alors le seul bouton de contact de la page.
+      const main = page.locator('main');
+      const contacts = main.getByRole('button', { name: /Contacter l’équipe Jolene/ });
+      await expect(main.locator('a[href^="mailto:"]')).toHaveCount(1);
+      await expect(main.getByRole('button', { name: /Une question sur votre dossier/ })).toHaveCount(0);
+      await expect(contacts).toHaveCount(cas.siretNonVerifie ? 1 : 0);
+      if (cas.siretNonVerifie) {
+        const blocSiret = page.getByTestId('activation-siret');
+        await expect(blocSiret).toContainText('Cette vérification est nécessaire pour publier : contactez l’équipe Jolene pour la faire aboutir.');
+        await expect(blocSiret.getByRole('button', { name: 'Contacter l’équipe Jolene', exact: true })).toBeEnabled();
+      }
+      await expect(main.getByText(/Vous pouvez déjà préparer votre mission/)).toHaveCount(0);
+      await expect(main.getByRole('button', { name: /Vérifier mon établissement/ })).toBeVisible();
+      await expect(main.getByRole('button', { name: 'Préparer ma mission', exact: true })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), 'aucun débordement horizontal').toBe(true);
     };
     await verifier();
+    // Étape de vérification ouverte : son texte de bas d'étape reste, sans son lien de contact.
+    if (cas.etapeOuverte) await expect(page.getByText(/^Si aucune de ces méthodes n'aboutit/)).toBeVisible();
     await stabiliserLectures(page);
-    await preuve(page, `activation-refus-${cas.refus.motif_rejet ? 'motif' : 'sans-motif'}`, info);
+    await preuve(page, `activation-refus-${cas.cle}`, info);
     await page.reload();
     await verifier();
     await stabiliserLectures(page);
-    await preuve(page, `activation-refus-${cas.refus.motif_rejet ? 'motif' : 'sans-motif'}-apres-rechargement`, info);
+    await preuve(page, `activation-refus-${cas.cle}-apres-rechargement`, info);
     expect(etat.inconnues).toEqual([]); expect(etat.erreurs).toEqual([]);
     expect(etat.ecritures).toEqual([]);
   });
