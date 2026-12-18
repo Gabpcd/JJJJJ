@@ -8,7 +8,8 @@
 --    fn_proposer_mission_soignant ; l'invitation depuis ses favoris reste une création directe (politique
 --    pol_cand_insert, inchangée). Soignant, administration et contexte système : inchangés.
 -- 2. fn_traiter_candidature et fn_etab_valider_acceptation_urgence posent le contexte de transition canonique
---    (private.candidature_transition_context) pour les lignes qu'elles modifient, dans leur transaction ;
+--    (private.candidature_transition_context) pour les lignes qu'elles modifient, dans leur transaction ; à la
+--    validation d'une acceptation urgente, le refus des autres candidatures ne modifie que les lignes de ce contexte ;
 --    fn_protect_candidature_statut admet EN_ATTENTE / EN_ATTENTE_VALIDATION_ETAB → ACCEPTEE dans ce contexte.
 -- 3. Liste fermée des fonctions qui modifient les candidatures, vérifiée au préflight. Post-condition : celles qu'un
 --    compte connecté exécute posent le contexte de transition, sauf l'annulation par le soignant et la suppression de
@@ -49,7 +50,7 @@ BEGIN
     ('public.fn_protect_candidature_statut()', 'fn_protect_candidature_statut()',
      'd47217ee145d5fc132b3beb6532f7659', '64546018e75e1b6ae64c65454a5b1b11', 'SERVICE_ONLY_REVOQUE', false),
     ('public.fn_etab_valider_acceptation_urgence(uuid,text,text)', 'fn_etab_valider_acceptation_urgence(uuid,text,text)',
-     '4be35cf65450a3eec4dc75276c226590', '1ee0844db283d0f1731ce277e4ddd316', 'MIXTE_TENANT_ADMIN', true),
+     '4be35cf65450a3eec4dc75276c226590', '917a6ccc56f0e3eea09576720190af55', 'MIXTE_TENANT_ADMIN', true),
     ('public.fn_traiter_candidature(uuid,text,text)', 'fn_traiter_candidature(uuid,text,text)',
      '0d03cbf0615cc9953013cff666b4b107', '967d62cc360f8a4288c8242b89f8fb1b', 'RPC_UTILISATEUR_AUTH_INTERNE', true)
   ) AS t(signature, inventaire, depart, apres, categorie, authenticated) LOOP
@@ -451,8 +452,9 @@ BEGIN
     UPDATE candidatures
     SET statut = 'REFUSEE', traite_le = NOW(),
         motif_refus = COALESCE(motif_refus, 'Mission attribuée à un autre soignant')
-    WHERE mission_id = v_cand.mission_id
-      AND id <> p_candidature_id
+    WHERE id IN (SELECT ctx.candidature_id
+                   FROM private.candidature_transition_context ctx
+                  WHERE ctx.operation_id = v_operation)
       AND statut IN ('EN_ATTENTE','EN_ATTENTE_VALIDATION_ETAB','PROPOSEE');
     DELETE FROM private.candidature_transition_context WHERE operation_id = v_operation;
 
@@ -531,7 +533,7 @@ DECLARE
 BEGIN
   FOR r IN SELECT * FROM (VALUES
     ('public.fn_protect_candidature_statut()', 'fn_protect_candidature_statut()', '64546018e75e1b6ae64c65454a5b1b11', false),
-    ('public.fn_etab_valider_acceptation_urgence(uuid,text,text)', 'fn_etab_valider_acceptation_urgence(uuid,text,text)', '1ee0844db283d0f1731ce277e4ddd316', true),
+    ('public.fn_etab_valider_acceptation_urgence(uuid,text,text)', 'fn_etab_valider_acceptation_urgence(uuid,text,text)', '917a6ccc56f0e3eea09576720190af55', true),
     ('public.fn_traiter_candidature(uuid,text,text)', 'fn_traiter_candidature(uuid,text,text)', '967d62cc360f8a4288c8242b89f8fb1b', true)
   ) AS t(signature, inventaire, apres, authenticated) LOOP
     SELECT pg_catalog.md5(p.prosrc), p.prosecdef, pg_catalog.pg_get_userbyid(p.proowner)
