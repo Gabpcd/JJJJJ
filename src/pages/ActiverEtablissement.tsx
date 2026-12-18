@@ -231,6 +231,9 @@ export default function ActiverEtablissement() {
     ? etab.motif_rejet.slice(PREFIXE_REFUS_FINESS.length).trim() : null;
   // Motif saisi par l'équipe au refus du dossier (écran d'administration : « montré tel quel à l'établissement »).
   const motifRefus = dossierRefuse ? (etab?.motif_rejet || '').trim() : '';
+  // Dossier refusé : un seul moyen de contact sur la page, l'adresse écrite dans le message de refus. Les commandes
+  // qui ouvrent le formulaire de contact ne sont pas affichées.
+  const contactParFormulaire = !dossierRefuse;
   // Même prédicat que le verrou backend de publication. Une validation FINESS
   // seule ne doit jamais afficher l'établissement comme activé.
   const verificationEtablissementOk = siretOk && finessOk && identiteOk && rattachOk;
@@ -614,7 +617,8 @@ export default function ActiverEtablissement() {
                 </p>
               </div>
             )}
-            {!toutActive && (
+            {/* Dossier refusé : la fin de l'activation n'est pas annoncée, la phrase n'est pas affichée. */}
+            {!toutActive && !dossierRefuse && (
               <p className="text-xs text-muted-foreground mt-1">
                 Vous pouvez déjà préparer votre mission : elle reste en brouillon jusqu’à la fin de l’activation.
               </p>
@@ -629,9 +633,11 @@ export default function ActiverEtablissement() {
                 <BoutonY2K size="sm" variant="secondary" onClick={() => navigate('/etablissement/missions/creer')}>
                   Préparer ma mission
                 </BoutonY2K>
-                <BoutonY2K size="sm" variant="ghost" className="gap-1" onClick={() => setContactOuvert(true)} iconeGauche={<MessageCircle className="h-4 w-4" />}>
-                  Contacter l’équipe Jolene
-                </BoutonY2K>
+                {contactParFormulaire && (
+                  <BoutonY2K size="sm" variant="ghost" className="gap-1" onClick={() => setContactOuvert(true)} iconeGauche={<MessageCircle className="h-4 w-4" />}>
+                    Contacter l’équipe Jolene
+                  </BoutonY2K>
+                )}
               </div>
             )}
             {toutActive && (
@@ -769,9 +775,11 @@ export default function ActiverEtablissement() {
                       <p className="text-xs text-muted-foreground">
                         Le SIRET {etab?.siret} n’a pas pu être vérifié automatiquement à l’inscription (nom différent de la raison sociale, activité hors santé ou registre indisponible). Cette vérification est nécessaire pour publier : contactez l’équipe Jolene pour la faire aboutir.
                       </p>
-                      <BoutonY2K size="sm" variant="secondary" onClick={() => setContactOuvert(true)}>
-                        Contacter l’équipe Jolene
-                      </BoutonY2K>
+                      {contactParFormulaire && (
+                        <BoutonY2K size="sm" variant="secondary" onClick={() => setContactOuvert(true)}>
+                          Contacter l’équipe Jolene
+                        </BoutonY2K>
+                      )}
                     </>
                   )}
                 </section>
@@ -990,9 +998,11 @@ export default function ActiverEtablissement() {
                     <p className="text-xs text-muted-foreground">
                       Si aucune de ces méthodes n'aboutit, un administrateur Jolene validera manuellement votre rattachement après examen de votre dossier.
                     </p>
-                    <button type="button" className="text-xs font-medium text-primary underline" onClick={() => setContactOuvert(true)}>
-                      Une question sur votre dossier ? Contacter l’équipe Jolene
-                    </button>
+                    {contactParFormulaire && (
+                      <button type="button" className="text-xs font-medium text-primary underline" onClick={() => setContactOuvert(true)}>
+                        Une question sur votre dossier ? Contacter l’équipe Jolene
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

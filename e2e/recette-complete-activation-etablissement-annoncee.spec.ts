@@ -160,8 +160,20 @@ for (const cas of [
       for (const t of cas.absents) await expect(refus).not.toContainText(t);
       await expect(refus.getByRole('link', { name: 'support@jolene.app' })).toHaveAttribute('href', 'mailto:support@jolene.app');
       await expect(page.getByText(/REJETE|Le statut final est/)).toHaveCount(0);
+      // Dossier refusé : un seul moyen de contact sur la page (l'adresse du message de refus), aucune commande qui
+      // ouvre le formulaire de contact, et pas de phrase sur la mission gardée en brouillon « jusqu'à la fin de
+      // l'activation ». Les autres commandes du bandeau restent.
+      const main = page.locator('main');
+      await expect(main.locator('a[href^="mailto:"]')).toHaveCount(1);
+      await expect(main.getByRole('button', { name: /Contacter l’équipe Jolene/ })).toHaveCount(0);
+      await expect(main.getByText(/Vous pouvez déjà préparer votre mission/)).toHaveCount(0);
+      await expect(main.getByRole('button', { name: /Vérifier mon établissement/ })).toBeVisible();
+      await expect(main.getByRole('button', { name: 'Préparer ma mission', exact: true })).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1), 'aucun débordement horizontal').toBe(true);
     };
     await verifier();
+    // Pièce à reprendre : l'étape de vérification est ouverte, ses textes restent sans leur commande de contact.
+    if (!cas.refus.motif_rejet) await expect(page.getByText(/^Si aucune de ces méthodes n'aboutit/)).toBeVisible();
     await stabiliserLectures(page);
     await preuve(page, `activation-refus-${cas.refus.motif_rejet ? 'motif' : 'sans-motif'}`, info);
     await page.reload();
