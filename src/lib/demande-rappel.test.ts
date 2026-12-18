@@ -141,14 +141,14 @@ describe('fonction Edge contact-form : la demande de rappel passe par les mêmes
     for (const garde of ["applyRateLimit('contact-form-email'", "p_action: 'edge_contact_email'", "p_action: 'edge_contact_ip'"]) {
       expect(source.indexOf(garde), garde).toBeGreaterThan(aiguillage);
     }
-    expect(source).toContain('fingerprint(envoi.cleQuota)');
+    expect(source).toContain("empreinteQuota(cle, 'contact', envoi.cleQuota)");
   });
 
   it('valide avec le module partagé et garde le message de contact inchangé', () => {
     expect(source).toContain("from '../_shared/demande-rappel.ts'");
     expect(source).toContain('validerDemandeRappel(body)');
     expect(source).toContain('subject: `[Contact] ${sujet}`');
-    expect(source).toContain("'Nom, email valide et message requis.'");
+    expect(source).toContain("'Nom, e-mail valide et message requis.'");
   });
 
   it('reste sans vérification de JWT (formulaire public)', () => {

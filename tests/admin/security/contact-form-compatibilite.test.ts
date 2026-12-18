@@ -5,64 +5,15 @@
  * qu'avant l'ajout de la demande de rappel (#1267). Les valeurs attendues ont été relevées en
  * exécutant la version de main d'avant (ebaaa4d17) avec ce même banc.
  *
- * Banc : la fonction est regroupée par esbuild, `Deno` et `fetch` sont simulés ; le client
- * Supabase est remplacé par un double dont la RPC de quota répond `true`. Aucun appel réseau.
+ * Banc : `./helpers/banc-contact-form.ts` (aucun appel réseau). Seule différence voulue avec la
+ * version d'avant : les messages d'erreur du serveur portent leurs accents (18/12/2026).
  */
-import path from 'node:path';
-import { build } from 'esbuild';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ENTREE_CONTACT_FORM as ENTREE, executerContactForm } from './helpers/banc-contact-form';
 
-const RACINE = path.resolve(__dirname, '../../..');
-
-const gestionnaires = new Map<string, (req: Request) => Promise<Response>>();
-
-async function charger(entree: string): Promise<(req: Request) => Promise<Response>> {
-  const deja = gestionnaires.get(entree);
-  if (deja) return deja;
-  const { outputFiles } = await build({
-    entryPoints: [entree], bundle: true, write: false, format: 'esm', platform: 'neutral', logLevel: 'silent',
-    plugins: [{
-      name: 'double-supabase',
-      setup(b) {
-        b.onResolve({ filter: /^npm:@supabase\/supabase-js/ }, () => ({ path: 'supabase', namespace: 'double' }));
-        b.onLoad({ filter: /.*/, namespace: 'double' }, () => ({
-          contents: 'export function createClient(){ return { rpc: async () => ({ data: true, error: null }) }; }', loader: 'js',
-        }));
-      },
-    }],
-  });
-  let gestionnaire: ((req: Request) => Promise<Response>) | null = null;
-  vi.stubGlobal('Deno', { env: { get: () => undefined }, serve: (h: typeof gestionnaire) => { gestionnaire = h; } });
-  await import(`data:text/javascript;base64,${Buffer.from(`${outputFiles[0].text}\n// ${entree}`).toString('base64')}`);
-  gestionnaires.set(entree, gestionnaire!);
-  return gestionnaire!;
-}
-
-export async function executerContactForm(entree: string, corps: unknown, { resendOk = true } = {}) {
-  const gestionnaire = await charger(entree);
-  const env: Record<string, string> = {
-    SUPABASE_URL: 'https://banc.invalid', SUPABASE_SERVICE_ROLE_KEY: 'cle-banc', RESEND_API_KEY: 'cle-resend-banc',
-    TURNSTILE_SECRET_KEY: 'secret-banc',
-  };
-  vi.stubGlobal('Deno', { env: { get: (k: string) => env[k] }, serve: () => undefined });
-  const envois: { url: string; corps: unknown; entetes: Record<string, string> }[] = [];
-  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-    if (String(url).includes('turnstile')) return new Response(JSON.stringify({ success: true, hostname: 'jolene.app' }));
-    envois.push({ url: String(url), corps: JSON.parse(String(init?.body)), entetes: init?.headers as Record<string, string> });
-    return new Response('{}', { status: resendOk ? 200 : 500 });
-  }));
-  const req = new Request('https://banc.invalid/functions/v1/contact-form', {
-    method: 'POST', body: JSON.stringify(corps),
-    headers: { 'Content-Type': 'application/json', Origin: 'https://jolene.app', 'x-forwarded-for': `203.0.113.${Math.floor(Math.random() * 200)}` },
-  });
-  const reponse = await gestionnaire(req);
-  return { status: reponse.status, json: await reponse.json(), envois };
-}
-
-const ENTREE = path.join(RACINE, 'supabase/functions/contact-form/index.ts');
 const ANCIEN = { nom: 'Recette Jolene', email: 'Recette@Example.invalid', sujet: 'Question\r\nsur les tarifs', message: 'Bonjour <b>Jolene</b>, une question.', turnstileToken: 'jeton' };
 
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe('contact-form : compatibilité de l\'ancien corps de contact', () => {
   it('même réponse et même e-mail qu\'avant', async () => {
@@ -88,11 +39,11 @@ describe('contact-form : compatibilité de l\'ancien corps de contact', () => {
 
   it('mêmes refus qu\'avant : champs invalides, champ piège, panne de l\'envoi', async () => {
     const invalide = await executerContactForm(ENTREE, { ...ANCIEN, email: 'pas-une-adresse' });
-    expect([invalide.status, invalide.json, invalide.envois.length]).toEqual([400, { error: 'Nom, email valide et message requis.' }, 0]);
+    expect([invalide.status, invalide.json, invalide.envois.length]).toEqual([400, { error: 'Nom, e-mail valide et message requis.' }, 0]);
     const piege = await executerContactForm(ENTREE, { ...ANCIEN, hp: 'robot' });
     expect([piege.status, piege.json, piege.envois.length]).toEqual([200, { success: true }, 0]);
     const panne = await executerContactForm(ENTREE, ANCIEN, { resendOk: false });
-    expect([panne.status, panne.json]).toEqual([502, { error: 'Envoi impossible, reessayez plus tard.' }]);
+    expect([panne.status, panne.json]).toEqual([502, { error: 'Envoi impossible, réessayez plus tard.' }]);
   });
 
   it('demande de rappel : même circuit, objet identifiable, refus détaillé par champ', async () => {

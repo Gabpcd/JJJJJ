@@ -369,6 +369,12 @@ const LIENS_INSTITUTIONNELS: LienSEO[] = [
   { href: '/recruter-soignants', label: 'Recruter des soignants' },
 ];
 
+/**
+ * Ajout du bloc « Être rappelé(e) » (pilier, pages par type et par métier, tarifs) : `lastmod` du
+ * sitemap de ces pages (la plus récente des deux dates pour les pages métier).
+ */
+export const DATE_BLOC_RAPPEL = '2026-12-18';
+
 const PAGES_INSTITUTIONNELLES: Record<CleInstitutionnelle, Omit<PageSEO, 'type' | 'indexable' | 'frequence'>> = {
   tarifs: {
     path: '/tarifs',
@@ -382,7 +388,7 @@ const PAGES_INSTITUTIONNELLES: Record<CleInstitutionnelle, Omit<PageSEO, 'type' 
     sections: [{ titre: TITRE_COMMISSION, paragraphes: [TAUX_HT, TAUX_TTC], liste: INCLUS_TARIFS }],
     liens: [{ href: '/inscription/etablissement', label: 'S’inscrire gratuitement' }, { href: '/recruter-soignants', label: 'Recruter des soignants' }, { href: '/contact', label: 'Nous contacter' }],
     priorite: '0.8',
-    rappel: BLOC_RAPPEL,
+    rappel: BLOC_RAPPEL, lastmod: DATE_BLOC_RAPPEL,
   },
   'a-propos': {
     path: '/a-propos',
@@ -467,7 +473,7 @@ export function metaRecruterSoignants(): PageSEO {
       { href: CHEMIN_BAROMETRE, label: 'Baromètre 2026 du recrutement de soignants' },
     ],
     rappel: BLOC_RAPPEL,
-    indexable: true, priorite: '0.9', frequence: 'monthly',
+    indexable: true, priorite: '0.9', frequence: 'monthly', lastmod: DATE_BLOC_RAPPEL,
   };
 }
 
@@ -599,7 +605,7 @@ export function metaEtablissement(t: TypeEtablissementSEO): PageSEO {
       { href: CHEMIN_BAROMETRE, label: 'Baromètre 2026 du recrutement de soignants' },
     ],
     rappel: BLOC_RAPPEL,
-    indexable: true, priorite: '0.8', frequence: 'monthly',
+    indexable: true, priorite: '0.8', frequence: 'monthly', lastmod: DATE_BLOC_RAPPEL,
   };
 }
 
@@ -669,7 +675,7 @@ export function metaRecrutementMetier(m: MetierRecrutementSEO): PageSEO {
       { href: CHEMIN_BAROMETRE, label: 'Baromètre 2026 du recrutement de soignants' },
     ],
     rappel: BLOC_RAPPEL,
-    indexable: true, priorite: '0.8', frequence: 'monthly', lastmod: DATE_PAGES_METIER,
+    indexable: true, priorite: '0.8', frequence: 'monthly', lastmod: [DATE_PAGES_METIER, DATE_BLOC_RAPPEL].sort().at(-1),
   };
 }
 

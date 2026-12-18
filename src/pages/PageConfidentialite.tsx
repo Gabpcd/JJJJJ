@@ -74,8 +74,8 @@ export default function PageConfidentialite() {
           <li><strong>Finalité</strong> : vous recontacter au sujet de votre demande.</li>
           <li><strong>Base légale</strong> : mesures précontractuelles prises à votre demande (art. 6 §1 b) RGPD).</li>
           <li><strong>Destinataire</strong> : l'équipe Jolene, par un e-mail reçu sur support@jolene.app. L'envoi est assuré par notre prestataire d'e-mail Resend, sous-traitant au sens de l'article 28 du RGPD. Resend traite ces données aux États-Unis ; ce transfert est encadré par les clauses contractuelles types de la Commission européenne.</li>
-          <li><strong>Durée</strong> : 3 ans à compter du dernier contact.</li>
-          <li><strong>Prévention des abus</strong> : pour limiter les envois répétés, nous conservons pendant {DUREE_MAX_EMPREINTES_RAPPEL_HEURES} heures au plus une empreinte technique (condensat) de votre contact et de votre adresse IP, qui ne permet pas de lire ces données. Base légale : notre intérêt légitime à protéger le service (art. 6 §1 f) RGPD).</li>
+          <li><strong>Durée</strong> : 3 ans après le dernier contact.</li>
+          <li><strong>Prévention des abus</strong> : pour limiter les envois répétés, nous conservons pendant {DUREE_MAX_EMPREINTES_RAPPEL_HEURES} heures au plus une empreinte technique de votre contact et de votre adresse IP, qui ne permet pas de lire ces données. Base légale : notre intérêt légitime à protéger le service (art. 6 §1 f) RGPD).</li>
           <li><strong>Vos droits</strong> : accès, rectification, effacement, opposition et limitation (art. 15 à 21 RGPD), à exercer à support@jolene.app. Vous pouvez aussi saisir la CNIL.</li>
         </ul>
       </section>

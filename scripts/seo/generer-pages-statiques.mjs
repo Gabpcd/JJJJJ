@@ -180,7 +180,8 @@ export function entreesSitemapConservees(sitemapSource, cheminsGeneres, siteUrl)
 
 export function genererSitemap({ pages: toutes, conservees, siteUrl }) {
   const pages = toutes.filter((p) => p.indexable); // une page noindex n'a rien à faire dans le sitemap
-  // lastmod seulement pour les pages qui portent une date de révision éditoriale (guides, baromètre).
+  // lastmod seulement pour les pages qui portent une date de révision éditoriale (guides, baromètre,
+  // pages métier, pages qui portent le bloc « Être rappelé(e) »).
   const url = (p) => `  <url><loc>${echapper(siteUrl + p.path)}</loc>${p.lastmod ? `<lastmod>${p.lastmod}</lastmod>` : ''}<changefreq>${p.frequence}</changefreq><priority>${p.priorite}</priority></url>`;
   const section = (titre, liste) => liste.length ? [`  <!-- ${titre} -->`, ...liste.map(url), ''] : [];
   return [

@@ -3,13 +3,17 @@
 //  - message de contact : { nom, email, sujet, message } (page /contact, modale) ;
 //  - demande de rappel d'un etablissement : { type: 'rappel_etablissement', etablissement, nom,
 //    telephone et/ou email, ville, besoin, page, attribution } (pages publiques etablissements).
-// Rien n'est stocke en base hormis les empreintes de quota (fn_verifier_rate_limit).
+// Rien n'est stocke en base hormis les empreintes de quota (fn_verifier_rate_limit). Toute cle de
+// quota (IP, e-mail, telephone), en base comme dans le quota memoire de l'instance, est une
+// empreinte HMAC a cle serveur (../_shared/empreinte-quota.ts) : jamais l'identifiant en clair,
+// jamais un condensat sans cle. Sans cle disponible, la demande est refusee.
 
 import { createClient } from 'npm:@supabase/supabase-js@2.99.2';
 import { jsonResponse, preflightResponse } from '../_shared/cors.ts';
 import { applyRateLimit, getClientIp } from '../_shared/rate-limit.ts';
 import { verifyTurnstileToken } from '../_shared/verify-turnstile.ts';
 import { cleSecrete } from '../_shared/cles-supabase.ts';
+import { cleEmpreinte, empreinteQuota } from '../_shared/empreinte-quota.ts';
 import {
   TYPE_RAPPEL_ETABLISSEMENT,
   cleQuotaRappel,
@@ -25,15 +29,10 @@ const esc = (value: string) => value
   .replace(/"/g, '&quot;')
   .replace(/'/g, '&#039;');
 
-async function fingerprint(value: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
-  return [...new Uint8Array(digest)].slice(0, 16)
-    .map((octet) => octet.toString(16).padStart(2, '0')).join('');
-}
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return preflightResponse(req);
-  if (req.method !== 'POST') return jsonResponse(req, { error: 'Methode non autorisee' }, 405);
+  if (req.method !== 'POST') return jsonResponse(req, { error: 'Méthode non autorisée' }, 405);
 
   try {
     const contentLength = Number(req.headers.get('content-length') || '0');
@@ -41,9 +40,16 @@ Deno.serve(async (req) => {
       return jsonResponse(req, { error: 'Message trop volumineux' }, 413);
     }
 
+    const cle = await cleEmpreinte();
+    if (!cle) {
+      // Aucune donnee personnelle dans ce journal : ni IP, ni contact.
+      console.error("[contact-form] cle d'empreinte de quota indisponible : demande refusee");
+      return jsonResponse(req, { error: 'Service temporairement indisponible.' }, 503);
+    }
     const ip = getClientIp(req);
-    if (applyRateLimit('contact-form', ip, { max: 3, windowMs: 60 * 60_000 })) {
-      return jsonResponse(req, { error: 'Trop de messages. Reessayez plus tard.' }, 429);
+    const ipEmpreinte = ip === 'unknown' ? null : await empreinteQuota(cle, 'ip', ip);
+    if (ipEmpreinte && applyRateLimit('contact-form', ipEmpreinte, { max: 3, windowMs: 60 * 60_000 })) {
+      return jsonResponse(req, { error: 'Trop de messages. Réessayez plus tard.' }, 429);
     }
 
     const body = await req.json().catch(() => null) as Record<string, unknown> | null;
@@ -60,7 +66,7 @@ Deno.serve(async (req) => {
     if (!captcha.success) return jsonResponse(req, { error: captcha.error }, 403);
 
     // Message a envoyer : cle de quota (email, ou telephone pour un rappel), objet, corps, reponse.
-    let envoi: { cleQuota: string; subject: string; html: string; replyTo: string | null };
+    let envoi: { cleQuota: string; subject: string; html: string; replyTo: string | null; quotaAtteint: string };
     if (body.type === TYPE_RAPPEL_ETABLISSEMENT) {
       const resultat = validerDemandeRappel(body);
       if (!resultat.ok) return jsonResponse(req, { error: resultat.erreur, champs: resultat.erreurs }, 400);
@@ -70,6 +76,7 @@ Deno.serve(async (req) => {
         subject: sujetRappel(demande),
         html: corpsHtmlRappel(demande, esc),
         replyTo: demande.email || null,
+        quotaAtteint: demande.email ? 'Quota quotidien atteint pour cette adresse.' : 'Quota quotidien atteint pour ce numéro.',
       };
     } else {
       const nom = String(body.nom || '').trim().slice(0, 120);
@@ -79,7 +86,7 @@ Deno.serve(async (req) => {
       const message = String(body.message || '').trim().slice(0, 4000);
 
       if (nom.length < 2 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email) || message.length < 5) {
-        return jsonResponse(req, { error: 'Nom, email valide et message requis.' }, 400);
+        return jsonResponse(req, { error: 'Nom, e-mail valide et message requis.' }, 400);
       }
       envoi = {
         cleQuota: email,
@@ -91,16 +98,17 @@ Deno.serve(async (req) => {
           <p style="white-space:pre-wrap">${esc(message)}</p>
         </div>`,
         replyTo: email,
+        quotaAtteint: 'Quota quotidien atteint pour cette adresse.',
       };
     }
 
-    const emailFingerprint = await fingerprint(envoi.cleQuota);
-    if (applyRateLimit('contact-form-email', emailFingerprint, { max: 3, windowMs: 24 * 60 * 60_000 })) {
-      return jsonResponse(req, { error: 'Quota quotidien atteint pour cette adresse.' }, 429);
+    const contactEmpreinte = await empreinteQuota(cle, 'contact', envoi.cleQuota);
+    if (applyRateLimit('contact-form-email', contactEmpreinte, { max: 3, windowMs: 24 * 60 * 60_000 })) {
+      return jsonResponse(req, { error: envoi.quotaAtteint }, 429);
     }
 
     // Le quota memoire absorbe les rafales. Le quota PostgreSQL reste fiable
-    // entre plusieurs instances Edge et ne stocke jamais l'adresse/IP en clair.
+    // entre plusieurs instances Edge ; il ne recoit que des empreintes a cle.
     const supabaseUrl = Deno.env.get('SUPABASE_URL') || '';
     const serviceRoleKey = cleSecrete();
     if (!supabaseUrl || !serviceRoleKey) {
@@ -108,14 +116,14 @@ Deno.serve(async (req) => {
     }
     const admin = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false } });
     const checks = [admin.rpc('fn_verifier_rate_limit', {
-      p_cle: emailFingerprint,
+      p_cle: contactEmpreinte,
       p_action: 'edge_contact_email',
       p_max_tentatives: 3,
       p_fenetre_secondes: 86400,
     })];
-    if (ip !== 'unknown') {
+    if (ipEmpreinte) {
       checks.push(admin.rpc('fn_verifier_rate_limit', {
-        p_cle: await fingerprint(ip),
+        p_cle: ipEmpreinte,
         p_action: 'edge_contact_ip',
         p_max_tentatives: 10,
         p_fenetre_secondes: 86400,
@@ -131,7 +139,7 @@ Deno.serve(async (req) => {
     }
 
     const resendKey = Deno.env.get('RESEND_API_KEY');
-    if (!resendKey) return jsonResponse(req, { error: 'Service email indisponible.' }, 503);
+    if (!resendKey) return jsonResponse(req, { error: 'Service e-mail indisponible.' }, 503);
 
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -146,7 +154,7 @@ Deno.serve(async (req) => {
     });
     if (!response.ok) {
       console.error('[contact-form] Resend HTTP', response.status);
-      return jsonResponse(req, { error: 'Envoi impossible, reessayez plus tard.' }, 502);
+      return jsonResponse(req, { error: 'Envoi impossible, réessayez plus tard.' }, 502);
     }
     return jsonResponse(req, { success: true });
   } catch (error) {

@@ -25,6 +25,7 @@ import {
   PROFESSIONS_VILLE_METIER,
   PROFESSIONS_SEO_VILLE_METIER,
   VILLES_VILLE_METIER,
+  DATE_BLOC_RAPPEL,
   type TableBmo,
 } from './seo-routes';
 import { TYPES_ETABLISSEMENT_SEO } from './seo-contenu/etablissements';
@@ -507,14 +508,17 @@ describe('HTML statique et sitemap', () => {
     // L'accueil est désormais une route générée : plus de lastmod figé, une seule entrée.
     expect(xml).toContain('<loc>https://jolene.app/</loc><changefreq>weekly</changefreq><priority>1.0</priority>');
     expect(xml.match(/<loc>https:\/\/jolene\.app\/<\/loc>/g)).toHaveLength(1);
-    expect(xml).toContain('<loc>https://jolene.app/tarifs</loc><changefreq>');
+    // Pages qui portent le bloc « Être rappelé(e) » : lastmod = date d'ajout du bloc.
+    expect(xml).toContain(`<loc>https://jolene.app/tarifs</loc><lastmod>${DATE_BLOC_RAPPEL}</lastmod><changefreq>`);
     expect(xml).toContain('<loc>https://jolene.app/cgu</loc><lastmod>2026-06-15</lastmod>');
     expect(xml).toContain('<loc>https://jolene.app/emploi-soignant/paris/aide-soignant</loc><changefreq>');
     expect(xml).toContain('/emploi-soignant/lyon/infirmier-ide<');
     expect(xml).not.toContain('/emploi-soignant/lyon/kinesitherapeute<');
     // Guides et baromètre : lastmod = date de révision éditoriale, pas la date du build.
     expect(xml).toContain('<loc>https://jolene.app/guides/vacations-etablissement-de-sante</loc><lastmod>2026-11-20</lastmod>');
-    expect(xml).toContain('<loc>https://jolene.app/recruter-soignants/ehpad</loc><changefreq>');
+    expect(xml).toContain(`<loc>https://jolene.app/recruter-soignants/ehpad</loc><lastmod>${DATE_BLOC_RAPPEL}</lastmod><changefreq>`);
+    expect(xml).toContain(`<loc>https://jolene.app/recruter-soignants</loc><lastmod>${DATE_BLOC_RAPPEL}</lastmod><changefreq>`);
+    expect(xml).toContain(`<loc>https://jolene.app/recruter-soignants/infirmier</loc><lastmod>${DATE_BLOC_RAPPEL}</lastmod><changefreq>`);
     const villeMetier = toutesLesRoutesSeo().filter((p) => p.type === 'ville-metier');
     for (const p of villeMetier) expect(xml.includes(`<loc>https://jolene.app${p.path}</loc>`)).toBe(p.indexable);
     expect(xml).toContain('<loc>https://jolene.app/devenir-soignant</loc><changefreq>');

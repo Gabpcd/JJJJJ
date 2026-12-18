@@ -138,7 +138,11 @@ export function FormulaireRappelEtablissement({ bloc = BLOC_RAPPEL, origine }: {
     else if (etat === 'echec') refAlerte.current?.focus();
   }, [tentative, etat]);
 
-  const contact = champs.telephone.trim() || champs.email.trim();
+  // Confirmation : « au 06… » pour un numéro, « à l’adresse … » pour un e-mail (le numéro d'abord,
+  // comme la clé de quota du serveur quand les deux sont donnés).
+  const telephoneSaisi = champs.telephone.trim();
+  const emailSaisi = champs.email.trim();
+  const joindre = telephoneSaisi ? ` au ${telephoneSaisi}` : emailSaisi ? ` à l’adresse ${emailSaisi}` : '';
   // Le message « un téléphone ou un e-mail » est relié aux deux champs, pas seulement au groupe.
   const decrit = (champ: ChampRappel) => [
     erreurs[champ] ? `rappel-erreur-${champ}` : null,
@@ -168,7 +172,7 @@ export function FormulaireRappelEtablissement({ bloc = BLOC_RAPPEL, origine }: {
                 Demande envoyée
               </h2>
               <p className="text-muted-foreground">
-                Merci. L’équipe Jolene vous recontacte{contact ? ` au ${contact}` : ''} au sujet de vos besoins de remplacement.
+                Merci. L’équipe Jolene vous recontacte{joindre} au sujet de vos besoins de remplacement.
               </p>
               <a href="/inscription/etablissement" className="inline-flex items-center justify-center min-h-[44px] mt-6 text-primary font-semibold underline underline-offset-4">
                 Créer mon espace établissement

@@ -1,5 +1,6 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 import { simulerPublic } from './helpers/recette-complete-public';
+import { DUREE_MAX_EMPREINTES_RAPPEL_HEURES } from '../src/lib/seo-contenu/rappel';
 
 /**
  * Formulaire « Être rappelé(e) » des pages établissement (simulation : réponses de l'API
@@ -121,7 +122,7 @@ test('échec réseau puis panne du service : saisie conservée, adresse de repli
   state.failures.clear();
   await f.getByRole('button', { name: 'Réessayer' }).click();
   await expect(f.getByRole('heading', { name: 'Demande envoyée' })).toBeFocused();
-  await expect(f).toContainText('vous recontacte au recette@example.invalid');
+  await expect(f).toContainText('vous recontacte à l’adresse recette@example.invalid au sujet de vos besoins de remplacement.');
   const envois = state.calls.filter((c) => c.name === 'contact-form');
   expect(envois).toHaveLength(2); // la coupure réseau n'atteint pas l'API simulée
   expect(envois.at(-1)!.body).toMatchObject({
@@ -140,6 +141,7 @@ test('champ piège rempli (robot) : réponse neutre, aucun appel', async ({ page
   await page.locator('#rappel-site-web').fill('https://spam.example', { force: true });
   await formulaire(page).getByRole('button', { name: 'Être rappelé(e)' }).click();
   await expect(formulaire(page).getByRole('heading', { name: 'Demande envoyée' })).toBeVisible();
+  await expect(formulaire(page)).toContainText('vous recontacte au 06 12 34 56 78 au sujet de vos besoins de remplacement.');
   expect(state.calls.filter((c) => c.name === 'contact-form')).toHaveLength(0);
   await preuve(page, info, 'rappel-piege');
   expect(state.unknown).toEqual([]); expect(state.errors).toEqual([]);
@@ -157,9 +159,9 @@ test('politique de confidentialité : le lien du formulaire mène au § 2.7, cla
   await titre.scrollIntoViewIfNeeded();
   await expect(titre).toBeInViewport();
   const liste = page.locator('#demandes-rappel ~ ul').first();
-  await expect(liste).toContainText('Durée : 3 ans à compter du dernier contact.');
+  await expect(liste).toContainText('Durée : 3 ans après le dernier contact.');
   await expect(liste).toContainText('Resend traite ces données aux États-Unis ; ce transfert est encadré par les clauses contractuelles types de la Commission européenne.');
-  await expect(liste).toContainText('nous conservons pendant 48 heures au plus une empreinte technique');
+  await expect(liste).toContainText(`nous conservons pendant ${DUREE_MAX_EMPREINTES_RAPPEL_HEURES} heures au plus une empreinte technique de votre contact`);
   await info.attach('confidentialite-2-7.aria.yml', { body: `${await titre.ariaSnapshot()}\n${await page.locator('#demandes-rappel + p').ariaSnapshot()}\n${await liste.ariaSnapshot()}`, contentType: 'text/yaml' });
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), { message: 'confidentialité sans débordement horizontal' }).toBeLessThanOrEqual(2);
   // Reprise après rechargement : la page se recharge sur le même texte.
