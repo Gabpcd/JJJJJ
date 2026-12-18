@@ -3,6 +3,7 @@
 -- §9 : adresses MSSanté exclues et brouillons MSSanté expirés (20261116143942).
 -- §11 : zéro visible (décompte des cibles) et liste d'appels hebdomadaire (20261124123500).
 -- §13 : zones, textes, rotation et relance unique (20261218090000).
+-- §14 : texte « EHPAD » réservé à la catégorie FINESS des EHPAD, départage sans le nom (20261224090000).
 -- Staging uniquement ; toutes les fixtures et mutations sont annulées.
 BEGIN;
 SET LOCAL statement_timeout = '60s';
@@ -40,6 +41,8 @@ DECLARE
   v_id_relance uuid;
   v_mention_pa text;
   v_mention_hist text;
+  -- Libellé FINESS de la catégorie 500 (libcategetab), tel qu'import-finess l'écrit dans categorie_lib.
+  v_categorie_ehpad constant text := 'Etablissement d''hébergement pour personnes âgées dépendantes';
   v_prov jsonb := jsonb_build_object(
     'source_code', 'ANNUAIRE_PERSONNES_AGEES_DATA_GOUV',
     'source_url', 'https://www.data.gouv.fr/datasets/etablissements-ehpad-esld-residences-autonomie-accueils-de-jour',
@@ -88,6 +91,8 @@ BEGIN
     ('ZZGROW004', 'EHPAD Recette Doublon', 'EHPAD', 'CONTACT@ehpad-recette-un.test', NULL, 'Recetteville', 'ZZ', 'A_QUALIFIER'),
     ('ZZGROW005', 'Centre Recette Tardif', 'CENTRE_SANTE', 'rh@centre-recette-tardif.test', NULL, 'Recetteville', 'ZZ', 'A_QUALIFIER'),
     ('ZZGROW006', 'Pharmacie Recette', 'PHARMACIE', 'contact@pharma-recette.test', NULL, 'Recetteville', 'ZZ', 'A_QUALIFIER');
+  -- Catégorie FINESS des EHPAD sur les témoins classés EHPAD : seule catégorie qui reçoit le texte « EHPAD » (20261224090000).
+  UPDATE public.prospects_etablissements SET categorie_lib = v_categorie_ehpad WHERE finess LIKE 'Z%' AND type_jolene = 'EHPAD' AND categorie_lib IS NULL;
 
   INSERT INTO public.sales_contacts (type, nom, email, statut, ne_plus_contacter)
   VALUES ('ETABLISSEMENT', 'Contact STOP recette', 'direction@ehpad-recette-stop.test', 'PERDU', true);
@@ -174,6 +179,7 @@ BEGIN
   -- 4 bis. Un brouillon expiré libère la cible : elle est reproposée.
   INSERT INTO public.prospects_etablissements (finess, nom, type_jolene, email, ville, departement, statut_sourcing)
   VALUES ('ZZGROW007', 'EHPAD Recette Expiré', 'EHPAD', 'accueil@ehpad-recette-expire.test', 'Recetteville', 'ZZ', 'A_QUALIFIER');
+  UPDATE public.prospects_etablissements SET categorie_lib = v_categorie_ehpad WHERE finess LIKE 'Z%' AND type_jolene = 'EHPAD' AND categorie_lib IS NULL;
   v_res := private.fn_growth_agent_prospection();
   SELECT id INTO v_id_stop FROM public.growth_brouillons WHERE cible_id = 'ZZGROW007';
   UPDATE public.growth_brouillons SET expire_le = now() - interval '1 minute' WHERE id = v_id_stop;
@@ -418,6 +424,7 @@ BEGIN
     ('ZZGROW013', 'EHPAD Recette Faux ami tiret', 'EHPAD', 'contact@recette-pasmssante.fr', 'Recetteville', 'ZZ', 'A_QUALIFIER'),
     ('ZZGROW014', 'EHPAD Recette Faux ami suffixe', 'EHPAD', 'contact@mssante.fr.exemple.com', 'Recetteville', 'ZZ', 'A_QUALIFIER'),
     ('ZZGROW015', 'EHPAD Recette Faux ami préfixe', 'EHPAD', 'contact@pasmssante.fr', 'Recetteville', 'ZZ', 'A_QUALIFIER');
+  UPDATE public.prospects_etablissements SET categorie_lib = v_categorie_ehpad WHERE finess LIKE 'Z%' AND type_jolene = 'EHPAD' AND categorie_lib IS NULL;
 
   -- Relances CRM : deux contacts ouverts par l'agent, échus, l'un MSSanté.
   INSERT INTO public.sales_contacts (type, nom, email, finess, departement, type_etab, statut,
@@ -618,6 +625,7 @@ BEGIN
   VALUES
     ('ZZGROW051', 'EHPAD Recette Apicrypt', 'EHPAD', 'direction@interop-mssante.apicrypt.org', 'Recetteville', 'ZZ', 'A_QUALIFIER'),
     ('ZZGROW052', 'EHPAD Recette Faux ami Apicrypt', 'EHPAD', 'contact@pasapicrypt.org', 'Recetteville', 'ZZ', 'A_QUALIFIER');
+  UPDATE public.prospects_etablissements SET categorie_lib = v_categorie_ehpad WHERE finess LIKE 'Z%' AND type_jolene = 'EHPAD' AND categorie_lib IS NULL;
   v_res := private.fn_growth_agent_prospection();
   IF EXISTS (SELECT 1 FROM public.growth_brouillons WHERE cible_id = 'ZZGROW051') THEN
     RAISE EXCEPTION 'Apicrypt : une adresse interop-mssante.apicrypt.org a été retenue par l''agent — %', v_res;
@@ -1208,6 +1216,7 @@ BEGIN
     ('ZXPUB006', 'Hôpital Public Six sans adresse', 'HOPITAL', NULL, '01 00 00 20 06', 'Publicville', 'ZX', NULL),
     ('ZXPUB007', 'EHPAD Public Sept adresse saisie', 'EHPAD', 'accueil@ehpad-public-sept.test', NULL, 'Publicville', 'ZX',
      jsonb_build_object('email', 'accueil@ehpad-public-sept.test', 'source_code', 'SAISIE_MANUELLE', 'releve_le', '2026-11-24'));
+  UPDATE public.prospects_etablissements SET categorie_lib = v_categorie_ehpad WHERE finess LIKE 'Z%' AND type_jolene = 'EHPAD' AND categorie_lib IS NULL;
 
   v_cibles := private.fn_growth_cibles_prospection();
   IF (v_cibles->>'etablissements_cibles')::integer IS DISTINCT FROM 7
@@ -1435,6 +1444,7 @@ BEGIN
   VALUES
     ('ZWROT001', 'EHPAD Recette Alpha', 'EHPAD', 'contact@ehpad-recette-alpha.test', 'Recetteville', 'ZW', 'A_QUALIFIER'),
     ('ZWROT002', 'EHPAD Recette Beta', 'EHPAD', 'contact@ehpad-recette-beta.test', 'Recetteville', 'ZW', 'A_QUALIFIER');
+  UPDATE public.prospects_etablissements SET categorie_lib = v_categorie_ehpad WHERE finess LIKE 'Z%' AND type_jolene = 'EHPAD' AND categorie_lib IS NULL;
   INSERT INTO public.growth_brouillons (agent, canal, cible_type, cible_id, destinataire_email, departement,
     sequence_etape, corps, statut, idempotence_key, cree_le, maj_le, expire_le)
   VALUES ('PROSPECTION_ETABLISSEMENT', 'EMAIL', 'PROSPECT_ETABLISSEMENT', 'ZWROT001', 'contact@ehpad-recette-alpha.test', 'ZW',
@@ -1487,6 +1497,40 @@ BEGIN
              WHERE cible_id IN ('ZWROT001', 'ZWROT002') AND statut <> 'BROUILLON' AND idempotence_key NOT LIKE 'recette-rotation:%')
      OR (SELECT valeur FROM public.growth_config WHERE cle = 'automatisations_marketing_actives') = 'true' THEN
     RAISE EXCEPTION 'Zones et textes : un brouillon a été validé ou envoyé sans décision, ou les automatisations sont actives';
+  END IF;
+
+  -- 14. Ciblage (20261224090000) : marché fictif ZV. Structures classées EHPAD d'une autre
+  -- catégorie, ou sans catégorie : aucun brouillon, comptées ; l'EHPAD reçoit le texte EHPAD.
+  UPDATE public.growth_config SET valeur = 'ZV' WHERE cle = 'agents_departements_cibles';
+  INSERT INTO public.prospects_etablissements (finess, nom, type_jolene, categorie_lib, email, ville, departement, statut_sourcing)
+  VALUES
+    ('ZVCAT001', 'Accueil de jour Recette', 'EHPAD', 'Centre de Jour pour Personnes Agées', 'contact@zvcat001-recette.test', 'Recetteville', 'ZV', 'A_QUALIFIER'),
+    ('ZVCAT002', 'Recette Résidence', 'EHPAD', 'Résidences autonomie', 'contact@zvcat002-recette.test', 'Recetteville', 'ZV', 'A_QUALIFIER'),
+    ('ZVCAT003', 'Recette Sans catégorie', 'EHPAD', NULL, 'contact@zvcat003-recette.test', 'Recetteville', 'ZV', 'A_QUALIFIER'),
+    -- Même score : le premier par le nom (004) a la plus grande empreinte md5 du FINESS.
+    ('ZVCAT004', 'EHPAD Recette A premier par le nom', 'EHPAD', v_categorie_ehpad, 'contact@zvcat004-recette.test', 'Recetteville', 'ZV', 'A_QUALIFIER'),
+    ('ZVCAT005', 'EHPAD Recette Z dernier par le nom', 'EHPAD', v_categorie_ehpad, 'contact@zvcat005-recette.test', 'Recetteville', 'ZV', 'A_QUALIFIER');
+  IF md5('ZVCAT005') >= md5('ZVCAT004') THEN
+    RAISE EXCEPTION 'Ciblage : fixture de départage invalide';
+  END IF;
+  -- Une seule place : elle va à la plus petite empreinte (005), pas au premier par le nom.
+  SELECT count(*) INTO v_n FROM public.growth_brouillons WHERE agent = 'PROSPECTION_ETABLISSEMENT' AND statut = 'BROUILLON';
+  UPDATE public.growth_config SET valeur = (v_n + 1)::text WHERE cle = 'agents_prospection_file_max';
+  v_res := private.fn_growth_agent_prospection();
+  IF (v_res->>'premiers_contacts')::integer IS DISTINCT FROM 1
+     OR (v_res->>'exclus_categorie_sans_texte')::integer IS DISTINCT FROM 3
+     OR NOT EXISTS (SELECT 1 FROM public.growth_brouillons WHERE cible_id = 'ZVCAT005' AND statut = 'BROUILLON')
+     OR EXISTS (SELECT 1 FROM public.growth_brouillons WHERE cible_id = 'ZVCAT004') THEN
+    RAISE EXCEPTION 'Ciblage : départage à score égal par empreinte du FINESS attendu — %', v_res;
+  END IF;
+  UPDATE public.growth_config SET valeur = (v_n + 10)::text WHERE cle = 'agents_prospection_file_max';
+  v_res := private.fn_growth_agent_prospection();
+  IF EXISTS (SELECT 1 FROM public.growth_brouillons WHERE cible_id IN ('ZVCAT001', 'ZVCAT002', 'ZVCAT003'))
+     OR (v_res->>'exclus_categorie_sans_texte')::integer IS DISTINCT FROM 3
+     OR NOT EXISTS (SELECT 1 FROM public.growth_brouillons
+                    WHERE cible_id = 'ZVCAT004' AND statut = 'BROUILLON'
+                      AND position('Pour un EHPAD, cela permet de couvrir un arrêt' IN corps) > 0) THEN
+    RAISE EXCEPTION 'Ciblage : seule la catégorie FINESS des EHPAD reçoit le texte EHPAD — %', v_res;
   END IF;
 
 END;
