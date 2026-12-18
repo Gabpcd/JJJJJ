@@ -125,6 +125,8 @@ function brouillonsAdressesPubliques(): Brouillon[] {
   ];
 }
 const RESULTATS_APPEL = ['APPEL_REPONDU', 'SANS_REPONSE', 'INTERESSE', 'A_RAPPELER', 'PAS_INTERESSE', 'STOP'];
+// Erreur fictive d'un passage interrompu, telle que l'exécuteur la journalise.
+const ERREUR_PASSAGE = 'canceling statement due to statement timeout';
 
 const entonnoir = {
   periode: { debut: '2026-11-01T11:00:00Z', fin: '2026-11-08T11:00:00Z' }, genere_le: '2026-11-08T11:00:00Z', cohorte: 'REELLE',
@@ -136,7 +138,7 @@ const entonnoir = {
   sources_inscriptions_periode: {}, exclus_cohorte_test: { soignants_test: 1100, etablissements_test: 917 },
 };
 
-async function simulerAgents(page: Page, { appels = false, adresses = false }: { appels?: boolean; adresses?: boolean } = {}) {
+async function simulerAgents(page: Page, { appels = false, adresses = false, emailEnErreur = false }: { appels?: boolean; adresses?: boolean; emailEnErreur?: boolean } = {}) {
   const { etat } = await simulerEtablissement(page);
   etat.overrides.set('fn_get_my_role', { role: 'ADMIN_PLATEFORME' });
   etat.overrides.set('fn_admin_mes_acces', { acces_total: true, groupes: [] });
@@ -148,6 +150,8 @@ async function simulerAgents(page: Page, { appels = false, adresses = false }: {
     { id: 11, agent: 'APPEL_ETABLISSEMENT', declencheur: 'CRON', debut_le: '2026-11-24T05:50:01Z', brouillons_crees: 5, erreur: null, details: { brouillons_crees: 5, fiches_appel: 5, places_de_la_semaine: 30, places_non_pourvues: 25, quota_semaine: 30, fiches_de_la_semaine: 5, file_max: 60, fiches_en_file: 5, candidats_examines: 8, exclus_stop: 2, numeros_deja_en_file: 1, exclus_categorie_sans_texte: 4 } },
     { id: 10, agent: 'PROSPECTION_ETABLISSEMENT', declencheur: 'CRON', debut_le: '2026-11-24T05:50:00Z', brouillons_crees: 0, erreur: null, details: { premiers_contacts: 0, places_du_jour: 20, places_non_pourvues: 20, cibles } },
   ] : adresses ? [
+    // Passage du lendemain interrompu (emailEnErreur) : journalisé comme le fait l'exécuteur, erreur dite et détails vides.
+    ...(emailEnErreur ? [{ id: 22, agent: 'PROSPECTION_ETABLISSEMENT', declencheur: 'CRON', debut_le: '2026-11-26T05:50:00Z', brouillons_crees: 0, erreur: ERREUR_PASSAGE, details: {} }] : []),
     // Premier passage après l'import : vingt premiers contacts préparés, toutes les places du jour pourvues.
     { id: 21, agent: 'PROSPECTION_ETABLISSEMENT', declencheur: 'CRON', debut_le: '2026-11-25T05:50:00Z', brouillons_crees: 20, erreur: null, details: { premiers_contacts: 20, relances: 0, places_du_jour: 20, places_non_pourvues: 0, exclus_stop: 0, exclus_sans_mention: 2, exclus_categorie_sans_texte: 3, cibles: ciblesAvecAnnuaire } },
   ] : [];
@@ -632,6 +636,37 @@ test('admin — adresses publiques : origine de l’adresse sur le brouillon, d�
 
   // Une seule décision, aucune écriture hors du décideur, aucune requête externe.
   expect(sim.decisions.map((d) => d.p_action)).toEqual(['VALIDER']);
+  expect(sim.lancements()).toBe(0);
+  expect(sim.etat.ecritures).toEqual([]);
+  expect(sim.etat.inconnues).toEqual([]);
+  expect(sim.etat.erreurs).toEqual([]);
+});
+
+test('admin — agent email, dernier passage en erreur : le compteur des cibles écartées vient du dernier passage réussi, reprise', async ({ page }, info) => {
+  const sim = await simulerAgents(page, { adresses: true, emailEnErreur: true });
+  await page.goto('/admin/fondateur/agents?vue=agents');
+  if (info.project.name === 'iphone') expect(page.viewportSize()).toEqual({ width: 390, height: 844 });
+  if (info.project.name === 'ordinateur') expect(page.viewportSize()).toEqual({ width: 1440, height: 900 });
+  const sansDebordement = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  const verifier = async () => {
+    await expect(page.getByRole('heading', { name: 'Agents de croissance', exact: true })).toBeVisible();
+    await expect(page.getByRole('tab', { name: 'Agents' })).toHaveAttribute('aria-selected', 'true');
+    // Le dernier passage de l'agent email (26/11) est en erreur : la carte le dit.
+    await expect(page.getByText('Dernier passage : 26/11/2026 06:50 (automatique) · 0 brouillon(s)', { exact: true })).toBeVisible();
+    await expect(page.getByText(ERREUR_PASSAGE, { exact: true })).toBeVisible();
+    // Ses compteurs restent ceux du dernier passage réussi (25/11), dont les trois cibles écartées.
+    await expect(page.getByTestId('ecartes-hors-cible-PROSPECTION_ETABLISSEMENT')).toHaveText('Écartés : catégorie hors cible (3)');
+    await expect(page.locator('[data-testid^="ecartes-hors-cible-"]')).toHaveCount(1);
+    await expect(page.getByTestId('adresses-sans-mention')).toHaveText(/^Au dernier passage, 2 adresses laissées sans brouillon/);
+    await sansDebordement();
+  };
+  await verifier();
+  await preuve(page, 'agents-email-erreur-compteur', info);
+  // Reprise après rechargement : même carte, même compteur.
+  await stabiliserLectures(page); await page.reload();
+  await verifier();
+
+  expect(sim.decisions).toEqual([]);
   expect(sim.lancements()).toBe(0);
   expect(sim.etat.ecritures).toEqual([]);
   expect(sim.etat.inconnues).toEqual([]);

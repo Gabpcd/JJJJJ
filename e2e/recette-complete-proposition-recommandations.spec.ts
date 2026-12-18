@@ -1,4 +1,4 @@
-import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { expect, test, type Locator, type Page, type Request, type TestInfo } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { creerMissionSimulee, ids, now } from './helpers/recette-complete-mission';
 
@@ -320,6 +320,112 @@ for (const cas of [
 
     expect(serveur.appels).toEqual([]);
     expect(serveur.interdits).toEqual([]);
+    expect(state.unknown).toEqual([]); expect(state.external).toEqual([]); expect(state.errors).toEqual([]);
+  });
+}
+
+// Mission en ABSENCE : le bloc « remplaçant d'urgence » (#bloc-remplacant) porte la même commande « Proposer », sous
+// la même règle : sa permission est lue pour l'établissement de la mission. La simulation sert la mission en ABSENCE
+// à toutes ses lectures (la ligne principale et les champs de TVA, que la page fusionne) ; le pool d'urgence est
+// servi ici (soignants fictifs).
+const POOL_URGENCE = [
+  { soignant_id: '72000000-0000-4000-8000-0000000000b1', id: '72000000-0000-4000-8000-0000000000b1', prenom: 'Flore',
+    nom: 'Astreinte', profession: 'MEDECIN', score_fiabilite: 91, distance_km: 3.2 },
+  { soignant_id: '72000000-0000-4000-8000-0000000000b2', id: '72000000-0000-4000-8000-0000000000b2', prenom: 'Gaël',
+    nom: 'Renfort', profession: 'MEDECIN', score_fiabilite: 84, distance_km: 7.5 },
+];
+/**
+ * Lectures de l'API et modules locaux en cours. Un rechargement pendant une lecture la coupe, et WebKit le signale
+ * en erreur (« … due to access control checks. ») : `repos()` attend qu'aucune ne soit en cours depuis une demi-seconde.
+ * L'erreur n'est pas filtrée : si elle survient, la recette échoue.
+ */
+function suiviLectures(page: Page) {
+  const enCours = new Set<Request>(); let dernierMouvement = Date.now();
+  const suivie = (r: Request) => {
+    const url = new URL(r.url());
+    return /\/(auth|rest|functions|storage)\/v1\//.test(url.pathname)
+      || (['script', 'stylesheet'].includes(r.resourceType()) && ['127.0.0.1', 'localhost'].includes(url.hostname));
+  };
+  const fin = (r: Request) => { if (enCours.delete(r)) dernierMouvement = Date.now(); };
+  page.on('request', r => {
+    if (r.isNavigationRequest() && r.resourceType() === 'document') dernierMouvement = Date.now();
+    if (suivie(r)) { enCours.add(r); dernierMouvement = Date.now(); }
+  });
+  page.on('requestfinished', fin); page.on('requestfailed', fin);
+  return { repos: () => expect.poll(() => enCours.size === 0 && Date.now() - dernierMouvement >= 500,
+    { message: 'lectures terminées', timeout: 20_000 }).toBe(true) };
+}
+
+for (const cas of [
+  { nom: 'permission sur l’établissement courant seulement', cle: 'courant-seul', courant: true, mission: false },
+  { nom: 'permission sur l’établissement de la mission seulement', cle: 'mission-seule', courant: false, mission: true },
+]) {
+  test(`ÉTABLISSEMENT — remplaçant d’urgence, plusieurs établissements, ${cas.nom} : la commande suit l’établissement de la mission, reprise`, async ({ context, page }, info) => {
+    const simulation = creerMissionSimulee(); const { state } = simulation;
+    // Soignant assigné qui ne s'est pas présenté, contrat signé des deux parties.
+    Object.assign(state.mission, { statut: 'ABSENCE', soignant_assigne_id: ids.soignant, type_contrat_applique: 'LIBERAL' });
+    Object.assign(state.contrat, { statut: 'SIGNE_COMPLET', signature_soignant: true, signature_etablissement: true });
+    state.contratCree = true;
+    const { serveur, brancher } = serveurPropositions();
+    await simulation.installer(context, 'ADMIN_ETABLISSEMENT');
+    await page.clock.setFixedTime(new Date(now));
+    await brancher(page);
+    const lectures = suiviLectures(page);
+    const erreursConsole: string[] = [];
+    page.on('console', message => { if (message.type() === 'error') erreursConsole.push(message.text()); });
+    const demandes: Array<string | null> = [];
+    await page.route('**/rest/v1/rpc/fn_mes_permissions_etab', route => {
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      const demande = (route.request().postDataJSON() as { p_etablissement_id?: string | null }).p_etablissement_id ?? null;
+      demandes.push(demande);
+      const candidatures = demande === ids.etablissement ? cas.mission : cas.courant;
+      return route.fulfill({ json: { success: true, role: candidatures ? 'RH' : 'LECTURE_SEULE', etablissement_id: demande,
+        permissions: { lecture: true, missions: false, candidatures, contrats: false, pointage: false } }, headers: cors });
+    });
+    let recherches = 0;
+    await page.route('**/rest/v1/rpc/fn_soignants_urgence', route => {
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      expect(route.request().postDataJSON()).toEqual({ p_mission_id: ids.mission });
+      recherches += 1;
+      return route.fulfill({ json: POOL_URGENCE, headers: cors });
+    });
+    const bloc = page.locator('#bloc-remplacant');
+    const commandes = () => bloc.getByRole('button', { name: 'Proposer', exact: true });
+    const verifier = async () => {
+      await expect(bloc.getByRole('button', { name: /Rechercher un remplaçant d'urgence/ })).toBeVisible();
+      // Lectures du montage terminées : celles qui suivent la recherche sont celles des commandes du bloc.
+      await lectures.repos();
+      const avant = demandes.length;
+      await appuyer(bloc.getByRole('button', { name: /Rechercher un remplaçant d'urgence/ }), info);
+      await expect(bloc.getByRole('heading', { name: /Soignants du pool urgence/ })).toBeVisible();
+      for (const s of POOL_URGENCE) await expect(bloc.getByText(`${s.prenom} ${s.nom}`)).toBeVisible();
+      await expect.poll(() => demandes.length - avant, { message: 'une lecture de permission par commande du bloc' })
+        .toBeGreaterThanOrEqual(POOL_URGENCE.length);
+      await lectures.repos();
+      expect([...new Set(demandes.slice(avant))], 'permission du bloc lue pour l’établissement de la mission, et pour lui seul')
+        .toEqual([ids.etablissement]);
+      await expect(commandes()).toHaveCount(cas.mission ? POOL_URGENCE.length : 0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
+        'aucun débordement horizontal').toBe(true);
+    };
+
+    await page.goto(`/etablissement/missions/${ids.mission}`);
+    await expect(bloc.getByRole('button', { name: /Rechercher un remplaçant d'urgence/ })).toBeVisible();
+    await preuve(bloc, `remplacant-urgence-plusieurs-etablissements-${cas.cle}-avant-recherche`, info);
+    await verifier();
+    await preuve(bloc, `remplacant-urgence-plusieurs-etablissements-${cas.cle}`, info);
+
+    // Reprise après rechargement : la recherche est à relancer, même état ensuite.
+    await lectures.repos();
+    await page.reload();
+    await verifier();
+    await preuve(bloc, `remplacant-urgence-plusieurs-etablissements-${cas.cle}-reprise`, info);
+    await lectures.repos();
+
+    expect(recherches).toBe(2);
+    expect(serveur.appels).toEqual([]);
+    expect(serveur.interdits).toEqual([]);
+    expect(erreursConsole, 'aucune erreur de console').toEqual([]);
     expect(state.unknown).toEqual([]); expect(state.external).toEqual([]); expect(state.errors).toEqual([]);
   });
 }
