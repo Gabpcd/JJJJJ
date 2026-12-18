@@ -26,7 +26,7 @@ const BANC = 'tests/postgres/candidatures-decisions-serveur.pg17.mjs';
 const EMPREINTES = Object.freeze({
   fn_protect_candidature_statut: ['d47217ee145d5fc132b3beb6532f7659', '64546018e75e1b6ae64c65454a5b1b11'],
   fn_traiter_candidature: ['0d03cbf0615cc9953013cff666b4b107', '967d62cc360f8a4288c8242b89f8fb1b'],
-  fn_etab_valider_acceptation_urgence: ['4be35cf65450a3eec4dc75276c226590', '917a6ccc56f0e3eea09576720190af55'],
+  fn_etab_valider_acceptation_urgence: ['4be35cf65450a3eec4dc75276c226590', '08869826ff23f910d2da1ef0b599e5a6'],
 });
 /** Liste fermée des fonctions qui modifient les candidatures (préflight). */
 const ECRIVAINS = ['private.fn_retirer_missions_revue_store', 'public.fn_annuler_candidature_soignant',
@@ -132,9 +132,26 @@ test('fonctions serveur : contexte de transition posé puis retiré autour des s
       AND id <> p_candidature_id
       AND statut IN ('EN_ATTENTE','EN_ATTENTE_VALIDATION_ETAB','PROPOSEE');
 `;
+  // Validation ou refus : même habilitation que fn_traiter_candidature (au lieu de l'établissement courant du compte).
+  const habilitation = `  -- Même habilitation que fn_traiter_candidature : permission candidatures sur l'établissement de la mission
+  -- (administration comprise).
+  IF public.fn_a_permission_etablissement('candidatures', v_cand.etablissement_id) IS NOT TRUE THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Non autorisé');
+  END IF;
+`;
+  const etablissementDepart = `  IF NOT est_admin() AND v_cand.etablissement_id <> v_etab_id THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Cette candidature n''appartient pas à votre étab');
+  END IF;
+`;
+  assert.equal(valider.split(habilitation).length - 1, 1);
+  assert.equal(contexteDepart.split(etablissementDepart).length - 1, 1);
+  assert.ok(valider.indexOf(habilitation) < valider.indexOf("IF v_cand.statut <> 'EN_ATTENTE_VALIDATION_ETAB' THEN"), 'habilitation avant toute décision');
+  // Même réponse de refus que fn_traiter_candidature.
+  assert.match(apres.fn_traiter_candidature, /fn_a_permission_etablissement\(\n\s+'candidatures',\n\s+v_mission\.etablissement_id\n\s+\) IS NOT TRUE THEN\n\s+RETURN pg_catalog\.jsonb_build_object\('error', 'Non autorisé'\);/);
   assert.equal(valider.split(lignesDuContexte).length - 1, 1);
   assert.equal(contexteDepart.split(predicatDepart).length - 1, 1);
-  assert.equal(sansContexte(valider.replace(lignesDuContexte, predicatDepart), /(?!)/), sansContexte(contexteDepart, /(?!)/),
+  assert.equal(sansContexte(valider.replace(lignesDuContexte, () => predicatDepart).replace(habilitation, () => etablissementDepart), /(?!)/),
+    sansContexte(contexteDepart, /(?!)/),
     'fn_etab_valider_acceptation_urgence : rien d\'autre ne change');
   for (const nom of Object.keys(apres)) assert.doesNotMatch(apres[nom], /set_config\('app\.|session_replication_role/, nom);
 });
@@ -174,6 +191,57 @@ test('clients : aucune modification directe d\'une candidature (web, iOS hors te
     }
   }
   assert.deepEqual(trouvees, [], 'modification directe d\'une candidature par un client');
+});
+
+/**
+ * Fonctions qui posent le contexte de transition sans l'habilitation candidatures, chacune avec son contrôle (liste
+ * fermée, même liste que la post-condition de la migration).
+ */
+const POSEURS_HORS_ETABLISSEMENT = Object.freeze({
+  // Le soignant répond à sa propre proposition.
+  'public.fn_repondre_proposition': /soignant_id\s+IS\s+DISTINCT\s+FROM\s+auth\.uid\(\)/,
+  // Tâche système : schéma private, non exposé aux comptes.
+  'private.fn_retirer_missions_revue_store': null,
+});
+/** Dernière définition de chaque fonction dans les migrations du dépôt, rejouées dans l'ordre. */
+function dernieresDefinitions() {
+  const defs = new Map();
+  const fichiers = readdirSync(join(RACINE, 'supabase/migrations')).filter(f => /^\d{14}_.*\.sql$/.test(f)).sort();
+  for (const f of fichiers) {
+    const sql = lire(`supabase/migrations/${f}`);
+    const re = /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+"?(\w+)"?\."?(\w+)"?\s*\([\s\S]*?\bAS\s+(\$\w*\$)([\s\S]*?)\3/gi;
+    for (const m of sql.matchAll(re)) defs.set(`${m[1]}.${m[2]}`, { corps: m[4], fichier: f });
+  }
+  return defs;
+}
+
+test('principe : une fonction qui pose le contexte de transition côté établissement contrôle l\'habilitation candidatures avant de le poser', () => {
+  const contexte = /INSERT\s+INTO\s+private\.candidature_transition_context/i;
+  const habilitation = /fn_a_permission_etablissement\(\s*'candidatures'/;
+  const poseurs = [...dernieresDefinitions()].filter(([, d]) => contexte.test(d.corps));
+  const noms = poseurs.map(([n]) => n).sort();
+  // Les fonctions de la liste fermée existent et posent bien le contexte (liste tenue à jour).
+  for (const nom of Object.keys(POSEURS_HORS_ETABLISSEMENT)) assert.ok(noms.includes(nom), `${nom} : absente ou sans contexte`);
+  for (const nom of ['public.fn_traiter_candidature', 'public.fn_etab_valider_acceptation_urgence', 'public.fn_proposer_mission_soignant']) {
+    assert.ok(noms.includes(nom), `${nom} attendue parmi les fonctions qui posent le contexte`);
+  }
+  for (const [nom, { corps: c, fichier }] of poseurs) {
+    const posContexte = c.search(contexte);
+    if (Object.hasOwn(POSEURS_HORS_ETABLISSEMENT, nom)) {
+      const controle = POSEURS_HORS_ETABLISSEMENT[nom];
+      if (controle === null) assert.match(nom, /^private\./, `${nom} : tâche système attendue dans le schéma private`);
+      else {
+        const pos = c.search(controle);
+        assert.ok(pos >= 0 && pos < posContexte, `${nom} (${fichier}) : contrôle du soignant appelant avant le contexte`);
+      }
+      continue;
+    }
+    const pos = c.search(habilitation);
+    assert.ok(pos >= 0 && pos < posContexte, `${nom} (${fichier}) : habilitation candidatures avant le contexte de transition`);
+  }
+  // Même liste fermée dans la post-condition de la migration.
+  for (const nom of Object.keys(POSEURS_HORS_ETABLISSEMENT)) assert.ok(migration.includes(`'${nom}'`), `post-condition : ${nom}`);
+  assert.match(migration, /pose le contexte de transition sans contrôler l''habilitation candidatures/);
 });
 
 test('câblage : test statique et banc lancés par validate-pr', () => {

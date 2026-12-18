@@ -27,9 +27,20 @@
 //   5 ter. décision par un administrateur de groupe : admise s'il est membre ADMIN_GROUPE de l'équipe de
 //      l'établissement de la mission ; refusée pour l'administrateur d'un autre groupe, l'administrateur du groupe sans
 //      ligne d'équipe dans l'établissement et le membre en lecture seule ;
+//   5 quater. validation ou refus d'une acceptation urgente : admis pour le membre RH, le propriétaire, le membre
+//      ADMIN_GROUPE de l'équipe et l'administration ; refusé (« Non autorisé », rien n'est écrit) pour les membres
+//      LECTURE_SEULE et POINTAGE_ONLY et le membre d'un autre établissement ;
 //   6. contre-épreuves : sans le contexte de transition, l'acceptation et le refus d'une candidature et la validation
 //      d'une acceptation urgente sont refusés ; refus des autres candidatures relu par le prédicat de la mission : la
-//      validation échoue pendant la course ; avec le déclencheur de départ, les écritures directes passent de nouveau ;
+//      validation échoue pendant la course ; contrôle de départ à la place de l'habilitation : la décision d'un
+//      membre non habilité n'est plus refusée par la fonction ; avec le déclencheur de départ, les écritures directes passent de nouveau ;
+//   5 quinquies. proposition d'une mission (première, après refus, après expiration, sur une proposition de plus de
+//      2 h), rejouée avant et après la migration : admise pour le propriétaire, le membre RH, le membre ADMIN_GROUPE de
+//      l'équipe et l'administration ; « Non autorisé », rien écrit ni expiré, pour les membres LECTURE_SEULE et
+//      POINTAGE_ONLY et le membre d'un autre établissement ; contre-épreuve au contrôle d'appartenance ;
+//   6 bis. post-condition : une fonction exécutable par un compte qui pose le contexte de transition sans contrôler
+//      l'habilitation candidatures avant (fonction ajoutée, fn_proposer_mission_soignant au contrôle d'appartenance),
+//      ou fn_repondre_proposition sans contrôle du soignant appelant : la migration s'arrête ;
 //   7. retour arrière (db/candidatures-decisions-serveur/avant/) ; aucun résidu.
 //
 // Non prouvé ici : le schéma réel (production), relu après déploiement.
@@ -65,15 +76,17 @@ const ETAB2 = U(2);     // établissement d'un autre groupe
 const GROUPE = U(7);    // administrateur du groupe de l'établissement, membre ADMIN_GROUPE de l'établissement
 const GROUPE_AUTRE = U(8);   // administrateur d'un autre groupe, membre ADMIN_GROUPE de l'établissement de ce groupe
 const GROUPE_SANS = U(10);   // administrateur du groupe de l'établissement, sans ligne d'équipe dans l'établissement
+const POINTAGE = U(23);  // membre d'équipe POINTAGE_ONLY
 const S3 = U(22);       // soignant dont la candidature arrive pendant une validation
 const G1 = U(20);       // groupe de l'établissement
 const G2 = U(21);       // autre groupe
-const M = n => U(n);    // 11 à 19 et 24 : missions ouvertes de l'établissement
+const M = n => U(n);    // 11 à 19, 24 et 30 à 36 : missions ouvertes de l'établissement
 // Candidatures : 50 proposition récente (S1, M11) ; 51 et 52 propositions récentes (S1, S2, M12) ; 53 proposition
 // récente (S2, M13) ; 54 proposition de plus de 2 h (S1, M14) ; 55 proposition de plus de 2 h (S2, M15) ;
 // 56 acceptation urgente à valider (S1, M16) et 57 proposition (S2, M16) ; 58 acceptation urgente à valider (S2, M18) ;
 // 60 et 61 candidatures en attente (S1, S2, M17) ; 62 candidature en attente (S2, M19) ; 63 et 64 candidatures en
-// attente (S1, S2, M24) ; 65 : candidature de S3 créée pendant une validation (scénario de course).
+// attente (S1, S2, M24) ; 65 : candidature de S3 créée pendant une validation (scénario de course) ; 80 à 86 :
+// acceptations urgentes à valider (M30 à M36).
 const C = n => U(n);
 
 async function moteur() {
@@ -99,7 +112,7 @@ SELECT 'SAGE_FEMME', ARRAY['SALARIE','LIBERAL'] WHERE NOT EXISTS (SELECT 1 FROM 
 INSERT INTO auth.users (id, instance_id, email, role, aud, raw_app_meta_data, email_confirmed_at) VALUES
  ${[[ETAB, 'ADMIN_ETABLISSEMENT'], [S1, 'SOIGNANT'], [S2, 'SOIGNANT'], [RH, 'ADMIN_ETABLISSEMENT'],
     [LECTURE, 'ADMIN_ETABLISSEMENT'], [ADMIN, 'ADMIN_PLATEFORME'], [ETAB2, 'ADMIN_ETABLISSEMENT'], [GROUPE, 'ADMIN_GROUPE'],
-    [GROUPE_AUTRE, 'ADMIN_GROUPE'], [GROUPE_SANS, 'ADMIN_GROUPE'], [S3, 'SOIGNANT']].map(([i, r]) => compteAuth(i, r)).join(',\n ')};
+    [GROUPE_AUTRE, 'ADMIN_GROUPE'], [GROUPE_SANS, 'ADMIN_GROUPE'], [S3, 'SOIGNANT'], [POINTAGE, 'ADMIN_ETABLISSEMENT']].map(([i, r]) => compteAuth(i, r)).join(',\n ')};
 INSERT INTO public.equipe_admin (user_id, nom, prenom, email, actif, acces_groupes)
 VALUES ('${ADMIN}', 'Banc', 'Admin', 'banc-cd-09@example.invalid', true, ARRAY['Dashboard', 'Utilisateurs', 'Missions',
   'Litiges & contrats', 'Finances', 'Messagerie', 'Conformité & Technique', 'Fondateur']::text[]);
@@ -117,7 +130,8 @@ UPDATE public.etablissements SET groupe_sante_id = '${G2}' WHERE id = '${ETAB2}'
 SET LOCAL session_replication_role = origin;
 INSERT INTO public.membres_etablissement (etablissement_id, user_id, role, actif) VALUES
  ('${ETAB}', '${RH}', 'RH', true), ('${ETAB}', '${LECTURE}', 'LECTURE_SEULE', true),
- ('${ETAB}', '${GROUPE}', 'ADMIN_GROUPE', true), ('${ETAB2}', '${GROUPE_AUTRE}', 'ADMIN_GROUPE', true);
+ ('${ETAB}', '${GROUPE}', 'ADMIN_GROUPE', true), ('${ETAB2}', '${GROUPE_AUTRE}', 'ADMIN_GROUPE', true),
+ ('${ETAB}', '${POINTAGE}', 'POINTAGE_ONLY', true);
 INSERT INTO public.admins_groupe_sante (groupe_id, utilisateur_id, role) VALUES
  ('${G1}', '${GROUPE}', 'ADMINISTRATEUR'), ('${G2}', '${GROUPE_AUTRE}', 'ADMINISTRATEUR'), ('${G1}', '${GROUPE_SANS}', 'ADMINISTRATEUR');
 INSERT INTO public.soignants (id, email, prenom, nom, profession, type_exercice, est_compte_test, date_naissance) VALUES
@@ -138,7 +152,8 @@ BEGIN
   END LOOP;
 END $docs$;
 INSERT INTO public.missions (id, etablissement_id, intitule, profession_requise, debut_le, fin_le, duree_heures, taux_horaire_base, statut, type_contrat_recherche, est_urgente)
-VALUES ${[mission(11, 10), mission(12, 11), mission(13, 12), mission(14, 13), mission(15, 14), mission(16, 15), mission(17, 17), mission(18, 16), mission(19, 18), mission(24, 19)].join(',\n       ')};
+VALUES ${[mission(11, 10), mission(12, 11), mission(13, 12), mission(14, 13), mission(15, 14), mission(16, 15), mission(17, 17), mission(18, 16), mission(19, 18), mission(24, 19),
+    mission(30, 20), mission(31, 21), mission(32, 22), mission(33, 23), mission(34, 24), mission(35, 25), mission(36, 26)].join(',\n       ')};
 INSERT INTO public.candidatures (id, mission_id, soignant_id, statut, type_contrat_choisi, cree_le) VALUES
  ${[candidature(50, 11, S1, 'PROPOSEE', '10 minutes'), candidature(51, 12, S1, 'PROPOSEE', '10 minutes'),
     candidature(52, 12, S2, 'PROPOSEE', '10 minutes'), candidature(53, 13, S2, 'PROPOSEE', '10 minutes'),
@@ -147,7 +162,8 @@ INSERT INTO public.candidatures (id, mission_id, soignant_id, statut, type_contr
     candidature(58, 18, S2, 'EN_ATTENTE_VALIDATION_ETAB', '10 minutes'),
     candidature(60, 17, S1, 'EN_ATTENTE', '10 minutes'), candidature(61, 17, S2, 'EN_ATTENTE', '10 minutes'),
     candidature(62, 19, S2, 'EN_ATTENTE', '10 minutes'),
-    candidature(63, 24, S1, 'EN_ATTENTE', '10 minutes'), candidature(64, 24, S2, 'EN_ATTENTE', '10 minutes')].join(',\n ')};
+    candidature(63, 24, S1, 'EN_ATTENTE', '10 minutes'), candidature(64, 24, S2, 'EN_ATTENTE', '10 minutes'),
+    ...[80, 81, 82, 83, 84, 85, 86].map(n => candidature(n, n - 50, n % 2 ? S2 : S1, 'EN_ATTENTE_VALIDATION_ETAB', '10 minutes'))].join(',\n ')};
 SELECT set_config('jolene.admin_seed_override_reason', '', true);
 CREATE TEMP TABLE banc_etats (cle text, etat jsonb);
 GRANT ALL ON banc_etats TO authenticated;`;
@@ -199,7 +215,7 @@ const DIRECTES = [
 
 /** Chemins serveur qui décident d'une candidature ou d'une proposition. */
 const LIGNES = `(SELECT jsonb_object_agg(right(id::text, 2), statut || ':' || (traite_le IS NOT NULL) || ':' || COALESCE(motif_refus, '-'))
-   FROM public.candidatures WHERE id::text LIKE 'ed310000%')`;
+   FROM public.candidatures WHERE id::text LIKE 'ed310000%' AND right(id::text, 2)::int < 80)`;
 const SERVEUR = [
   sous(S1), appel('soignant_accepte', `public.fn_repondre_proposition('${C(51)}', true) - 'candidature_id' - 'mission_id' - 'contrat_id' - 'contrat_numero'`),
   sous(S2), appel('soignant_refuse', `public.fn_repondre_proposition('${C(53)}', false)`),
@@ -216,7 +232,7 @@ const SERVEUR = [
   sous(GROUPE), appel('administrateur_groupe_accepte', `public.fn_traiter_candidature('${C(63)}', 'ACCEPTEE') - 'contrat_id' - 'contrat_numero' - 'mission_id'`),
   lire('lignes', LIGNES),
   lire('missions', `(SELECT jsonb_object_agg(right(id::text, 2), statut || ':' || COALESCE(right(soignant_assigne_id::text, 2), '-'))
-     FROM public.missions WHERE id::text LIKE 'ed310000%')`),
+     FROM public.missions WHERE id::text LIKE 'ed310000%' AND right(id::text, 2)::int < 30)`),
   lire('contexte_residuel', `(SELECT count(*) FROM private.candidature_transition_context)`),
 ];
 
@@ -252,6 +268,86 @@ const COURSE_DEPART = { validation: { success: true, action: 'VALIDER' }, lignes
 /** Course, après : validation réussie, la candidature arrivée entre-temps reste en attente. */
 const COURSE_APRES = { ...COURSE_DEPART, lignes: { 58: 'ACCEPTEE:true', 65: 'EN_ATTENTE:false' } };
 
+/** Validation ou refus d'une acceptation urgente par chaque profil : habilitation de fn_traiter_candidature. */
+const valider = (n, action, motif) => `public.fn_etab_valider_acceptation_urgence('${C(n)}', '${action}'${motif ? `, '${motif}'` : ''}) - 'mission_id'`;
+const HABILITATIONS = [
+  sous(RH), appel('membre_rh_valide', valider(80, 'VALIDER')),
+  sous(ETAB), appel('proprietaire_refuse', valider(81, 'REFUSER', 'Banc')),
+  sous(GROUPE), appel('administrateur_groupe_valide', valider(82, 'VALIDER')),
+  sous(ADMIN), appel('administration_valide', valider(86, 'VALIDER')),
+  sous(LECTURE), appel('membre_lecture_valide', valider(83, 'VALIDER')),
+  sous(POINTAGE), appel('membre_pointage_refuse', valider(84, 'REFUSER', 'Banc')),
+  sous(GROUPE_AUTRE), appel('membre_autre_etablissement_valide', valider(85, 'VALIDER')),
+  lire('lignes', `(SELECT jsonb_object_agg(right(id::text, 2), statut) FROM public.candidatures
+     WHERE id IN (${[80, 81, 82, 83, 84, 85, 86].map(n => `'${C(n)}'`).join(', ')}))`),
+];
+const VALIDEE = { success: true, action: 'VALIDER' };
+const NON_AUTORISE = { success: false, error: 'Non autorisé' };
+/** Après : habilités admis (RH, propriétaire, ADMIN_GROUPE de l'équipe, administration) ; les autres refusés, rien écrit. */
+const HABILITATIONS_APRES = {
+  membre_rh_valide: VALIDEE, proprietaire_refuse: { success: true, action: 'REFUSER' }, administrateur_groupe_valide: VALIDEE,
+  administration_valide: VALIDEE, membre_lecture_valide: NON_AUTORISE, membre_pointage_refuse: NON_AUTORISE,
+  membre_autre_etablissement_valide: NON_AUTORISE,
+  lignes: { 80: 'ACCEPTEE', 81: 'REFUSEE', 82: 'ACCEPTEE', 83: 'EN_ATTENTE_VALIDATION_ETAB', 84: 'EN_ATTENTE_VALIDATION_ETAB',
+    85: 'EN_ATTENTE_VALIDATION_ETAB', 86: 'ACCEPTEE' },
+};
+/** État de départ : refus des écritures par le contrôle d'équipe des tables, sans réponse de la fonction. */
+const HABILITATIONS_DEPART = {
+  ...HABILITATIONS_APRES,
+  membre_lecture_valide: { refus: '42501', message: 'Permission etablissement missions requise' },
+  membre_pointage_refuse: { refus: '42501', message: 'Permission etablissement candidatures requise' },
+  membre_autre_etablissement_valide: { success: false, error: 'Cette candidature n\'appartient pas à votre étab' },
+};
+/** Contre-épreuve : corps de la migration sans le contrôle d'habilitation (contrôle d'établissement de départ). */
+const HABILITATIONS_SANS_CONTROLE = {
+  ...HABILITATIONS_DEPART, membre_pointage_refuse: { success: true, action: 'REFUSER' },
+  lignes: { ...HABILITATIONS_APRES.lignes, 84: 'REFUSEE' },
+};
+
+/**
+ * Proposition d'une mission par chaque profil, rejouée sur les migrations précédentes puis après celle-ci : première
+ * proposition (S1, mission A), nouvelle proposition après un refus (S2, mission A), après une expiration (S3, mission A)
+ * et sur une proposition de plus de 2 h (S2, mission B). Missions et candidatures posées dans la transaction du scénario.
+ */
+const P = n => `ed310000-0000-4000-8000-0000000001${String(n).padStart(2, '0')}`;
+const PROPOSANTS = [['proprietaire', ETAB, 10], ['rh', RH, 12], ['administrateur_groupe', GROUPE, 14], ['administration', ADMIN, 16],
+  ['lecture_seule', LECTURE, 18], ['pointage', POINTAGE, 20], ['autre_etablissement', GROUPE_AUTRE, 22]];
+const missionP = (n, jours) => `('${P(n)}', '${ETAB}', 'Banc CD P${n}', 'SAGE_FEMME', now() + interval '${jours} days', now() + interval '${jours} days' + interval '8 hours', 8, 30, 'OUVERTE', 'SALARIE', false)`;
+const PROPOSITIONS = [
+  SYSTEME,
+  `INSERT INTO public.missions (id, etablissement_id, intitule, profession_requise, debut_le, fin_le, duree_heures, taux_horaire_base, statut, type_contrat_recherche, est_urgente)
+   VALUES ${PROPOSANTS.flatMap(([, , n]) => [missionP(n, 30 + n), missionP(n + 1, 31 + n)]).join(',\n   ')};`,
+  `INSERT INTO public.candidatures (id, mission_id, soignant_id, statut, type_contrat_choisi, cree_le, traite_le) VALUES
+   ${PROPOSANTS.flatMap(([, , n]) => [`('${P(n + 40)}', '${P(n)}', '${S2}', 'REFUSEE', 'SALARIE', now() - interval '3 hours', now() - interval '2 hours')`,
+    `('${P(n + 60)}', '${P(n)}', '${S3}', 'EXPIREE', 'SALARIE', now() - interval '3 hours', now() - interval '1 hour')`,
+    `('${P(n + 41)}', '${P(n + 1)}', '${S2}', 'PROPOSEE', 'SALARIE', now() - interval '3 hours', NULL)`]).join(',\n   ')};`,
+  ...PROPOSANTS.flatMap(([cle, compte, n]) => [sous(compte),
+    appel(`${cle}_premiere`, `public.fn_proposer_mission_soignant('${P(n)}', '${S1}') - 'candidature_id'`),
+    appel(`${cle}_apres_refus`, `public.fn_proposer_mission_soignant('${P(n)}', '${S2}') - 'candidature_id'`),
+    appel(`${cle}_apres_expiration`, `public.fn_proposer_mission_soignant('${P(n)}', '${S3}') - 'candidature_id'`),
+    appel(`${cle}_proposition_ancienne`, `public.fn_proposer_mission_soignant('${P(n + 1)}', '${S2}') - 'candidature_id'`)]),
+  lire('lignes', `(SELECT jsonb_object_agg(right(mission_id::text, 2) || ':' || right(soignant_id::text, 2), statut)
+     FROM public.candidatures WHERE mission_id IN (${PROPOSANTS.flatMap(([, , n]) => [`'${P(n)}'`, `'${P(n + 1)}'`]).join(', ')}))`),
+  lire('contexte_residuel', `(SELECT count(*) FROM private.candidature_transition_context)`),
+];
+const PROPOSEE = { choix_persiste: 'SALARIE', profession_requise: 'SAGE_FEMME', reactivation: false, success: true };
+const REPROPOSEE = { ...PROPOSEE, reactivation: true };
+const PROPOSANTS_HABILITES = ['proprietaire', 'rh', 'administrateur_groupe', 'administration'];
+/** Habilités admis dans les quatre situations ; les autres reçoivent « Non autorisé », rien n'est écrit ni expiré. */
+const PROPOSITIONS_ATTENDU = {
+  ...Object.fromEntries(PROPOSANTS.flatMap(([c]) => {
+    const h = PROPOSANTS_HABILITES.includes(c);
+    return [[`${c}_premiere`, h ? PROPOSEE : { error: 'Non autorisé' }], ...['apres_refus', 'apres_expiration', 'proposition_ancienne']
+      .map(x => [`${c}_${x}`, h ? REPROPOSEE : { error: 'Non autorisé' }])];
+  })),
+  lignes: Object.fromEntries(PROPOSANTS.flatMap(([c, , n]) => {
+    const h = PROPOSANTS_HABILITES.includes(c);
+    return [...(h ? [[`${n}:03`, 'PROPOSEE']] : []), [`${n}:04`, h ? 'PROPOSEE' : 'REFUSEE'], [`${n}:22`, h ? 'PROPOSEE' : 'EXPIREE'],
+      [`${n + 1}:04`, 'PROPOSEE']];
+  })),
+  contexte_residuel: 0,
+};
+
 const ETAT = `SELECT jsonb_build_object(
   'proteger', (SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.fn_protect_candidature_statut()'::regprocedure),
   'traiter', (SELECT md5(prosrc) FROM pg_proc WHERE oid = 'public.fn_traiter_candidature(uuid,text,text)'::regprocedure),
@@ -273,7 +369,7 @@ const RESIDUS = `SELECT
   (SELECT count(*)::int FROM private.candidature_transition_context) AS contextes;`;
 
 const DEPART = { proteger: 'd47217ee145d5fc132b3beb6532f7659', traiter: '0d03cbf0615cc9953013cff666b4b107', valider: '4be35cf65450a3eec4dc75276c226590' };
-const APRES = { proteger: '64546018e75e1b6ae64c65454a5b1b11', traiter: '967d62cc360f8a4288c8242b89f8fb1b', valider: '917a6ccc56f0e3eea09576720190af55' };
+const APRES = { proteger: '64546018e75e1b6ae64c65454a5b1b11', traiter: '967d62cc360f8a4288c8242b89f8fb1b', valider: '08869826ff23f910d2da1ef0b599e5a6' };
 const inventaire = e => ({ 'fn_protect_candidature_statut()': e.proteger, 'fn_traiter_candidature(uuid,text,text)': e.traiter,
   'fn_etab_valider_acceptation_urgence(uuid,text,text)': e.valider });
 const ETAT_DEPART = { ...DEPART, definer: true, declencheur: 'O', inventaire: inventaire(DEPART),
@@ -352,6 +448,8 @@ test('candidatures côté établissement : état de départ, migration, modifica
     const serveurAvant = await etats(SERVEUR);
     assert.deepEqual(serveurAvant, SERVEUR_ATTENDU, 'chemins serveur : état de départ inattendu');
     assert.deepEqual(await etats(COURSE), COURSE_DEPART, 'course : état de départ inattendu');
+    assert.deepEqual(await etats(HABILITATIONS), HABILITATIONS_DEPART, 'habilitations : état de départ inattendu');
+    assert.deepEqual(await etats(PROPOSITIONS), PROPOSITIONS_ATTENDU, 'propositions : état de départ inattendu');
 
     // 2. Préflight : refus avant toute écriture.
     const fonction = (signature, corps) => `CREATE OR REPLACE FUNCTION ${signature} LANGUAGE plpgsql SECURITY DEFINER AS $banc$ ${corps} $banc$;`;
@@ -379,6 +477,33 @@ ${migration}`, /CANDIDATURES_DECISIONS_PREFLIGHT : contexte de transition modifi
     await refuse(`BEGIN;
 ALTER TABLE public.candidatures DISABLE TRIGGER trg_protect_candidature_statut;
 ${migration}`, /CANDIDATURES_DECISIONS_PREFLIGHT : déclencheur trg_protect_candidature_statut absent ou inactif/);
+    // Post-condition : une fonction exécutable par un compte qui pose le contexte de transition côté établissement
+    // contrôle elle-même l'habilitation candidatures avant de le poser.
+    await refuse(`BEGIN;
+${fonction('public.banc_cd_poseur(p uuid) RETURNS void', `BEGIN INSERT INTO private.candidature_transition_context
+  (operation_id, backend_pid, transaction_id, candidature_id, mission_id, allowed_status)
+  SELECT gen_random_uuid(), pg_backend_pid(), txid_current(), c.id, c.mission_id, 'REFUSEE' FROM public.candidatures c WHERE c.id = p; END`)}
+GRANT EXECUTE ON FUNCTION public.banc_cd_poseur(uuid) TO authenticated;
+${migration}`, /CANDIDATURES_DECISIONS_POSTCONDITION : public\.banc_cd_poseur pose le contexte de transition sans contrôler l'habilitation candidatures/);
+    const proposerPrecedent = readFileSync(join(RACINE, MIGRATIONS_PRECEDENTES[1]), 'utf8')
+      .match(/CREATE OR REPLACE FUNCTION public\.fn_proposer_mission_soignant\([\s\S]*?\$function\$;/)[0];
+    const habilitationProposer = `  IF public.fn_a_permission_etablissement('candidatures', v_mission.etablissement_id) IS NOT TRUE THEN
+    RETURN jsonb_build_object('error', 'Non autorisé');
+  END IF;
+`;
+    assert.equal(proposerPrecedent.split(habilitationProposer).length - 1, 1);
+    await refuse(`BEGIN;
+${proposerPrecedent.replace(habilitationProposer, () => `  IF NOT public.est_admin()
+     AND v_mission.etablissement_id IS DISTINCT FROM public.mon_etablissement_id() THEN
+    RETURN jsonb_build_object('error', 'Accès refusé');
+  END IF;
+`)}
+${migration}`, /CANDIDATURES_DECISIONS_POSTCONDITION : public\.fn_proposer_mission_soignant pose le contexte de transition sans contrôler l'habilitation candidatures/);
+    const repondre = (await executer(`SELECT pg_get_functiondef('public.fn_repondre_proposition(uuid,boolean)'::regprocedure) AS d`))[0].d;
+    assert.equal(repondre.split('IS DISTINCT FROM auth.uid()').length - 1, 1);
+    await refuse(`BEGIN;
+${repondre.replace('IS DISTINCT FROM auth.uid()', 'IS NULL')};
+${migration}`, /CANDIDATURES_DECISIONS_POSTCONDITION : public\.fn_repondre_proposition pose le contexte de transition sans contrôler le soignant appelant/);
     assert.deepEqual(await etat(), ETAT_DEPART, 'un refus du préflight a laissé une trace');
 
     // 3. La migration telle quelle, puis une seconde fois (rejeu sans effet).
@@ -395,6 +520,10 @@ ${migration}`, /CANDIDATURES_DECISIONS_PREFLIGHT : déclencheur trg_protect_cand
     assert.deepEqual(serveurApres, serveurAvant, 'un chemin serveur a changé de réponse');
     assert.equal(serveurApres.contexte_residuel, 0);
     assert.deepEqual(await etats(COURSE), COURSE_APRES, 'course : la validation doit réussir, la candidature arrivée garde son statut');
+    assert.deepEqual(await etats(HABILITATIONS), HABILITATIONS_APRES, 'habilitations : même habilitation que fn_traiter_candidature');
+    assert.deepEqual(await etats(PROPOSITIONS), PROPOSITIONS_ATTENDU, 'propositions : habilitation candidatures inchangée');
+    assert.equal((await executer(`SELECT md5(prosrc) AS m FROM pg_proc WHERE oid = 'public.fn_proposer_mission_soignant(uuid,uuid,text)'::regprocedure`))[0].m,
+      '002e87200c9e0dc0c389b53a7c4509af', 'fn_proposer_mission_soignant : corps de la migration 20261220100000');
 
     // 6. Contre-épreuves : sans le contexte de transition, le déclencheur refuse.
     const corpsDuRetour = nom => retour.match(new RegExp(`CREATE OR REPLACE FUNCTION public\\.${nom}\\([\\s\\S]*?\\$function\\$;`))[0];
@@ -418,6 +547,34 @@ ${migration}`, /CANDIDATURES_DECISIONS_PREFLIGHT : déclencheur trg_protect_cand
       AND id <> p_candidature_id
 `);
     assert.deepEqual((await etats([`RESET ROLE;\n${parPredicat}`, ...COURSE])).validation, SERVEUR_SEULEMENT);
+    // Contrôle de départ (établissement courant du compte) à la place de l'habilitation : la décision d'un membre non
+    // habilité n'est plus refusée par la fonction.
+    const habilitation = `  IF public.fn_a_permission_etablissement('candidatures', v_cand.etablissement_id) IS NOT TRUE THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Non autorisé');
+  END IF;
+`;
+    assert.equal(valider.split(habilitation).length - 1, 1);
+    const parEtablissement = valider.replace(habilitation, () => `  IF NOT est_admin() AND v_cand.etablissement_id <> v_etab_id THEN
+    RETURN jsonb_build_object('success', false, 'error', 'Cette candidature n''appartient pas à votre étab');
+  END IF;
+`);
+    assert.deepEqual(await etats([`RESET ROLE;\n${parEtablissement}`, ...HABILITATIONS]), HABILITATIONS_SANS_CONTROLE);
+    // Proposition au contrôle d'appartenance : un membre non habilité propose de nouveau (le banc le voit).
+    const proposerSansControle = proposerPrecedent.replace(habilitationProposer, () => `  IF NOT public.est_admin()
+     AND v_mission.etablissement_id IS DISTINCT FROM public.mon_etablissement_id() THEN
+    RETURN jsonb_build_object('error', 'Accès refusé');
+  END IF;
+`);
+    const propositionsSansControle = await etats([`RESET ROLE;\n${proposerSansControle}`, ...PROPOSITIONS]);
+    const ARRET = { refus: '42501', message: 'Permission etablissement candidatures requise' };
+    assert.deepEqual(propositionsSansControle, {
+      ...PROPOSITIONS_ATTENDU,
+      ...Object.fromEntries(['lecture_seule', 'pointage'].flatMap(c => [[`${c}_premiere`, ARRET], [`${c}_apres_refus`, REPROPOSEE],
+        [`${c}_apres_expiration`, REPROPOSEE], [`${c}_proposition_ancienne`, REPROPOSEE]])),
+      ...Object.fromEntries(['premiere', 'apres_refus', 'apres_expiration', 'proposition_ancienne']
+        .map(x => [`autre_etablissement_${x}`, { error: 'Accès refusé' }])),
+      lignes: { ...PROPOSITIONS_ATTENDU.lignes, '18:04': 'PROPOSEE', '18:22': 'PROPOSEE', '20:04': 'PROPOSEE', '20:22': 'PROPOSEE' },
+    });
     // Déclencheur de départ : l'établissement modifie de nouveau une candidature directement (le banc le voit).
     assert.deepEqual(await etats([`RESET ROLE;\n${corpsDuRetour('fn_protect_candidature_statut')}`, ...DIRECTES]), DIRECTES_DEPART);
 

@@ -263,6 +263,9 @@ ${migration}`, /SUPPRESSION_MESSAGE_PREFLIGHT : fn_supprimer_mon_compte absente 
     // 3. La migration telle quelle, puis une seconde fois (rejeu sans effet).
     await executer(migration);
     assert.deepEqual(await etat(), ETAT_APRES);
+    // Proposition d'une mission : corps de la migration 20261220100000 (habilitation candidatures), inchangé ici.
+    assert.equal((await executer(`SELECT md5(prosrc) AS m FROM pg_proc WHERE oid = 'public.fn_proposer_mission_soignant(uuid,uuid,text)'::regprocedure`))[0].m,
+      '002e87200c9e0dc0c389b53a7c4509af');
     await executer(migration);
     assert.deepEqual(await etat(), ETAT_APRES, 'le rejeu a modifié une fonction, un droit ou l\'inventaire');
 
