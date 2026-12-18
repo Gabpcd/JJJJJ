@@ -11,6 +11,8 @@
 //   - fn_ecrire_audit n'est appelée que par les fonctions serveur ;
 //   - fn_creer_mission_multi_jours_v3 (versions mobiles) crée une mission avec les droits du serveur et les mêmes
 //     contrôles que la v4 ;
+//   - proposer une mission à un soignant (fn_proposer_mission_soignant) exige l'habilitation candidatures sur
+//     l'établissement de la mission (administration comprise), comme fn_traiter_candidature ;
 //   - une proposition refusée ou expirée peut être proposée à nouveau par fn_proposer_mission_soignant, avec une
 //     date de proposition posée par le serveur.
 //
@@ -33,6 +35,10 @@
 //      créées dans l'établissement de l'appelant, appel sans compte refusé comme par la v4 ; préparation des tests de bout en bout
 //      par fn_test_update_mission (service_role) : même état de mission et mêmes lignes dérivées que la même transition
 //      sur le schéma de départ ;
+//   6 bis. proposition (première, après un refus, après une expiration) : admise pour le propriétaire, le membre RH,
+//      le membre ADMIN_GROUPE et l'administration ; « Non autorisé » sans écriture pour les membres LECTURE_SEULE et
+//      POINTAGE_ONLY et le compte d'un autre établissement ; contre-épreuve avec le contrôle d'appartenance de départ :
+//      la nouvelle proposition par un membre sans l'habilitation n'est plus refusée par la fonction ;
 //   7. retour arrière (db/missions-contrats-ecritures-serveur/avant/) ; même preuve après les migrations précédentes du
 //      dépôt 20261217230000, 20261218090000 et 20261219090000 (lues dans BANC_MC_PREALABLES si la variable est posée) ;
 //      aucun résidu.
@@ -64,8 +70,10 @@ const S1 = U(3);        // soignant titulaire des missions 10 et 24
 const S2 = U(4);        // soignant titulaire des missions 16 et 25
 const RH = U(5);        // membre d'équipe habilité
 const LECTURE = U(6);   // membre d'équipe en lecture seule
+const POINTAGE = U(7);  // membre d'équipe POINTAGE_ONLY
+const GROUPE = U(8);    // membre d'équipe ADMIN_GROUPE
 const ADMIN = U(9);     // administration de la plateforme
-const M = n => U(n);    // 10, 16, 24, 25 attribuées ; 11-15 et 18 ouvertes ; 20 autre établissement
+const M = n => U(n);    // 10, 16, 24, 25 attribuées ; 11-15 et 18 ouvertes ; 20 autre établissement ; 30-41 habilitations
 
 async function moteur() {
   if (process.env.JOLENE_PGLITE_MODULES) return moteurPglite(process.env.JOLENE_PGLITE_MODULES);
@@ -88,7 +96,8 @@ INSERT INTO public.regles_exercice_profession (profession, types_exercice_autori
 SELECT 'SAGE_FEMME', ARRAY['SALARIE','LIBERAL'] WHERE NOT EXISTS (SELECT 1 FROM public.regles_exercice_profession WHERE profession = 'SAGE_FEMME');
 INSERT INTO auth.users (id, instance_id, email, role, aud, raw_app_meta_data, email_confirmed_at) VALUES
  ${[[ETAB, 'ADMIN_ETABLISSEMENT'], [ETAB2, 'ADMIN_ETABLISSEMENT'], [S1, 'SOIGNANT'], [S2, 'SOIGNANT'], [RH, 'ADMIN_ETABLISSEMENT'],
-    [LECTURE, 'ADMIN_ETABLISSEMENT'], [ADMIN, 'ADMIN_PLATEFORME']].map(([i, r]) => compteAuth(i, r)).join(',\n ')};
+    [LECTURE, 'ADMIN_ETABLISSEMENT'], [POINTAGE, 'ADMIN_ETABLISSEMENT'], [GROUPE, 'ADMIN_ETABLISSEMENT'],
+    [ADMIN, 'ADMIN_PLATEFORME']].map(([i, r]) => compteAuth(i, r)).join(',\n ')};
 INSERT INTO public.equipe_admin (user_id, nom, prenom, email, actif, acces_groupes)
 VALUES ('${ADMIN}', 'Banc', 'Admin', 'banc-mc-09@example.invalid', true, ARRAY['Dashboard', 'Utilisateurs', 'Missions',
   'Litiges & contrats', 'Finances', 'Messagerie', 'Conformité & Technique', 'Fondateur']::text[]);
@@ -102,7 +111,8 @@ UPDATE public.etablissements SET stripe_sepa_payment_method_id = 'pm_banc_mc', p
  WHERE id = '${ETAB}';
 SET LOCAL session_replication_role = origin;
 INSERT INTO public.membres_etablissement (etablissement_id, user_id, role, actif) VALUES
- ('${ETAB}', '${RH}', 'RH', true), ('${ETAB}', '${LECTURE}', 'LECTURE_SEULE', true);
+ ('${ETAB}', '${RH}', 'RH', true), ('${ETAB}', '${LECTURE}', 'LECTURE_SEULE', true),
+ ('${ETAB}', '${POINTAGE}', 'POINTAGE_ONLY', true), ('${ETAB}', '${GROUPE}', 'ADMIN_GROUPE', true);
 INSERT INTO public.soignants (id, email, prenom, nom, profession, type_exercice, est_compte_test, date_naissance) VALUES
  ('${S1}', 'banc-mc-03@example.invalid', 'MCBanc', 'Un', 'SAGE_FEMME', 'SALARIE', false, date '1990-01-01'),
  ('${S2}', 'banc-mc-04@example.invalid', 'MCBanc', 'Deux', 'SAGE_FEMME', 'SALARIE', false, date '1991-01-01');
@@ -220,6 +230,45 @@ const RELANCE = [
   lire('notifications', `(SELECT count(*) FROM public.notifications WHERE destinataire_id IN ('${S1}', '${S2}') AND type = 'CANDIDATURE_PROPOSEE')`),
 ];
 
+/**
+ * Proposition par chaque profil, dans les trois situations : première proposition (S1, mission A), nouvelle
+ * proposition après un refus (S2, mission A) et après une expiration (S1, mission B). Missions 30 à 41 et
+ * candidatures 70 à 81 posées en service dans la transaction du scénario.
+ */
+const PROFILS = [['proprietaire', ETAB, 30], ['rh', RH, 32], ['administrateur_groupe', GROUPE, 34], ['administration', ADMIN, 36],
+  ['lecture_seule', LECTURE, 38], ['pointage', POINTAGE, 40], ['autre_etablissement', ETAB2, 42]];
+const HABILITATIONS = [
+  SERVICE,
+  `INSERT INTO public.missions (id, etablissement_id, intitule, profession_requise, debut_le, fin_le, duree_heures, taux_horaire_base, statut, type_contrat_recherche, est_urgente)
+   VALUES ${PROFILS.flatMap(([, , n]) => [mission(n, ETAB, `now() + interval '${n} days'`), mission(n + 1, ETAB, `now() + interval '${n + 1} days'`)]).join(',\n   ')};`,
+  `INSERT INTO public.candidatures (id, mission_id, soignant_id, statut, cree_le, traite_le) VALUES
+   ${PROFILS.flatMap(([, , n]) => [`('${U(n + 40)}', '${M(n)}', '${S2}', 'REFUSEE', now() - interval '3 hours', now() - interval '2 hours')`,
+    `('${U(n + 41)}', '${M(n + 1)}', '${S1}', 'EXPIREE', now() - interval '3 hours', now() - interval '1 hour')`]).join(',\n   ')};`,
+  ...PROFILS.flatMap(([cle, compte, n]) => [sous(compte),
+    appel(`${cle}_premiere`, `public.fn_proposer_mission_soignant('${M(n)}', '${S1}') - 'candidature_id'`),
+    appel(`${cle}_apres_refus`, `public.fn_proposer_mission_soignant('${M(n)}', '${S2}') - 'candidature_id'`),
+    appel(`${cle}_apres_expiration`, `public.fn_proposer_mission_soignant('${M(n + 1)}', '${S1}') - 'candidature_id'`)]),
+  lire('lignes', `(SELECT jsonb_object_agg(right(mission_id::text, 2) || ':' || right(soignant_id::text, 2), statut)
+     FROM public.candidatures WHERE mission_id IN (${PROFILS.flatMap(([, , n]) => [`'${M(n)}'`, `'${M(n + 1)}'`]).join(', ')}))`),
+  lire('contexte_residuel', `(SELECT count(*) FROM private.candidature_transition_context)`),
+];
+const PROPOSEE = { choix_persiste: 'SALARIE', profession_requise: 'SAGE_FEMME', reactivation: false, success: true };
+const REPROPOSEE = { ...PROPOSEE, reactivation: true };
+const NON_AUTORISE = { error: 'Non autorisé' };
+const HABILITES = ['proprietaire', 'rh', 'administrateur_groupe', 'administration'];
+const NON_HABILITES = ['lecture_seule', 'pointage', 'autre_etablissement'];
+/** Après : habilités admis dans les trois situations ; les autres reçoivent « Non autorisé », rien n'est écrit. */
+const HABILITATIONS_APRES = {
+  ...Object.fromEntries(HABILITES.flatMap(c => [[`${c}_premiere`, PROPOSEE], [`${c}_apres_refus`, REPROPOSEE], [`${c}_apres_expiration`, REPROPOSEE]])),
+  ...Object.fromEntries(NON_HABILITES.flatMap(c => [[`${c}_premiere`, NON_AUTORISE], [`${c}_apres_refus`, NON_AUTORISE], [`${c}_apres_expiration`, NON_AUTORISE]])),
+  lignes: Object.fromEntries(PROFILS.flatMap(([c, , n]) => {
+    const h = HABILITES.includes(c);
+    return [[`${n}:03`, ...(h ? ['PROPOSEE'] : [])], [`${n}:04`, h ? 'PROPOSEE' : 'REFUSEE'], [`${n + 1}:03`, h ? 'PROPOSEE' : 'EXPIREE']]
+      .filter(e => e.length === 2);
+  })),
+  contexte_residuel: 0,
+};
+
 /** Chemins légitimes : RPC des clients (web, iOS, Android) et création directe conforme d'une ligne de contrat. */
 const LEGITIMES = [
   sous(ETAB),
@@ -294,7 +343,7 @@ const RESIDUS = `SELECT
 
 const RLS_CTM = { refus: '42501', message: 'new row violates row-level security policy for table "contrats_travail_missions"' };
 const DROIT_MISSIONS = { refus: '42501', message: 'permission denied for table missions' };
-const EMPREINTES_APRES = { ctm_insert: '04a93effc63f2acb2466bdf896228e81', proposer: 'a9b0b7ee6cd61f18235e7ff67f8108e7',
+const EMPREINTES_APRES = { ctm_insert: '04a93effc63f2acb2466bdf896228e81', proposer: 'cf006379de50dbdf0e6cb0c961106154',
   proteger: '461ff5413523858f081c745247c1e455', creation_v3: '94b841958fd029f4b3f0092f1e03c312',
   creation_v3_definer: true, creation_v3_categorie: 'RPC_UTILISATEUR_AUTH_INTERNE', creation_v3_inventaire: '94b841958fd029f4b3f0092f1e03c312' };
 
@@ -549,12 +598,27 @@ const LEGITIMES_ATTENDUS = {
     "success": true
   },
   "proposer_lecture_seule": {
-    "message": "Permission etablissement candidatures requise",
-    "refus": "42501"
+    "error": "Non autorisé"
   }
 };
+/** Avant la migration, le membre sans habilitation était arrêté à l'écriture de la candidature. */
+const LEGITIMES_DEPART = { ...LEGITIMES_ATTENDUS, proposer_lecture_seule: { refus: '42501', message: 'Permission etablissement candidatures requise' } };
 
 /** Préparation des tests de bout en bout : état et lignes dérivées (schéma de départ, puis fn_test_update_mission). */
+/**
+ * Contre-épreuve : contrôle d'appartenance à la place de l'habilitation. Première proposition des membres sans
+ * habilitation arrêtée à l'écriture de la candidature ; nouvelle proposition acceptée ; autre établissement refusé.
+ */
+const ARRET_ECRITURE = { refus: '42501', message: 'Permission etablissement candidatures requise' };
+const ACCES_REFUSE = { error: 'Accès refusé' };
+const HABILITATIONS_SANS_CONTROLE = {
+  ...HABILITATIONS_APRES,
+  ...Object.fromEntries(['lecture_seule', 'pointage'].flatMap(c => [[`${c}_premiere`, ARRET_ECRITURE],
+    [`${c}_apres_refus`, REPROPOSEE], [`${c}_apres_expiration`, REPROPOSEE]])),
+  autre_etablissement_premiere: ACCES_REFUSE, autre_etablissement_apres_refus: ACCES_REFUSE, autre_etablissement_apres_expiration: ACCES_REFUSE,
+  lignes: { ...HABILITATIONS_APRES.lignes, '38:04': 'PROPOSEE', '39:03': 'PROPOSEE', '40:04': 'PROPOSEE', '41:03': 'PROPOSEE' },
+};
+
 const PREPARATION_ATTENDUE = {
   "derivees": {
     "mission": {
@@ -633,6 +697,7 @@ test('missions, contrats de travail et nouvelle proposition : état de départ, 
     assert.deepEqual(creationV3Avant, CREATION_V3_ATTENDU);
     assert.deepEqual(await etats(RELANCE), RELANCE_DEPART);
     const legitimesAvant = sansIds(await etats(LEGITIMES));
+    assert.deepEqual(legitimesAvant, LEGITIMES_DEPART);
     assert.deepEqual(await etats(PREPARATION_DIRECTE), PREPARATION_ATTENDUE);
 
     // 2. Préflight : refus avant toute écriture.
@@ -702,8 +767,25 @@ ${migration}`, /MISSIONS_CONTRATS_PREFLIGHT : .*fn_ecrire_audit/);
 
     // 6. Chemins légitimes : mêmes réponses qu'avant ; préparation des tests de bout en bout : même état.
     const legitimesApres = sansIds(await etats(LEGITIMES));
-    assert.deepEqual(legitimesApres, legitimesAvant, 'un chemin légitime a changé de réponse');
+    assert.deepEqual({ ...legitimesApres, proposer_lecture_seule: legitimesAvant.proposer_lecture_seule }, legitimesAvant,
+      'un chemin légitime a changé de réponse');
     assert.deepEqual(legitimesApres, LEGITIMES_ATTENDUS);
+
+    // 6 bis. Proposition : même habilitation que fn_traiter_candidature, dans les trois situations.
+    assert.deepEqual(await etats(HABILITATIONS), HABILITATIONS_APRES);
+    // Contre-épreuve : corps de la migration avec le contrôle d'appartenance de départ à la place de l'habilitation.
+    const proposer = migration.match(/CREATE OR REPLACE FUNCTION public\.fn_proposer_mission_soignant\([\s\S]*?\$function\$;/)[0];
+    const habilitation = `  IF public.fn_a_permission_etablissement('candidatures', v_mission.etablissement_id) IS NOT TRUE THEN
+    RETURN jsonb_build_object('error', 'Non autorisé');
+  END IF;
+`;
+    assert.equal(proposer.split(habilitation).length - 1, 1);
+    const parAppartenance = proposer.replace(habilitation, () => `  IF NOT public.est_admin()
+     AND v_mission.etablissement_id IS DISTINCT FROM public.mon_etablissement_id() THEN
+    RETURN jsonb_build_object('error', 'Accès refusé');
+  END IF;
+`);
+    assert.deepEqual(await etats([`RESET ROLE;\n${parAppartenance}`, ...HABILITATIONS]), HABILITATIONS_SANS_CONTROLE);
     assert.deepEqual(await etats(PREPARATION_HELPER), PREPARATION_ATTENDUE);
 
     // 7. Retour arrière : exécuté tel quel, il rend l'état de départ (transaction annulée).
@@ -724,6 +806,7 @@ ${migration}`, /MISSIONS_CONTRATS_PREFLIGHT : .*fn_ecrire_audit/);
       assert.deepEqual(sansIds(await etats(CREATION_V3)), CREATION_V3_APRES);
       assert.deepEqual(await etats(RELANCE), RELANCE_APRES);
       assert.deepEqual(sansIds(await etats(LEGITIMES)), LEGITIMES_ATTENDUS);
+      assert.deepEqual(await etats(HABILITATIONS), HABILITATIONS_APRES);
       assert.deepEqual(await etats(PREPARATION_HELPER), PREPARATION_ATTENDUE);
       console.log('Banc missions et contrats : preuve rejouée après les migrations 20261217230000, 20261218090000 et 20261219090000.');
     }

@@ -239,3 +239,41 @@ test('ÉTABLISSEMENT — recommandations : erreur de chargement puis « Réessay
   expect(demandes.slice(0, 4).map(d => d.mission)).toEqual([ids.mission, ids.mission, ids.mission, ids.mission]);
   expect(state.errors).toEqual([]); expect(state.external).toEqual([]);
 });
+
+// Proposer exige la permission candidatures (fn_proposer_mission_soignant, migration 20261220090000) : un membre
+// d'équipe sans cette permission voit les recommandations, sans commande « Proposer ».
+for (const role of ['LECTURE_SEULE', 'POINTAGE_ONLY']) {
+  test(`ÉTABLISSEMENT — recommandations, membre ${role} : liste lisible, aucune commande « Proposer », reprise`, async ({ context, page }, info) => {
+    const simulation = creerMissionSimulee(); const { state } = simulation;
+    const { serveur, brancher } = serveurPropositions();
+    await simulation.installer(context, 'ADMIN_ETABLISSEMENT');
+    await page.clock.setFixedTime(new Date(now));
+    await brancher(page);
+    let lecturesPermissions = 0;
+    await page.route('**/rest/v1/rpc/fn_mes_permissions_etab', route => {
+      if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+      lecturesPermissions += 1;
+      return route.fulfill({ json: { success: true, role, etablissement_id: ids.etablissement,
+        permissions: { lecture: true, missions: false, candidatures: false, contrats: false, pointage: role === 'POINTAGE_ONLY' } }, headers: cors });
+    });
+
+    await page.goto(`/etablissement/missions/${ids.mission}`);
+    await appuyer(onglet(page), info);
+    await expect(onglet(page)).toHaveAttribute('aria-selected', 'true');
+    await expect(page.getByRole('heading', { name: 'Soignants recommandés par l\'IA' })).toBeVisible();
+    for (const r of RECOMMANDATIONS) await expect(ligne(page, `${r.prenom} ${r.nom}`)).toBeVisible();
+    await expect.poll(() => lecturesPermissions).toBeGreaterThan(0);
+    await expect(page.getByRole('tabpanel').getByRole('button', { name: 'Proposer', exact: true })).toHaveCount(0);
+    await preuve(page.getByRole('tabpanel'), `recommandations-${role.toLowerCase()}`, info);
+
+    // Reprise après rechargement : même état, toujours aucune commande.
+    await page.reload();
+    await appuyer(onglet(page), info);
+    await expect(ligne(page, 'Alix Refus')).toBeVisible();
+    await expect(page.getByRole('tabpanel').getByRole('button', { name: 'Proposer', exact: true })).toHaveCount(0);
+
+    expect(serveur.appels).toEqual([]);
+    expect(serveur.interdits).toEqual([]);
+    expect(state.unknown).toEqual([]); expect(state.external).toEqual([]); expect(state.errors).toEqual([]);
+  });
+}

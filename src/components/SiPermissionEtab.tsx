@@ -48,3 +48,14 @@ export function SiPermissionEtab({ permission, permissions, mode = 'all', childr
 
   return <>{autorise ? children : fallback}</>;
 }
+
+/**
+ * Commandes de candidature (proposer une mission à un soignant) : affichées à l'administration de la plateforme, ou
+ * au membre d'équipe qui a la permission candidatures (même prédicat que les autres commandes de candidature).
+ * Contrôle serveur : fn_proposer_mission_soignant exige la même habilitation (migration 20261220090000). Rien n'est
+ * affiché tant que la permission n'est pas connue.
+ */
+export function SiPermissionCandidatures({ administration = false, children }: { administration?: boolean; children: ReactNode }) {
+  if (administration) return <>{children}</>;
+  return <SiPermissionEtab permission="candidatures">{children}</SiPermissionEtab>;
+}

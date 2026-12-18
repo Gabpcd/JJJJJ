@@ -16,8 +16,10 @@
 --    établissement et son soignant attribué ; les colonnes de résultat de la vérification (ia_resultat,
 --    ia_coherent, ia_verifie_le) sont posées par le serveur seulement. Le dépôt passe par
 --    fn_uploader_contrat_travail_mission (inchangée).
--- 3. candidatures : une proposition refusée ou expirée peut être proposée à nouveau par
---    fn_proposer_mission_soignant. La fonction pose le contexte de transition canonique
+-- 3. candidatures : proposer une mission à un soignant (fn_proposer_mission_soignant) exige la même habilitation
+--    que fn_traiter_candidature : fn_a_permission_etablissement('candidatures', établissement de la mission),
+--    administration comprise ; sinon réponse « Non autorisé », avant toute écriture. Une proposition refusée ou
+--    expirée peut être proposée à nouveau par cette fonction. Elle pose le contexte de transition canonique
 --    (private.candidature_transition_context, statut PROPOSEE) pour cette ligne et cette transaction ;
 --    fn_protect_candidature_statut admet REFUSEE/EXPIREE → PROPOSEE dans ce contexte seulement. La date de la
 --    proposition est celle du serveur (cree_le = now()).
@@ -49,6 +51,9 @@ BEGIN
   IF pg_catalog.to_regclass('private.security_definer_inventory') IS NULL
      OR pg_catalog.to_regclass('private.candidature_transition_context') IS NULL THEN
     RAISE EXCEPTION 'MISSIONS_CONTRATS_PREFLIGHT : inventaire ou contexte de transition absent';
+  END IF;
+  IF pg_catalog.to_regprocedure('public.fn_a_permission_etablissement(text,uuid)') IS NULL THEN
+    RAISE EXCEPTION 'MISSIONS_CONTRATS_PREFLIGHT : fn_a_permission_etablissement absente';
   END IF;
 
   -- missions : droits de authenticated avant (UPDATE compris) ou après cette migration.
@@ -166,7 +171,7 @@ BEGIN
   -- de même catégorie et alignée sur l'un des deux.
   FOR r IN SELECT * FROM (VALUES
     ('public.fn_proposer_mission_soignant(uuid,uuid,text)', 'fn_proposer_mission_soignant(uuid,uuid,text)',
-     '635d795122b1d1797248255613b4237a', 'a9b0b7ee6cd61f18235e7ff67f8108e7', 'MIXTE_TENANT_ADMIN', true),
+     '635d795122b1d1797248255613b4237a', 'cf006379de50dbdf0e6cb0c961106154', 'MIXTE_TENANT_ADMIN', true),
     ('public.fn_protect_candidature_statut()', 'fn_protect_candidature_statut()',
      '891fa1fdd9a8100f401c6dc09d33bd79', '461ff5413523858f081c745247c1e455', 'SERVICE_ONLY_REVOQUE', false)
   ) AS t(signature, inventaire, avant, apres, categorie, authenticated) LOOP
@@ -358,9 +363,10 @@ DECLARE
 BEGIN
   SELECT * INTO v_mission FROM public.missions WHERE id = p_mission_id FOR UPDATE;
   IF NOT FOUND THEN RETURN jsonb_build_object('error', 'Mission introuvable'); END IF;
-  IF NOT public.est_admin()
-     AND v_mission.etablissement_id IS DISTINCT FROM public.mon_etablissement_id() THEN
-    RETURN jsonb_build_object('error', 'Accès refusé');
+  -- Même habilitation que fn_traiter_candidature : permission candidatures sur l'établissement de la mission
+  -- (administration comprise), avant toute écriture et avant le contexte de transition.
+  IF public.fn_a_permission_etablissement('candidatures', v_mission.etablissement_id) IS NOT TRUE THEN
+    RETURN jsonb_build_object('error', 'Non autorisé');
   END IF;
   IF v_mission.statut <> 'OUVERTE' THEN
     RETURN jsonb_build_object('error', 'La mission n’est plus ouverte');
@@ -605,13 +611,13 @@ BEGIN
     RAISE EXCEPTION 'MISSIONS_CONTRATS_POSTCONDITION : politique ctm_insert inattendue (%)', v_md5;
   END IF;
   IF (SELECT pg_catalog.md5(p.prosrc) FROM pg_catalog.pg_proc p
-       WHERE p.oid = pg_catalog.to_regprocedure('public.fn_proposer_mission_soignant(uuid,uuid,text)')) IS DISTINCT FROM 'a9b0b7ee6cd61f18235e7ff67f8108e7'
+       WHERE p.oid = pg_catalog.to_regprocedure('public.fn_proposer_mission_soignant(uuid,uuid,text)')) IS DISTINCT FROM 'cf006379de50dbdf0e6cb0c961106154'
      OR (SELECT pg_catalog.md5(p.prosrc) FROM pg_catalog.pg_proc p
           WHERE p.oid = pg_catalog.to_regprocedure('public.fn_protect_candidature_statut()')) IS DISTINCT FROM '461ff5413523858f081c745247c1e455'
      OR NOT pg_catalog.has_function_privilege('authenticated', 'public.fn_proposer_mission_soignant(uuid,uuid,text)', 'EXECUTE')
      OR pg_catalog.has_function_privilege('authenticated', 'public.fn_protect_candidature_statut()', 'EXECUTE')
      OR EXISTS (SELECT 1 FROM private.security_definer_inventory i
-                 WHERE (i.signature = 'fn_proposer_mission_soignant(uuid,uuid,text)' AND i.definition_md5 <> 'a9b0b7ee6cd61f18235e7ff67f8108e7')
+                 WHERE (i.signature = 'fn_proposer_mission_soignant(uuid,uuid,text)' AND i.definition_md5 <> 'cf006379de50dbdf0e6cb0c961106154')
                     OR (i.signature = 'fn_protect_candidature_statut()' AND i.definition_md5 <> '461ff5413523858f081c745247c1e455')) THEN
     RAISE EXCEPTION 'MISSIONS_CONTRATS_POSTCONDITION : fonctions redéfinies, droits ou inventaire inattendus';
   END IF;

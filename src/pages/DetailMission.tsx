@@ -36,7 +36,7 @@ const EvaluationPostMission = lazy(() =>
 import { ChargementPage } from '@/components/ChargementPage';
 import { BandeauRappelDPAE } from '@/components/BandeauRappelDPAE';
 import { BoutonExclusion } from '@/components/BoutonExclusion';
-import { SiPermissionEtab } from '@/components/SiPermissionEtab';
+import { SiPermissionCandidatures, SiPermissionEtab } from '@/components/SiPermissionEtab';
 import { useOuvrirConversation } from '@/hooks/useOuvrirConversation';
 import { BoutonFavori } from '@/components/BoutonFavori';
 import { BoutonNoterMission } from '@/components/BoutonNoterMission';
@@ -1170,6 +1170,7 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
                 <div id="bloc-remplacant">
                 <RechercheRemplacantUrgence
                   missionId={m.id}
+                  administration={isAdmin}
                   onPropose={() => {}}
                   onError={(msg) => afficherNotification({ type: 'erreur', message: msg })}
                   onSuccess={(msg) => afficherNotification({ type: 'succes', message: msg })}
@@ -1438,6 +1439,7 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
                             </div>
                           </td>
                           <td className="py-3">
+                            <SiPermissionCandidatures administration={isAdmin}>
                             <Tooltip>
                               <TooltipTrigger asChild>
                                 <span className="inline-block">
@@ -1453,6 +1455,7 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
                               </TooltipTrigger>
                               {incompatible && <TooltipContent>Type d'exercice incompatible avec cette mission</TooltipContent>}
                             </Tooltip>
+                            </SiPermissionCandidatures>
                           </td>
                         </tr>
                         );

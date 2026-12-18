@@ -4,15 +4,18 @@ import { supabase } from '@/integrations/supabase/client';
 import { extraireMessageErreur } from '@/lib/erreurs';
 import type { RpcSoignantsUrgence } from '@/lib/supabase-rpc-types';
 import { ChoixContratDialog } from '@/components/ChoixContratDialog';
+import { SiPermissionCandidatures } from '@/components/SiPermissionEtab';
 
 interface RechercheRemplacantUrgenceProps {
   missionId: string;
   onPropose: () => void;
   onError: (msg: string) => void;
   onSuccess: (msg: string) => void;
+  /** Administration de la plateforme : commande « Proposer » affichée sans permission d'équipe. */
+  administration?: boolean;
 }
 
-export function RechercheRemplacantUrgence({ missionId, onPropose, onError, onSuccess }: RechercheRemplacantUrgenceProps) {
+export function RechercheRemplacantUrgence({ missionId, onPropose, onError, onSuccess, administration = false }: RechercheRemplacantUrgenceProps) {
   const [soignants, setSoignants] = useState<RpcSoignantsUrgence[]>([]);
   const [loading, setLoading] = useState(false);
   const [loaded, setLoaded] = useState(false);
@@ -97,14 +100,16 @@ export function RechercheRemplacantUrgence({ missionId, onPropose, onError, onSu
                     {s.distance_km != null && ` · ${s.distance_km} km`}
                   </p>
                 </div>
-                <button
-                  onClick={() => proposer(s.soignant_id)}
-                  disabled={proposing === s.soignant_id}
-                  className="btn-primary text-xs py-1.5 px-3 flex items-center gap-1 disabled:opacity-50"
-                >
-                  <Send className="h-3.5 w-3.5" />
-                  {proposing === s.soignant_id ? '…' : 'Proposer'}
-                </button>
+                <SiPermissionCandidatures administration={administration}>
+                  <button
+                    onClick={() => proposer(s.soignant_id)}
+                    disabled={proposing === s.soignant_id}
+                    className="btn-primary text-xs py-1.5 px-3 flex items-center gap-1 disabled:opacity-50"
+                  >
+                    <Send className="h-3.5 w-3.5" />
+                    {proposing === s.soignant_id ? '…' : 'Proposer'}
+                  </button>
+                </SiPermissionCandidatures>
               </div>
             ))}
           </div>

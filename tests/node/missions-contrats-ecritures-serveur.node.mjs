@@ -30,7 +30,7 @@ const REVOCATION_AUDIT = `REVOKE EXECUTE ON FUNCTION ${AUDIT} FROM authenticated
 /** Empreintes md5(prosrc) : [corps relu en production, corps de la migration]. */
 const EMPREINTES = Object.freeze({
   fn_protect_candidature_statut: ['891fa1fdd9a8100f401c6dc09d33bd79', '461ff5413523858f081c745247c1e455'],
-  fn_proposer_mission_soignant: ['635d795122b1d1797248255613b4237a', 'a9b0b7ee6cd61f18235e7ff67f8108e7'],
+  fn_proposer_mission_soignant: ['635d795122b1d1797248255613b4237a', 'cf006379de50dbdf0e6cb0c961106154'],
 });
 /** fn_creer_mission_multi_jours_v3 (appelée par les versions mobiles publiées) : [corps relu, corps de la migration]. */
 const CREATION_V3 = Object.freeze(['e3fff2cbe1c8f8041d99a87f86da9774', '94b841958fd029f4b3f0092f1e03c312']);
@@ -100,6 +100,14 @@ test('fonctions : corps relus dans le retour arrière, corps de la migration ; e
   assert.doesNotMatch(proposer, /set_config/);
   assert.match(proposer, /INSERT INTO private\.candidature_transition_context[\s\S]*'PROPOSEE'[\s\S]*cree_le = now\(\)[\s\S]*DELETE FROM private\.candidature_transition_context/);
   assert.match(avant.fn_proposer_mission_soignant, /set_config\('jolene\.candidature_reactivation_ctx'/);
+  // Habilitation candidatures (même réponse que fn_traiter_candidature), avant toute écriture et avant le contexte.
+  const habilitation = /IF public\.fn_a_permission_etablissement\('candidatures', v_mission\.etablissement_id\) IS NOT TRUE THEN\n\s+RETURN jsonb_build_object\('error', 'Non autorisé'\);/;
+  const posHabilitation = proposer.search(habilitation);
+  assert.ok(posHabilitation > 0, 'fn_proposer_mission_soignant : habilitation candidatures');
+  for (const ecriture of [/\bUPDATE public\.candidatures\b/, /\bINSERT INTO public\.candidatures\b/, /INSERT INTO private\.candidature_transition_context/, /INSERT INTO public\.notifications\b/, /fn_ecrire_audit_safe\(/]) {
+    assert.ok(proposer.search(ecriture) > posHabilitation, `habilitation avant ${ecriture}`);
+  }
+  assert.doesNotMatch(proposer, /mon_etablissement_id\(\)/);
 });
 
 test('fn_creer_mission_multi_jours_v3 : même signature et même corps, droits du serveur, contrôle de compte de la v4, inventaire', () => {
