@@ -209,6 +209,11 @@ jobs:
         env:
           RECETTE_START_SERVER: '1'
           CI: 'true'
+      - name: Rejeux moteur — décompte du lot, lu et borné
+        # Annotations « rejeu-moteur » du rapport du lot (e2e/recette-complete-prechargement-reprise.spec.ts) :
+        # une ligne au journal, le détail au résumé, un avertissement par rejeu, échec au-delà de deux.
+        if: ${{ !cancelled() }}
+        run: node scripts/ci/compter-rejeux-moteur.mjs test-results/recette-complete/results.json
       - name: Preuves de simulation
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v5
