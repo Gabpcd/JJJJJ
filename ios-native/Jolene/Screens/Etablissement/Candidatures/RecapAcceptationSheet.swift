@@ -3,7 +3,7 @@ import JoleneCore
 import JoleneDesign
 
 /// Récapitulatif d'acceptation d'une candidature (lot 5, T6), port de la boîte « Confirmer l’acceptation » de
-/// `ListeCandidatures.tsx` (l.531-608) sur `ConfirmationSheet` : candidat (nom à l'initiale) et intitulé, nombre de
+/// `ListeCandidatures.tsx` (l.537-614) sur `ConfirmationSheet` : candidat (nom à l'initiale) et intitulé, nombre de
 /// créneaux et total d'heures dérivés des instants relus, liste des créneaux (`SlotList`), note du web, alerte (planning
 /// modifié, refus serveur verbatim). Fermeture et confirmation interdites pendant l'envoi ; confirmation désactivée sans
 /// créneau. Aucune case juridique (cadre étudiant renvoyé au web, D10) ; aucun statut d'internat.
