@@ -72,13 +72,27 @@ const ECHEC_MOTEUR_WEBKIT = /^WebKit encountered an internal error$/;
 // la page. Les événements sont remis à ce processus par une fonction exposée,
 // au moment où ils se produisent ; le rétablissement du module est reposé à
 // chaque document par un script d'initialisation.
-// Cas restant, laissé en échec : la panne emporte aussi le verrou de reprise
-// de l'application (« jolene:chunk-recovery », dans le même stockage). Quand
-// elle frappe le rechargement automatique d'une panne persistante,
-// l'application ne sait plus qu'elle a déjà rechargé et recharge une fois de
-// plus : un document et un appel du chunk de trop. Le test échoue alors sur
-// ces décomptes, avec son annotation « rejeu-moteur » ; ils ne sont pas
-// assouplis.
+// La panne emporte aussi le verrou de reprise de l'application
+// (« jolene:chunk-recovery », dans le même stockage) : sur le rechargement
+// automatique d'une panne persistante, l'application ne saurait plus qu'elle
+// a déjà rechargé et rechargerait une fois de plus. Le rejeu remet donc le
+// document dans l'état qu'il aurait eu sans la panne, stockage compris. À
+// chaque erreur de préchargement, une fois le verrou posé par l'application
+// et avant son rechargement, le test relève le sessionStorage réel de la
+// page ; il n'en fabrique aucune valeur. Le rejeu, sous ses deux formes, arme
+// la remise du dernier relevé ; sans relevé, il n'arme rien. Chaque document
+// demande à sa création s'il a quelque chose à reprendre : ce processus ne
+// répond qu'une fois, au premier document du cadre principal créé après le
+// rejeu, et plus aux suivants. Ce document ne repose que les clés qui lui
+// manquent et dit lesquelles : elles figurent dans la pièce jointe
+// (« stockageRendu », null sans remise). Sans rejeu, rien n'est réécrit, et
+// une assertion le vérifie à chaque passage.
+// Cas restant, laissé en échec : un stockage perdu sans erreur du moteur,
+// donc sans rejeu (constaté en local en arrêtant le processus réseau avant
+// que la demande du rechargement ne l'atteigne). Rien ne dit alors au test
+// que l'environnement a cassé : sur une panne persistante, l'application
+// recharge une fois de plus et le test échoue sur ses décomptes de documents
+// et d'appels du chunk, qui ne sont pas assouplis.
 const GARDE_RECHARGEMENT_MS = 5_000;
 const GARDE_PAS_MS = 250;
 for (const cible of ['page', 'dependance'] as const) {
@@ -88,6 +102,11 @@ for (const panne of ['temporaire', 'persistante', 'module'] as const) {
     const erreursSecondaires: string[] = [];
     // Événements « vite:preloadError » de tous les documents du test.
     const evenements: { cancelled: boolean }[] = [];
+    // Dernier sessionStorage relevé à une erreur de préchargement ; remise armée par le rejeu ; clés que le
+    // document rejoué dit avoir reposées (voir l'en-tête).
+    let stockageReleve: [string, string][] | undefined;
+    let remiseArmee = false;
+    let stockageRendu: string[] | undefined;
     let appelsChunk = 0;
     let retabli = false;
     const navigationsEchouees: string[] = [];
@@ -105,6 +124,8 @@ for (const panne of ['temporaire', 'persistante', 'module'] as const) {
     const consignerRejeu = (description: string) => {
       rejeuxMoteur.push(description);
       info.annotations.push({ type: 'rejeu-moteur', description });
+      // Seul endroit où la remise s'arme : les deux formes du rejeu passent ici, juste avant de naviguer.
+      remiseArmee = stockageReleve !== undefined;
     };
     const leverGarde = (motif: string) => {
       if (!garde) return;
@@ -168,18 +189,38 @@ for (const panne of ['temporaire', 'persistante', 'module'] as const) {
         erreursSecondaires.push('module-undefined');
       }
     });
-    // Chaque événement est remis à ce processus dès qu'il se produit : la preuve ne dépend pas de ce que la
-    // page garde ensuite.
-    await page.exposeFunction('consignerErreurPrechargement', (evenement: { cancelled: boolean }) => {
+    // Chaque événement est remis à ce processus dès qu'il se produit, avec le sessionStorage de la page à cet
+    // instant : la preuve ne dépend pas de ce que la page garde ensuite.
+    await page.exposeFunction('consignerErreurPrechargement', (evenement: { cancelled: boolean }, stockage: [string, string][]) => {
       evenements.push(evenement);
+      stockageReleve = stockage;
+    });
+    // Remise à usage unique : répondre la désarme, et seul un rejeu l'arme (un seul rejeu par test).
+    await page.exposeBinding('prendreStockageARendre', ({ frame }) => {
+      if (!remiseArmee || frame !== page.mainFrame()) return null;
+      remiseArmee = false;
+      return stockageReleve ?? null;
+    });
+    await page.exposeFunction('consignerStockageRendu', (cles: string[]) => {
+      stockageRendu = cles;
     });
     await page.addInitScript(() => {
       localStorage.setItem('cookie-consent', 'refused');
+      const recette = window as unknown as {
+        consignerErreurPrechargement: (evenement: { cancelled: boolean }, stockage: [string, string][]) => Promise<void>;
+        prendreStockageARendre: () => Promise<[string, string][] | null>;
+        consignerStockageRendu: (cles: string[]) => Promise<void>;
+      };
       window.addEventListener('vite:preloadError', event => {
         queueMicrotask(() => {
-          void (window as unknown as { consignerErreurPrechargement: (evenement: { cancelled: boolean }) => Promise<void> })
-            .consignerErreurPrechargement({ cancelled: event.defaultPrevented });
+          void recette.consignerErreurPrechargement({ cancelled: event.defaultPrevented }, Object.entries(sessionStorage));
         });
+      });
+      void recette.prendreStockageARendre().then(stockage => {
+        if (!stockage) return;
+        const manquantes = stockage.filter(([cle]) => sessionStorage.getItem(cle) === null);
+        for (const [cle, valeur] of manquantes) sessionStorage.setItem(cle, valeur);
+        void recette.consignerStockageRendu(manquantes.map(([cle]) => cle));
       });
     });
     await page.route(cible === 'page' ? '**/assets/PageContact-*.js' : '**/assets/send-*.js', async route => {
@@ -244,20 +285,24 @@ for (const panne of ['temporaire', 'persistante', 'module'] as const) {
     expect(appelsChunk).toBe(panne === 'persistante' ? 3 : 2);
     expect(evenements.length).toBeGreaterThan(0);
     expect(evenements.every((e: { cancelled: boolean }) => e.cancelled === false)).toBe(true);
+    expect(rejeuxMoteur.length === 0 ? stockageRendu : undefined, 'sans rejeu, aucun stockage rendu').toBeUndefined();
     expect(erreursSecondaires).toEqual([]);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await page.screenshot({ path: info.outputPath('page-retablie.png'), animations: 'disabled' });
     await info.attach('page-retablie-aria', { body: await page.locator('body').ariaSnapshot(), contentType: 'text/plain' });
     await info.attach('reprise-chunk', { body: JSON.stringify({ simulationTransport: true, cible, panne,
       documents: documents.length, appelsChunk, evenements, erreursSecondaires, rejeuxMoteur, abandonsRejeu,
-      gardeRechargement: etatsGarde, fournisseur: false }), contentType: 'application/json' });
+      stockageRendu: stockageRendu ?? null, gardeRechargement: etatsGarde, fournisseur: false }),
+      contentType: 'application/json' });
     } catch (erreur) {
       await info.attach('reprise-chunk-echec', { body: JSON.stringify({ simulationTransport: true, cible, panne,
         documents, navigationsEchouees, rejeuxMoteur, abandonsRejeu, gardeRechargement: etatGarde(), appelsChunk,
-        evenements, fournisseur: false }), contentType: 'application/json' }).catch(() => undefined);
+        evenements, stockageRendu: stockageRendu ?? null, fournisseur: false }),
+        contentType: 'application/json' }).catch(() => undefined);
       throw erreur;
     } finally {
       fini = true;
+      remiseArmee = false;
       leverGarde('fin du test');
     }
   });
