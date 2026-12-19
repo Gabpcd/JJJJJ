@@ -13,6 +13,22 @@ export async function stabiliserLectures(page:Page){
  if(!suivi)return;
  await expect.poll(()=>suivi.enCours.size===0&&Date.now()-suivi.dernierEvenement>=500,{message:'Toutes les lectures API sont achevées avant de remplacer le document'}).toBe(true);
 }
+/**
+ * Suit les lectures API d'une page et rend l'attente de leur repos. simulerEtablissement() l'appelle pour ses
+ * pages ; une page préparée par un autre harnais doit être suivie ici, avant sa première navigation, et attendre
+ * par la fonction rendue : stabiliserLectures() rend la main sans attendre quand la page n'est pas suivie.
+ */
+export function suivreLectures(page:Page){
+ const suivi={enCours:new Set<Request>(),dernierEvenement:0};
+ lectures.set(page,suivi);
+ page.on('request',requete=>{
+  if(requete.isNavigationRequest()&&requete.resourceType()==='document')suivi.dernierEvenement=Date.now();
+  if(/\/(auth|rest|functions|storage)\/v1\//.test(requete.url())){suivi.enCours.add(requete);suivi.dernierEvenement=Date.now();}
+ });
+ const terminer=(requete:Request)=>{if(suivi.enCours.delete(requete))suivi.dernierEvenement=Date.now();};
+ page.on('requestfinished',terminer);page.on('requestfailed',terminer);
+ return ()=>stabiliserLectures(page);
+}
 export async function allerA(page:Page, chemin:string){
  await stabiliserLectures(page);
  await page.goto(chemin);
@@ -23,14 +39,7 @@ export const creneau = {id:'79000000-0000-4000-8000-000000000076',mission_id:ids
 
 /** Chaque table/RPC est déclarée : toute requête inconnue échoue et sera rapportée. */
 export async function simulerEtablissement(page:Page, modeInitial:ModeCompte = 'complet') {
- const suivi={enCours:new Set<Request>(),dernierEvenement:0};
- lectures.set(page,suivi);
- page.on('request',requete=>{
-  if(requete.isNavigationRequest()&&requete.resourceType()==='document')suivi.dernierEvenement=Date.now();
-  if(/\/(auth|rest|functions|storage)\/v1\//.test(requete.url())){suivi.enCours.add(requete);suivi.dernierEvenement=Date.now();}
- });
- const terminer=(requete:Request)=>{if(suivi.enCours.delete(requete))suivi.dernierEvenement=Date.now();};
- page.on('requestfinished',terminer);page.on('requestfailed',terminer);
+ suivreLectures(page);
  const etat = {mode:modeInitial, donnees:false, permissions:'PROPRIETAIRE', erreurs:[] as string[], inconnues:[] as string[], ecritures:[] as string[], appels:[] as string[], operations:[] as {nom:string;payload:Record<string,unknown>}[], pannes:new Set<string>(), overrides:new Map<string,unknown>()};
  simulationsEtablissement.set(page,etat);
  const parcours = {user_id:ids.user,type_compte:'ETABLISSEMENT',donnees:{nom:etablissement.nom} as Record<string,unknown>,modifie_le:new Date().toISOString()};
