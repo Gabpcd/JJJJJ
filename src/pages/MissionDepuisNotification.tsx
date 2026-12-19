@@ -122,7 +122,7 @@ export default function MissionDepuisNotification() {
         {lecture.mission.statut === 'OUVERTE' && lecture.mission.mode_attribution === 'CANDIDATURE'
           ? <ListeCandidatures missionId={lecture.mission.id} missionIntitule={lecture.mission.intitule}
             missionCreneaux={lecture.creneaux} missionNbCreneaux={lecture.mission.nb_creneaux}
-            missionProfession={lecture.mission.profession_requise}
+            etablissementId={lecture.mission.etablissement_id} administration={role === 'ADMIN_PLATEFORME'} missionProfession={lecture.mission.profession_requise}
             missionSpecialiteMedicale={lecture.mission.specialite_medicale_requise}
             chargerCandidaturesHabilitees={lireCandidatures} chargerPlanningHabilite={lirePlanning}
             afficherDetailScore={false} onAccepted={apresAcceptation} onError={afficherMessage} onSuccess={afficherMessage} />

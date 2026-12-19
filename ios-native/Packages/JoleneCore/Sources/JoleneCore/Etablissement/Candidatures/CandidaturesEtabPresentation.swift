@@ -24,13 +24,13 @@ public enum CandidaturesEtabPresentation {
     public static let videTitre = "En attente de candidats"
     // source: src/components/ListeCandidatures.tsx:356
     public static let videMessage = "Les soignants qualifiés peuvent postuler à cette mission. Vérifiez que les critères (profession, taux, dates) sont cohérents avec le marché."
-    // source: src/components/ListeCandidatures.tsx:495
+    // source: src/components/ListeCandidatures.tsx:500
     public static let accepter = "Accepter"
-    // source: src/components/ListeCandidatures.tsx:506
+    // source: src/components/ListeCandidatures.tsx:511
     public static let refuser = "Refuser"
-    // source: src/components/ListeCandidatures.tsx:524
+    // source: src/components/ListeCandidatures.tsx:530
     public static let statutAcceptee = "✅ Acceptée"
-    // source: src/components/ListeCandidatures.tsx:524
+    // source: src/components/ListeCandidatures.tsx:530
     public static let statutRefusee = "❌ Refusée"
     // source: src/components/ListeCandidatures.tsx:419
     public static let badgeEtudiant = "🎓 Étudiant"
@@ -40,15 +40,15 @@ public enum CandidaturesEtabPresentation {
     public static let badgeDocumentsEnVerification = "📄 Documents en vérification"
     // source: src/components/ListeCandidatures.tsx:464
     public static let badgePasEvaluation = "Pas encore d'évaluation"
-    // source: src/components/ListeCandidatures.tsx:537
+    // source: src/components/ListeCandidatures.tsx:543
     public static let recapTitre = "Confirmer l’acceptation"
-    // source: src/components/ListeCandidatures.tsx:539
+    // source: src/components/ListeCandidatures.tsx:545
     public static let recapMessage = "Vérifiez le planning contractuel avant d’assigner définitivement ce candidat."
-    // source: src/components/ListeCandidatures.tsx:569
+    // source: src/components/ListeCandidatures.tsx:575
     public static let recapNote = "En confirmant, ce soignant sera assigné à l’ensemble de ce planning."
-    // source: src/components/ListeCandidatures.tsx:595
+    // source: src/components/ListeCandidatures.tsx:601
     public static let recapAnnuler = "Annuler"
-    // source: src/components/ListeCandidatures.tsx:605
+    // source: src/components/ListeCandidatures.tsx:611
     public static let recapConfirmer = "Confirmer et assigner"
     // source: src/components/ListeCandidatures.tsx:298
     public static let succesAcceptation = "Candidature acceptée ! Le soignant est assigné."

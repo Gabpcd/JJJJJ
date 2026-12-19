@@ -88,6 +88,22 @@ describe('RechercheRemplacantUrgence — parcours établissement', () => {
     });
   }
 
+  it('lecture des droits en échec : la liste reste lisible, aucune commande « Proposer »', async () => {
+    const parDefaut = mocks.rpc.getMockImplementation();
+    mocks.rpc.mockImplementation((nom: string) => (nom === 'fn_mes_permissions_etab'
+      ? Promise.resolve({ data: null, error: { message: 'réseau' } }) : parDefaut(nom)));
+    const onError = vi.fn();
+    render(<RechercheRemplacantUrgence missionId="mission-1" etablissementId="etab-mission" onPropose={vi.fn()} onError={onError} onSuccess={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: /Rechercher un remplaçant d'urgence/i }));
+    expect(await screen.findByText('Marie Martin')).toBeInTheDocument();
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith('fn_mes_permissions_etab', { p_etablissement_id: 'etab-mission' }));
+    const lecture = mocks.rpc.mock.results[mocks.rpc.mock.calls.findIndex(([nom]) => nom === 'fn_mes_permissions_etab')];
+    await lecture.value; await new Promise(resolve => setTimeout(resolve, 0));
+    expect(screen.queryByRole('button', { name: 'Proposer' })).toBeNull();
+    expect(mocks.rpc).not.toHaveBeenCalledWith('fn_proposer_mission_soignant', expect.anything());
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it('établissement de la mission fourni : la permission de la commande « Proposer » est lue pour lui', async () => {
     mocks.permissions = { role: 'RH', candidatures: true };
     render(<RechercheRemplacantUrgence missionId="mission-1" etablissementId="etab-mission" onPropose={vi.fn()} onError={vi.fn()} onSuccess={vi.fn()} />);
