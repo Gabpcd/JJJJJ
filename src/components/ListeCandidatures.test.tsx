@@ -4,9 +4,9 @@ import { ListeCandidatures } from './ListeCandidatures';
 
 const mocks = vi.hoisted(() => ({
   from: vi.fn(),
-  rpc: vi.fn(),
+  rpc: vi.fn(), auth: { user: { id: 'membre-id' } },
 }));
-
+vi.mock('@/contexts/AuthContext', () => ({ useAuth: () => mocks.auth }));
 vi.mock('@/integrations/supabase/client', () => ({
   supabase: { from: mocks.from, rpc: mocks.rpc },
 }));
@@ -65,7 +65,7 @@ describe('ListeCandidatures — confirmation établissement', () => {
           error: null,
         });
       }
-      return Promise.resolve({ data: { success: true }, error: null });
+      return Promise.resolve(reponseParDefaut(nom));
     });
   });
 
@@ -238,7 +238,7 @@ describe('ListeCandidatures — confirmation établissement', () => {
           error: null,
         });
       }
-      return Promise.resolve({ data: { success: true }, error: null });
+      return Promise.resolve(reponseParDefaut(nom));
     });
 
     render(
@@ -303,3 +303,11 @@ describe('ListeCandidatures — confirmation établissement', () => {
     await waitFor(() => expect(onAccepted).toHaveBeenCalledOnce());
   });
 });
+
+// Compte qui a la permission candidatures : les commandes « Accepter » et « Refuser » sont rendues (comptes sans cette
+// permission, établissement lu : ListeCandidatures.permission.test.tsx). Déclaré en fin de fichier : les lignes des
+// cas planning ci-dessus sont citées par PlanningExactEtabTests.swift.
+function reponseParDefaut(nom: string) {
+  if (nom !== 'fn_mes_permissions_etab') return { data: { success: true }, error: null };
+  return { data: { success: true, role: 'RH', etablissement_id: 'etab-id', permissions: { candidatures: true, lecture: true } }, error: null };
+}

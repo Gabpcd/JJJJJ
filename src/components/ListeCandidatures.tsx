@@ -14,9 +14,9 @@ import {
   DialogResponsiveContent,
   DialogResponsiveDescription,
   DialogResponsiveFooter,
-  DialogResponsiveHeader,
-  DialogResponsiveTitle,
+  DialogResponsiveHeader, DialogResponsiveTitle,
 } from '@/components/ui/DialogResponsive';
+import { SiPermissionCandidatures } from '@/components/SiPermissionEtab';
 import { creneauxPrevisionnels, type CreneauPointage } from '@/lib/disponibilite-pointage';
 import { formatParis, instantJolene, memeJourParis } from '@/lib/date-heure-paris';
 
@@ -26,7 +26,7 @@ function scoreBadge(score: number) {
   return 'bg-destructive/10 text-destructive';
 }
 
-interface ListeCandidaturesProps {
+interface ListeCandidaturesProps extends Omit<React.ComponentProps<typeof SiPermissionCandidatures>, 'children'> {
   missionId: string;
   /** Lectures bornées à la mission, pour les adhésions secondaires et groupes. */
   chargerCandidaturesHabilitees?: () => Promise<any[]>;
@@ -140,7 +140,7 @@ function getCandidatMatchBadge(
 }
 
 export function ListeCandidatures({
-  missionId,
+  missionId, etablissementId, administration,
   chargerCandidaturesHabilitees,
   chargerPlanningHabilite,
   afficherDetailScore = true,
@@ -481,6 +481,11 @@ export function ListeCandidatures({
                     </div>
                   )}
                 </div>
+                {/* Décision sur une candidature : commandes rendues à l'administration de la plateforme, ou au compte
+                    qui a la permission candidatures sur l'établissement de la mission, celui sur lequel le serveur la
+                    contrôle (fn_traiter_candidature). Rien n'est rendu tant que la permission n'est pas connue.
+                    `administration` et `etablissementId` : props de SiPermissionCandidatures, transmises telles quelles. */}
+                <SiPermissionCandidatures administration={administration} etablissementId={etablissementId}>
                 <div className="flex gap-2 shrink-0 w-full sm:w-auto">
                   <BoutonY2K
                     size="sm"
@@ -506,6 +511,7 @@ export function ListeCandidatures({
                     Refuser
                   </BoutonY2K>
                 </div>
+                </SiPermissionCandidatures>
               </div>
             </div>
           ))}

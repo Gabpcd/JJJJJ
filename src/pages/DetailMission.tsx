@@ -974,7 +974,7 @@ export default function DetailMission({ role = 'ADMIN_ETABLISSEMENT' }: { role?:
         <div id="bloc-candidatures" className="mb-4">
           <h2 className="text-lg font-bold text-foreground mb-3">Candidatures {nbCandidatures > 0 ? `(${nbCandidatures})` : ''}</h2>
           <ListeCandidatures
-            missionId={m.id}
+            missionId={m.id} etablissementId={m.etablissement_id} administration={isAdmin}
             actualisation={actualisationCandidatures}
             missionIntitule={m.intitule}
             missionCreneaux={creneauxBruts}

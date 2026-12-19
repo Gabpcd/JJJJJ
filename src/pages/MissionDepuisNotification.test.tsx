@@ -94,6 +94,13 @@ describe('Route de notification — DOM mémoire, transports simulés',()=>{
     expect(mocks.rpc).toHaveBeenCalledWith('fn_lire_candidatures_mission_habilitee',{p_mission_id:M});
     expect(mocks.rpc.mock.calls.every(([name])=>name==='fn_lire_candidatures_mission_habilitee')).toBe(true);
   });
+  // Commandes « Accepter » et « Refuser » de la liste : leur permission est lue pour l'établissement de la mission
+  // lue, pas pour l'établissement courant du compte ; l'administration de la plateforme les voit sans cette lecture.
+  it.each([['ADMIN_ETABLISSEMENT',false],['ADMIN_GROUPE',false],['SOIGNANT',false],['ADMIN_PLATEFORME',true]])('transmet à la liste l’établissement de la mission (rôle %s, administration=%s)',async(role,administration)=>{
+    mocks.role=role as string;mocks.rpc.mockResolvedValue({data:lecture({etablissement_id:'etab-de-la-mission'}),error:null});
+    affichage();await screen.findByText('Contrôle des candidatures');
+    expect(mocks.props.etablissementId).toBe('etab-de-la-mission');expect(mocks.props.administration).toBe(administration);
+  });
   it('admet le vrai rôle applicatif ADMIN_GROUPE et revient au groupe',async()=>{
     mocks.role='ADMIN_GROUPE';affichage();await screen.findByText('Mission B');
     expect(mocks.from).not.toHaveBeenCalled();expect(screen.getByRole('link').getAttribute('href')).toBe('/groupe/tableau-de-bord');
