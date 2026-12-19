@@ -57,6 +57,28 @@ const ECHEC_MOTEUR_WEBKIT = /^WebKit encountered an internal error$/;
 // chaque rejeu et fait échouer le lot au-delà de deux. Un lot ne contient
 // cette spec qu'une fois, soit six tests : trois rejeux signalent une garde
 // qui se déclenche à tort ou un moteur en panne durable, pas une panne isolée.
+// Journal CI du 19/12/2026 (ipad-portrait, cible « dependance », panne
+// temporaire), premier rejeu consigné en CI : la première forme se déclare,
+// le rejeu rétablit la page, puis le test échoue parce que la page n'a plus
+// aucun des événements « vite:preloadError » qu'il rangeait dans son
+// sessionStorage. Reproduit en local sous WebKit : arrêter le processus
+// réseau du navigateur pendant que la demande du rechargement est en vol
+// donne le même texte du moteur, le même rejeu et le même échec. Le
+// sessionStorage de la page ne survit pas à ce processus : il est vide avant
+// même le rejeu. Ni reload ni goto ne le vident (rejeu forcé sans arrêter le
+// processus : tout y reste). Du WebKit Linux de la CI, seuls le texte du
+// moteur et le stockage vide sont connus.
+// Règle : rien de ce que le test prouve ou prépare ne vit dans le stockage de
+// la page. Les événements sont remis à ce processus par une fonction exposée,
+// au moment où ils se produisent ; le rétablissement du module est reposé à
+// chaque document par un script d'initialisation.
+// Cas restant, laissé en échec : la panne emporte aussi le verrou de reprise
+// de l'application (« jolene:chunk-recovery », dans le même stockage). Quand
+// elle frappe le rechargement automatique d'une panne persistante,
+// l'application ne sait plus qu'elle a déjà rechargé et recharge une fois de
+// plus : un document et un appel du chunk de trop. Le test échoue alors sur
+// ces décomptes, avec son annotation « rejeu-moteur » ; ils ne sont pas
+// assouplis.
 const GARDE_RECHARGEMENT_MS = 5_000;
 const GARDE_PAS_MS = 250;
 for (const cible of ['page', 'dependance'] as const) {
@@ -64,6 +86,8 @@ for (const panne of ['temporaire', 'persistante', 'module'] as const) {
   test(`préchargement ${cible} — ${panne}, erreur d’origine et reprise visible`, async ({ page }, info) => {
     const documents: string[] = [];
     const erreursSecondaires: string[] = [];
+    // Événements « vite:preloadError » de tous les documents du test.
+    const evenements: { cancelled: boolean }[] = [];
     let appelsChunk = 0;
     let retabli = false;
     const navigationsEchouees: string[] = [];
@@ -144,13 +168,17 @@ for (const panne of ['temporaire', 'persistante', 'module'] as const) {
         erreursSecondaires.push('module-undefined');
       }
     });
+    // Chaque événement est remis à ce processus dès qu'il se produit : la preuve ne dépend pas de ce que la
+    // page garde ensuite.
+    await page.exposeFunction('consignerErreurPrechargement', (evenement: { cancelled: boolean }) => {
+      evenements.push(evenement);
+    });
     await page.addInitScript(() => {
       localStorage.setItem('cookie-consent', 'refused');
       window.addEventListener('vite:preloadError', event => {
         queueMicrotask(() => {
-          const precedente = JSON.parse(sessionStorage.getItem('recette-preload') || '[]');
-          precedente.push({ cancelled: event.defaultPrevented });
-          sessionStorage.setItem('recette-preload', JSON.stringify(precedente));
+          void (window as unknown as { consignerErreurPrechargement: (evenement: { cancelled: boolean }) => Promise<void> })
+            .consignerErreurPrechargement({ cancelled: event.defaultPrevented });
         });
       });
     });
@@ -187,7 +215,9 @@ for (const panne of ['temporaire', 'persistante', 'module'] as const) {
       await page.screenshot({ path: info.outputPath('panne-visible.png'), animations: 'disabled' });
       await info.attach('panne-visible-aria', { body: await page.locator('body').ariaSnapshot(), contentType: 'text/plain' });
       retabli = true;
-      if (panne === 'module') await page.evaluate(() => sessionStorage.setItem('recette-module-retablie', '1'));
+      // Reposé à chaque document suivant, rejeu compris : posé une fois dans la page, il partirait avec son
+      // stockage et le chunk lèverait de nouveau son exception.
+      if (panne === 'module') await page.addInitScript(() => sessionStorage.setItem('recette-module-retablie', '1'));
       await page.getByRole('button', { name: 'Rafraîchir la page' }).click();
     }
     await expect(page.getByRole('heading', { name: 'Une question ? Écrivez-nous.' })).toBeVisible();
@@ -212,7 +242,6 @@ for (const panne of ['temporaire', 'persistante', 'module'] as const) {
     expect(garde ? `posée depuis ${Date.now() - garde.posee} ms` : 'levée', 'garde du rechargement en fin de test').toBe('levée');
     expect(documents).toHaveLength((panne === 'persistante' ? 3 : 2) + rejeuxMoteur.length);
     expect(appelsChunk).toBe(panne === 'persistante' ? 3 : 2);
-    const evenements = await page.evaluate(() => JSON.parse(sessionStorage.getItem('recette-preload') || '[]'));
     expect(evenements.length).toBeGreaterThan(0);
     expect(evenements.every((e: { cancelled: boolean }) => e.cancelled === false)).toBe(true);
     expect(erreursSecondaires).toEqual([]);
@@ -225,7 +254,7 @@ for (const panne of ['temporaire', 'persistante', 'module'] as const) {
     } catch (erreur) {
       await info.attach('reprise-chunk-echec', { body: JSON.stringify({ simulationTransport: true, cible, panne,
         documents, navigationsEchouees, rejeuxMoteur, abandonsRejeu, gardeRechargement: etatGarde(), appelsChunk,
-        fournisseur: false }), contentType: 'application/json' }).catch(() => undefined);
+        evenements, fournisseur: false }), contentType: 'application/json' }).catch(() => undefined);
       throw erreur;
     } finally {
       fini = true;
