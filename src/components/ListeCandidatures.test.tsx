@@ -72,7 +72,7 @@ describe('ListeCandidatures — confirmation établissement', () => {
   it('affiche le planning exact avant de déclencher l’acceptation', async () => {
     render(
       <ListeCandidatures
-        missionId="mission-1"
+        missionId="mission-1" etablissementId="etab-id"
         missionIntitule="Garde de nuit"
         missionCreneaux={creneaux}
         missionNbCreneaux={1}
@@ -104,7 +104,7 @@ describe('ListeCandidatures — confirmation établissement', () => {
 
   it('relit la même mission lorsque le clic notification demande une actualisation', async () => {
     resultatCandidatures = { data: [], error: null };
-    const props = { missionId: 'mission-1', onAccepted: vi.fn(), onError: vi.fn(), onSuccess: vi.fn() };
+    const props = { missionId: 'mission-1', etablissementId: 'etab-id', onAccepted: vi.fn(), onError: vi.fn(), onSuccess: vi.fn() };
     const view = render(<ListeCandidatures {...props} actualisation={0} />);
     await waitFor(() => expect(mocks.from).toHaveBeenCalledWith('candidatures'));
     await screen.findByText('En attente de candidats');
@@ -119,7 +119,7 @@ describe('ListeCandidatures — confirmation établissement', () => {
 
     render(
       <ListeCandidatures
-        missionId="mission-1"
+        missionId="mission-1" etablissementId="etab-id"
         missionCreneaux={creneaux}
         missionNbCreneaux={1}
         onAccepted={vi.fn()}
@@ -135,7 +135,7 @@ describe('ListeCandidatures — confirmation établissement', () => {
   it('bloque l’acceptation tant que le planning est incomplet', async () => {
     render(
       <ListeCandidatures
-        missionId="mission-1"
+        missionId="mission-1" etablissementId="etab-id"
         missionCreneaux={[]}
         missionNbCreneaux={1}
         onAccepted={vi.fn()}
@@ -151,7 +151,7 @@ describe('ListeCandidatures — confirmation établissement', () => {
   it('bloque une liste partielle par rapport au nombre contractuel de créneaux', async () => {
     render(
       <ListeCandidatures
-        missionId="mission-1"
+        missionId="mission-1" etablissementId="etab-id"
         missionCreneaux={creneaux}
         missionNbCreneaux={2}
         onAccepted={vi.fn()}
@@ -178,7 +178,7 @@ describe('ListeCandidatures — confirmation établissement', () => {
 
     render(
       <ListeCandidatures
-        missionId="mission-1"
+        missionId="mission-1" etablissementId="etab-id"
         missionCreneaux={creneaux}
         missionNbCreneaux={1}
         onAccepted={vi.fn()}
@@ -212,7 +212,7 @@ describe('ListeCandidatures — confirmation établissement', () => {
   it('utilise aussi le wrapper établissement pour refuser sans planning confirmé', async () => {
     render(
       <ListeCandidatures
-        missionId="mission-1"
+        missionId="mission-1" etablissementId="etab-id"
         missionCreneaux={creneaux}
         missionNbCreneaux={1}
         onAccepted={vi.fn()}
@@ -243,7 +243,7 @@ describe('ListeCandidatures — confirmation établissement', () => {
 
     render(
       <ListeCandidatures
-        missionId="mission-1"
+        missionId="mission-1" etablissementId="etab-id"
         missionCreneaux={creneaux}
         missionNbCreneaux={1}
         missionProfession="AS"
@@ -276,7 +276,7 @@ describe('ListeCandidatures — confirmation établissement', () => {
     }]);
     render(
       <ListeCandidatures
-        missionId="mission-medecin"
+        missionId="mission-medecin" etablissementId="etab-id"
         missionCreneaux={creneaux}
         missionNbCreneaux={1}
         missionProfession="MEDECIN"

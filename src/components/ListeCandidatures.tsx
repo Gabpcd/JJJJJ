@@ -26,8 +26,8 @@ function scoreBadge(score: number) {
   return 'bg-destructive/10 text-destructive';
 }
 
-interface ListeCandidaturesProps extends Omit<React.ComponentProps<typeof SiPermissionCandidatures>, 'children'> {
-  missionId: string;
+interface ListeCandidaturesProps {
+  missionId: string; etablissementId: string; administration?: boolean;
   /** Lectures bornées à la mission, pour les adhésions secondaires et groupes. */
   chargerCandidaturesHabilitees?: () => Promise<any[]>;
   chargerPlanningHabilite?: () => Promise<CreneauPointage[]>;
@@ -481,11 +481,11 @@ export function ListeCandidatures({
                     </div>
                   )}
                 </div>
-                {/* Décision sur une candidature : commandes rendues à l'administration de la plateforme, ou au compte
-                    qui a la permission candidatures sur l'établissement de la mission, celui sur lequel le serveur la
-                    contrôle (fn_traiter_candidature). Rien n'est rendu tant que la permission n'est pas connue.
-                    `administration` et `etablissementId` : props de SiPermissionCandidatures, transmises telles quelles. */}
-                <SiPermissionCandidatures administration={administration} etablissementId={etablissementId}>
+                {/* Décision sur une candidature : commandes rendues à l'administration de la plateforme (`administration`), ou au compte qui a la
+                    permission candidatures sur l'établissement de la mission (`etablissementId`, obligatoire : le serveur contrôle chaque décision
+                    sur lui, fn_traiter_candidature). Masquées pendant la lecture des droits, et quand elle a abouti sans la permission (refus compris).
+                    Lecture en échec (réseau, serveur) : rendues (`ouvertSiEchecLecture`), décider ne dépend pas d'une lecture annexe, le serveur contrôle. */}
+                <SiPermissionCandidatures administration={administration} etablissementId={etablissementId} ouvertSiEchecLecture>
                 <div className="flex gap-2 shrink-0 w-full sm:w-auto">
                   <BoutonY2K
                     size="sm"

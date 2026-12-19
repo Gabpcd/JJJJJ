@@ -16,7 +16,7 @@ afterEach(()=>{cleanup();vi.unstubAllGlobals();});
 it('utilise les lecteurs B injectés et reconfirme un planning modifié avant la décision',async()=>{
  const lire=vi.fn().mockResolvedValue([candidate]);const changed={...slot,fin:'2026-10-10T17:00:00Z'};
  const planning=vi.fn().mockResolvedValueOnce([slot]).mockResolvedValue([changed]);const success=vi.fn();const accepted=vi.fn();
- render(<ListeCandidatures missionId='mission-B' missionCreneaux={[slot]} missionNbCreneaux={1} chargerCandidaturesHabilitees={lire} chargerPlanningHabilite={planning} onAccepted={accepted} onSuccess={success} onError={vi.fn()}/>);
+ render(<ListeCandidatures missionId='mission-B' etablissementId='etab-B' missionCreneaux={[slot]} missionNbCreneaux={1} chargerCandidaturesHabilitees={lire} chargerPlanningHabilite={planning} onAccepted={accepted} onSuccess={success} onError={vi.fn()}/>);
  fireEvent.click(await screen.findByRole('button',{name:'Accepter cette candidature'}));
  fireEvent.click(await screen.findByRole('button',{name:'Confirmer et assigner'}));
  expect(await screen.findByText(/Le planning a changé depuis l’ouverture/)).toBeTruthy();expect(rpcHorsPermissions()).toEqual([]);
@@ -25,13 +25,13 @@ it('utilise les lecteurs B injectés et reconfirme un planning modifié avant la
  expect(mocks.from).not.toHaveBeenCalled();await waitFor(()=>expect(accepted).toHaveBeenCalledTimes(1));expect(planning).toHaveBeenCalledTimes(3);
 });
 it('un lecteur habilité refusé ne retombe jamais sur la lecture générique',async()=>{
- render(<ListeCandidatures missionId='mission-B' missionCreneaux={[slot]} missionNbCreneaux={1} chargerCandidaturesHabilitees={async()=>{throw new Error('Adhésion révoquée');}} chargerPlanningHabilite={async()=>[slot]} onAccepted={vi.fn()} onSuccess={vi.fn()} onError={vi.fn()}/>);
+ render(<ListeCandidatures missionId='mission-B' etablissementId='etab-B' missionCreneaux={[slot]} missionNbCreneaux={1} chargerCandidaturesHabilitees={async()=>{throw new Error('Adhésion révoquée');}} chargerPlanningHabilite={async()=>[slot]} onAccepted={vi.fn()} onSuccess={vi.fn()} onError={vi.fn()}/>);
  expect(await screen.findByText(/Adhésion révoquée/)).toBeTruthy();expect(mocks.from).not.toHaveBeenCalled();expect(mocks.rpc).not.toHaveBeenCalled();expect(screen.queryByRole('button',{name:'Accepter cette candidature'})).toBeNull();
 });
 
 it('affiche les évaluations connues sans proposer le profil groupe non routé',async()=>{
  const note={...candidate,soignant:{...candidate.soignant,score_fiabilite:84,total_missions_terminees:9,note_moyenne:4.6,nb_evaluations:7}};
- render(<ListeCandidatures missionId='mission-B' missionCreneaux={[slot]} missionNbCreneaux={1} chargerCandidaturesHabilitees={async()=>[note]} chargerPlanningHabilite={async()=>[slot]} afficherDetailScore={false} onAccepted={vi.fn()} onSuccess={vi.fn()} onError={vi.fn()}/>);
+ render(<ListeCandidatures missionId='mission-B' etablissementId='etab-B' missionCreneaux={[slot]} missionNbCreneaux={1} chargerCandidaturesHabilitees={async()=>[note]} chargerPlanningHabilite={async()=>[slot]} afficherDetailScore={false} onAccepted={vi.fn()} onSuccess={vi.fn()} onError={vi.fn()}/>);
  expect(await screen.findByText(/84\/100/)).toBeTruthy();expect(screen.getByText(/4.6\/5/)).toBeTruthy();
  expect(screen.queryByText("Pas encore d'évaluation")).toBeNull();expect(mocks.score).not.toHaveBeenCalled();
 });

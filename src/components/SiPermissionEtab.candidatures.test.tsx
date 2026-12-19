@@ -1,7 +1,7 @@
 import React from 'react';
 import { render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { SiPermissionCandidatures } from './SiPermissionEtab';
+import { SiPermissionCandidatures, SiPermissionEtab } from './SiPermissionEtab';
 
 // Commande « Proposer » (DetailMission.tsx : recommandations et remplaçant d'urgence ; PoolUrgenceEtablissement.tsx) :
 // même prédicat que les autres commandes de candidature (permission candidatures lue par fn_mes_permissions_etab),
@@ -20,7 +20,7 @@ const monter = (administration = false) => render(
 );
 const commande = () => screen.queryByRole('button', { name: 'Proposer' });
 
-beforeEach(() => { mocks.rpc.mockReset(); });
+beforeEach(() => { mocks.rpc.mockReset(); mocks.auth = { user: { id: 'membre-id' } }; });
 
 describe('Commande « Proposer » — permission candidatures', () => {
   for (const role of ['PROPRIETAIRE', 'ADMIN_GROUPE', 'RH']) {
@@ -112,5 +112,101 @@ describe('Commande « Proposer » — permission lue pour l’établissement de 
     render(<SiPermissionCandidatures administration etablissementId={ETAB_MISSION}><button type="button">Proposer</button></SiPermissionCandidatures>);
     expect(commande()).not.toBeNull();
     expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+});
+
+// Lecture des droits en échec (réseau, serveur) : la permission est inconnue. Par défaut, la commande de candidature
+// n'est pas affichée (« Proposer »). Avec `ouvertSiEchecLecture` (« Accepter » et « Refuser », ListeCandidatures), elle
+// l'est, dans ce seul cas : ni pendant la lecture, ni quand la lecture a abouti sans la permission.
+describe('Commandes de candidature — lecture des droits en échec', () => {
+  const ECHEC = { data: null, error: { message: 'réseau' } };
+  const REFUS = { data: { success: false, role: null, permissions: {} }, error: null };
+  const SANS_ROLE = { data: { success: true, role: null, etablissement_id: null, permissions: {} }, error: null };
+  const monterOuvert = (ouvertSiEchecLecture = true) => render(
+    <SiPermissionCandidatures ouvertSiEchecLecture={ouvertSiEchecLecture} etablissementId="etab-mission"><button type="button">Refuser</button></SiPermissionCandidatures>,
+  );
+  const decision = () => screen.queryByRole('button', { name: 'Refuser' });
+  const lue = () => waitFor(() => expect(mocks.rpc).toHaveBeenCalledWith('fn_mes_permissions_etab', { p_etablissement_id: 'etab-mission' }));
+  /** Laisse l'état de la lecture s'appliquer avant de constater une absence. */
+  const lectureAppliquee = async () => { await lue(); await mocks.rpc.mock.results[0].value; await new Promise(resolve => setTimeout(resolve, 0)); };
+
+  it('« Proposer » (sans `ouvertSiEchecLecture`) : absente', async () => {
+    mocks.rpc.mockResolvedValue(ECHEC);
+    monter();
+    await waitFor(() => expect(mocks.rpc).toHaveBeenCalledTimes(1));
+    await mocks.rpc.mock.results[0].value; await new Promise(resolve => setTimeout(resolve, 0));
+    expect(commande()).toBeNull();
+  });
+
+  it('`ouvertSiEchecLecture` : affichée quand la lecture échoue', async () => {
+    mocks.rpc.mockResolvedValue(ECHEC);
+    monterOuvert();
+    await waitFor(() => expect(decision()).not.toBeNull());
+    expect(mocks.rpc.mock.calls).toEqual([['fn_mes_permissions_etab', { p_etablissement_id: 'etab-mission' }]]);
+  });
+
+  it('`ouvertSiEchecLecture={false}` : absente quand la lecture échoue, comme sans la prop', async () => {
+    mocks.rpc.mockResolvedValue(ECHEC);
+    monterOuvert(false);
+    await lectureAppliquee();
+    expect(decision()).toBeNull();
+  });
+
+  it('`ouvertSiEchecLecture` : absente pendant la lecture', async () => {
+    mocks.rpc.mockReturnValue(new Promise(() => {}));
+    monterOuvert();
+    await lue();
+    expect(decision()).toBeNull();
+  });
+
+  for (const [titre, reponseLue] of [
+    ['lecture aboutie sans la permission', reponse('LECTURE_SEULE', false)],
+    ['lecture refusée par le serveur (`success: false`)', REFUS],
+    ['lecture aboutie pour un compte sans rôle sur l’établissement', SANS_ROLE],
+  ] as const) {
+    it(`\`ouvertSiEchecLecture\` : absente, ${titre}`, async () => {
+      mocks.rpc.mockResolvedValue(reponseLue);
+      monterOuvert();
+      await lectureAppliquee();
+      expect(decision()).toBeNull();
+    });
+  }
+
+  it('`ouvertSiEchecLecture` : affichée quand la permission est accordée', async () => {
+    mocks.rpc.mockResolvedValue(reponse('RH', true));
+    monterOuvert();
+    await waitFor(() => expect(decision()).not.toBeNull());
+  });
+
+  it('`ouvertSiEchecLecture`, compte non connecté : absente, aucune lecture', async () => {
+    mocks.auth = { user: null };
+    mocks.rpc.mockResolvedValue(ECHEC);
+    monterOuvert();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(decision()).toBeNull();
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it('`ouvertSiEchecLecture` sur la garde : le contenu, pas `fallback` ; sans la prop, `fallback`', async () => {
+    mocks.rpc.mockResolvedValue(ECHEC);
+    const { unmount } = render(
+      <SiPermissionEtab permission="candidatures" ouvertSiEchecLecture fallback={<p>Repli</p>}><button type="button">Refuser</button></SiPermissionEtab>,
+    );
+    await waitFor(() => expect(decision()).not.toBeNull());
+    expect(screen.queryByText('Repli')).toBeNull();
+    unmount();
+    render(<SiPermissionEtab permission="candidatures" fallback={<p>Repli</p>}><button type="button">Refuser</button></SiPermissionEtab>);
+    expect(await screen.findByText('Repli')).toBeInTheDocument();
+    expect(decision()).toBeNull();
+  });
+
+  it('`siErreur` et `ouvertSiEchecLecture` ne se fournissent pas ensemble (type) ; un appelant non typé obtient `siErreur`', async () => {
+    mocks.rpc.mockResolvedValue(ECHEC);
+    render(
+      // @ts-expect-error Deux réponses au même échec de lecture : le type refuse de les fournir ensemble.
+      <SiPermissionEtab permission="candidatures" ouvertSiEchecLecture siErreur={() => <p>Bloc de reprise</p>}><button type="button">Refuser</button></SiPermissionEtab>,
+    );
+    expect(await screen.findByText('Bloc de reprise')).toBeInTheDocument();
+    expect(decision()).toBeNull();
   });
 });

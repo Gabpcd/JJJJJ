@@ -430,17 +430,24 @@ for (const cas of [
   });
 }
 
-// Liste des candidatures de la mission (#bloc-candidatures) : les commandes « Accepter » et « Refuser » suivent la même
-// règle que « Proposer » — rendues à l'administration de la plateforme, ou au compte qui a la permission candidatures
-// sur l'établissement de la mission, celui sur lequel le serveur la contrôle (fn_traiter_candidature). La liste, elle,
-// reste lisible. Candidature en attente posée dans la simulation.
+// Liste des candidatures de la mission (#bloc-candidatures) : les commandes « Accepter » et « Refuser » sont rendues à
+// l'administration de la plateforme, ou au compte qui a la permission candidatures sur l'établissement de la mission,
+// celui sur lequel le serveur la contrôle (fn_traiter_candidature). La liste, elle, reste lisible. Candidature en
+// attente posée dans la simulation.
+// Lecture des droits en échec (`panne` : fn_mes_permissions_etab rendue en 503, aucune autre lecture touchée) : les deux
+// commandes restent rendues, sans message ni reprise — décider d'une candidature ne dépend pas de cette lecture et le
+// serveur contrôle chaque décision. « Proposer », elle, n'est pas rendue. Lecture rétablie pour un compte sans la
+// permission : les deux commandes sont retirées.
+const ERREUR_503 = /^Failed to load resource: the server responded with a status of 503(?: \(.*\))?$/;
 for (const cas of [
   { titre: 'ÉTABLISSEMENT — candidatures, plusieurs établissements, permission sur l’établissement courant seulement : ni « Accepter » ni « Refuser », liste lisible, reprise',
-    cle: 'plusieurs-etablissements-courant-seul', role: 'ADMIN_ETABLISSEMENT' as const, courant: true, mission: false, commandes: false },
+    cle: 'plusieurs-etablissements-courant-seul', role: 'ADMIN_ETABLISSEMENT' as const, courant: true, mission: false, commandes: false, panne: false },
   { titre: 'ÉTABLISSEMENT — candidatures, plusieurs établissements, permission sur l’établissement de la mission seulement : « Accepter » et « Refuser », reprise',
-    cle: 'plusieurs-etablissements-mission-seule', role: 'ADMIN_ETABLISSEMENT' as const, courant: false, mission: true, commandes: true },
+    cle: 'plusieurs-etablissements-mission-seule', role: 'ADMIN_ETABLISSEMENT' as const, courant: false, mission: true, commandes: true, panne: false },
   { titre: 'ADMINISTRATION — candidatures : « Accepter » et « Refuser » sans permission d’équipe, reprise',
-    cle: 'administration', role: 'ADMIN_PLATEFORME' as const, courant: false, mission: false, commandes: true },
+    cle: 'administration', role: 'ADMIN_PLATEFORME' as const, courant: false, mission: false, commandes: true, panne: false },
+  { titre: 'ÉTABLISSEMENT — candidatures, lecture des droits en échec : « Accepter » et « Refuser » rendues, « Proposer » non, reprise ; lecture rétablie sans la permission : commandes retirées',
+    cle: 'lecture-droits-en-echec', role: 'ADMIN_ETABLISSEMENT' as const, courant: false, mission: false, commandes: true, panne: true },
 ]) {
   test(cas.titre, async ({ context, page }, info) => {
     const administration = cas.role === 'ADMIN_PLATEFORME';
@@ -455,10 +462,15 @@ for (const cas of [
     const erreursConsole: string[] = [];
     page.on('console', message => { if (message.type() === 'error') erreursConsole.push(message.text()); });
     const demandes: Array<string | null> = [];
+    let panne = cas.panne; let echecs = 0;
     await page.route('**/rest/v1/rpc/fn_mes_permissions_etab', route => {
       if (route.request().method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
       const demande = (route.request().postDataJSON() as { p_etablissement_id?: string | null }).p_etablissement_id ?? null;
       demandes.push(demande);
+      if (panne) {
+        echecs += 1;
+        return route.fulfill({ status: 503, json: { message: 'Lecture des droits indisponible (simulation)' }, headers: cors });
+      }
       const candidatures = demande === ids.etablissement ? cas.mission : cas.courant;
       return route.fulfill({ json: { success: true, role: candidatures ? 'RH' : 'LECTURE_SEULE', etablissement_id: demande,
         permissions: { lecture: true, missions: false, candidatures, contrats: false, pointage: false } }, headers: cors });
@@ -472,7 +484,7 @@ for (const cas of [
     const accepter = () => bloc.getByRole('button', { name: 'Accepter cette candidature', exact: true });
     const refuser = () => bloc.getByRole('button', { name: 'Refuser cette candidature', exact: true });
     const decisions = () => state.calls.filter(c => c.name === 'fn_traiter_candidature_planning_v1' && c.method === 'POST');
-    const verifier = async () => {
+    const verifier = async (commandes = cas.commandes) => {
       // La liste est lue quel que soit le droit : titre, section, candidat, message, rappel des conditions.
       await expect(bloc.getByRole('heading', { name: 'Candidatures (1)', exact: true })).toBeVisible();
       await expect(bloc.getByText('En attente (1)', { exact: true })).toBeVisible();
@@ -483,9 +495,13 @@ for (const cas of [
         await expect.poll(() => demandes.includes(ids.etablissement), { message: 'permission lue pour l’établissement de la mission' }).toBe(true);
       }
       await lectures.repos();
-      await expect(accepter()).toHaveCount(cas.commandes ? 1 : 0);
-      await expect(refuser()).toHaveCount(cas.commandes ? 1 : 0);
-      if (cas.commandes) { await expect(accepter()).toBeEnabled(); await expect(refuser()).toBeEnabled(); }
+      await expect(accepter()).toHaveCount(commandes ? 1 : 0);
+      await expect(refuser()).toHaveCount(commandes ? 1 : 0);
+      if (commandes) { await expect(accepter()).toBeEnabled(); await expect(refuser()).toBeEnabled(); }
+      // Aucun message ni reprise dans la liste, lecture des droits en échec comprise.
+      await expect(bloc.getByRole('button', { name: 'Réessayer' })).toHaveCount(0);
+      await expect(bloc.getByRole('status')).toHaveCount(0);
+      await expect(bloc.getByRole('alert')).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth),
         'aucun débordement horizontal').toBe(true);
     };
@@ -507,6 +523,21 @@ for (const cas of [
       expect(decisions()).toEqual([]);
     }
 
+    if (cas.panne) {
+      // Toutes les lectures des droits ont échoué, celle de l'établissement de la mission comprise.
+      expect(echecs).toBe(demandes.length);
+      expect(demandes).toContain(ids.etablissement);
+      // « Proposer » ne suit pas la règle des deux commandes de décision : lecture en échec, elle n'est pas rendue.
+      await appuyer(onglet(page), info);
+      await expect(onglet(page)).toHaveAttribute('aria-selected', 'true');
+      const panneau = page.getByRole('tabpanel');
+      for (const r of RECOMMANDATIONS) await expect(ligne(page, `${r.prenom} ${r.nom}`)).toBeVisible();
+      await lectures.repos();
+      await expect(panneau.getByRole('button', { name: 'Proposer', exact: true })).toHaveCount(0);
+      await preuve(panneau, `candidatures-${cas.cle}-recommandations`, info);
+      await expect(accepter()).toHaveCount(1); await expect(refuser()).toHaveCount(1);
+    }
+
     // Reprise après rechargement : même état.
     await lectures.repos();
     demandes.length = 0;
@@ -515,11 +546,25 @@ for (const cas of [
     await preuve(bloc, `candidatures-${cas.cle}-reprise`, info);
     await lectures.repos();
 
+    if (cas.panne) {
+      // Lecture rétablie, compte sans la permission sur l'établissement de la mission : les deux commandes sont retirées.
+      const echecsPendantLaPanne = echecs;
+      panne = false; demandes.length = 0;
+      await page.reload();
+      await verifier(false);
+      await preuve(bloc, `candidatures-${cas.cle}-lecture-retablie`, info);
+      await lectures.repos();
+      expect(echecs).toBe(echecsPendantLaPanne);
+    }
+
     expect(decisions()).toEqual([]);
     expect(state.candidature.statut).toBe('EN_ATTENTE');
     expect(serveur.appels).toEqual([]);
     expect(serveur.interdits).toEqual([]);
-    expect(erreursConsole, 'aucune erreur de console').toEqual([]);
+    // Console : aucune erreur, hormis celle que le navigateur écrit pour chaque lecture des droits rendue en 503.
+    expect(erreursConsole.filter(erreur => !ERREUR_503.test(erreur)), 'aucune autre erreur de console').toEqual([]);
+    expect(erreursConsole.length, 'au plus une erreur de console par lecture en échec').toBeLessThanOrEqual(echecs);
+    if (!cas.panne) expect(echecs).toBe(0);
     expect(state.unknown).toEqual([]); expect(state.external).toEqual([]); expect(state.errors).toEqual([]);
   });
 }
