@@ -50,6 +50,18 @@ Le résumé JSON filtré est émis dans le log et écrit dans
 `$RUNNER_TEMP/contrat-v11-sql-proof.json` ; aucun corps fournisseur, SQL, jeton,
 URL libre, trace navigateur ou donnée utilisateur n'y apparaît.
 
+Depuis le 10 décembre 2026, un refus `catalogue_divergent` dit lequel des
+épinglages refuse : le résumé porte `ecarts_catalogue`, et la même ligne
+(`catalogue_divergent {"phase":…,"ecarts":…}`) part en annotation d'erreur et
+dans le résumé du job. Les noms publiés viennent de `catalogue-attendu.json` ;
+une valeur lue n'apparaît que sous une forme fixe (empreinte md5, compteur,
+booléen, absence), jamais un texte, un nom ni une clé lus à distance. Le
+catalogue couvre les schémas Auth et Storage, que la plateforme modifie sans
+migration du dépôt (par exemple à une restauration du staging) : sans ce
+diagnostic, le refus ne distinguait pas cette cause d'une dérive du schéma
+applicatif. C'est un diagnostic, pas une autorisation : la consigne ci-dessus
+reste entière, aucun réépinglage automatique.
+
 ## Préflight LIVE lu le 30 septembre 2026
 
 Lectures SELECT seules sur staging : 29 tables (colonnes/defaults, contraintes,

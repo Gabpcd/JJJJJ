@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { resolve, join, dirname } from 'node:path';
 import { test } from 'node:test';
 import { parse } from 'yaml';
-import { assembler, chargerEntrees, contexte, executerPreuve, STAGING_REF, DRAFT_SHA256 } from '../../scripts/ci/contrat-v11-sql-proof.mjs';
+import { assembler, chargerEntrees, contexte, executerPreuve, ecartsCatalogue, ligneRefus, STAGING_REF, DRAFT_SHA256 } from '../../scripts/ci/contrat-v11-sql-proof.mjs';
 import { createHash } from 'node:crypto';
 
 const root = resolve(import.meta.dirname, '../..');
@@ -87,6 +87,36 @@ test('catalogue/cron/résidu divergent : refus avant transaction', async () => {
     await assert.rejects(executerPreuve(env, t.options), /catalogue_divergent/);
     assert.equal(t.appels.length, 1);
   }
+});
+
+test('catalogue divergent : le rapport nomme les épinglages en écart, valeurs de forme fixe seulement', async () => {
+  const e = entrees();
+  assert.deepEqual(ecartsCatalogue([e.attendu], e.attendu), {});
+  // Restauration du staging : la plateforme rejoue ses migrations Storage, sans migration du dépôt.
+  const restaure = { ...e.attendu, tables_md5: { ...e.attendu.tables_md5, 'storage.buckets': 'f'.repeat(32) }, storage_prefixes_absent: false };
+  const t = transport(e, { 1: [restaure] });
+  await assert.rejects(executerPreuve(env, t.options), /catalogue_divergent/);
+  assert.equal(t.appels.length, 1); assert.equal(t.rapports[0].transaction_tentee, false);
+  assert.deepEqual(t.rapports[0].ecarts_catalogue, { tables_md5: { 'storage.buckets': 'f'.repeat(32) }, storage_prefixes_absent: false });
+  assert.equal(ligneRefus('catalogue_divergent', t.rapports[0]),
+    `catalogue_divergent {"phase":"preflight","ecarts":{"tables_md5":{"storage.buckets":"${'f'.repeat(32)}"},"storage_prefixes_absent":false}}`);
+  // Valeur, nom ou clé lus hors forme fixe : jamais recopiés, seulement comptés ou masqués.
+  const hostile = { ...e.attendu, fonctions_md5: { ...e.attendu.fonctions_md5, 'auth.uid()': codePrive, 'auth.jwt()': null, [codePrive]: 'x' },
+    collisions: codePrive, roles_md5: codePrive, crons_actifs: 3, buckets_prives: -1, [codePrive]: codePrive };
+  delete hostile.session_postgres;
+  const ecarts = ecartsCatalogue([hostile], e.attendu);
+  assert.deepEqual(ecarts, { fonctions_md5: { 'auth.jwt()': null, 'auth.uid()': '<non publiable>', '<inconnus>': 1 }, collisions: '<non publiable>',
+    crons_actifs: 3, roles_md5: '<non publiable>', buckets_prives: '<non publiable>', session_postgres: '<absent>', '<cles inconnues>': 1 });
+  sansSecret(ecarts);
+  for (const rows of [[], {}, [null], [[e.attendu]], [e.attendu, e.attendu], [{ error: codePrive }]]) assert.deepEqual(ecartsCatalogue(rows, e.attendu), { reponse: 'FORME' });
+  // Même diagnostic au contrôle indépendant, après une transaction annulée ; rien quand tout concorde.
+  const apres = transport(e, { 3: [{ ...e.attendu, crons_actifs: 1 }] });
+  await assert.rejects(executerPreuve(env, apres.options), /catalogue_divergent/);
+  assert.equal(apres.rapports[0].sentinelle, true); assert.equal(apres.rapports[0].phase, 'controle_independant');
+  assert.deepEqual(apres.rapports[0].ecarts_catalogue, { crons_actifs: 1 });
+  assert.equal(ligneRefus('catalogue_divergent', apres.rapports[0]), 'catalogue_divergent {"phase":"controle_independant","ecarts":{"crons_actifs":1}}');
+  const vert = transport(e); assert.equal((await executerPreuve(env, vert.options)).ecarts_catalogue, null);
+  assert.equal(ligneRefus('contexte_ci_refuse', null), 'contexte_ci_refuse {"phase":"local"}');
 });
 
 test('sentinelle strictement typée : refus reste rouge malgré vérification indépendante propre', async () => {

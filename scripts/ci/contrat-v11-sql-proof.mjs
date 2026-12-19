@@ -1,6 +1,6 @@
 // Recette de draft uniquement : aucun bootstrap, session Auth ou fournisseur.
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
@@ -67,8 +67,38 @@ ROLLBACK;
 `;
 }
 
-function catalogueValide(rows, attendu) {
-  if (!Array.isArray(rows) || rows.length !== 1 || !isDeepStrictEqual(rows[0], attendu)) refuser('catalogue_divergent');
+// Écarts entre le catalogue lu et le fichier attendu versionné : `catalogue_divergent` seul ne
+// disait pas lequel des épinglages refuse (29 tables, 52 fonctions, schémas Auth et Storage
+// compris, que la plateforme modifie sans migration, par exemple à une restauration du staging).
+// Les noms publiés viennent du fichier attendu. Une valeur lue ne l'est que sous une forme fixe
+// (empreinte md5, compteur, booléen, absence) : jamais un texte, un nom ni une clé lus à distance.
+// Diagnostic seulement : le fichier attendu reste épinglé, aucun réépinglage automatique.
+const NON_PUBLIABLE = '<non publiable>';
+const estObjet = valeur => valeur !== null && typeof valeur === 'object' && !Array.isArray(valeur);
+const publiable = valeur => (valeur === undefined ? '<absent>'
+  : valeur === null || typeof valeur === 'boolean' || (Number.isInteger(valeur) && valeur >= 0 && valeur <= 1_000_000)
+    || (typeof valeur === 'string' && /^[a-f0-9]{32}$/.test(valeur)) ? valeur : NON_PUBLIABLE);
+export function ecartsCatalogue(rows, attendu) {
+  if (!Array.isArray(rows) || rows.length !== 1 || !estObjet(rows[0])
+    || !Object.keys(attendu).some(cle => Object.hasOwn(rows[0], cle))) return { reponse: 'FORME' };
+  const lu = rows[0], ecarts = {};
+  for (const [cle, valeur] of Object.entries(attendu)) {
+    if (isDeepStrictEqual(lu[cle], valeur)) continue;
+    if (!estObjet(valeur)) { ecarts[cle] = publiable(lu[cle]); continue; }
+    if (!estObjet(lu[cle])) { ecarts[cle] = lu[cle] === undefined ? '<absent>' : NON_PUBLIABLE; continue; }
+    ecarts[cle] = Object.fromEntries(Object.keys(valeur).filter(nom => !isDeepStrictEqual(lu[cle][nom], valeur[nom]))
+      .map(nom => [nom, publiable(lu[cle][nom])]));
+    const inconnus = Object.keys(lu[cle]).filter(nom => !Object.hasOwn(valeur, nom)).length;
+    if (inconnus > 0) ecarts[cle]['<inconnus>'] = inconnus;
+  }
+  const inconnues = Object.keys(lu).filter(cle => !Object.hasOwn(attendu, cle)).length;
+  if (inconnues > 0) ecarts['<cles inconnues>'] = inconnues;
+  return ecarts;
+}
+function catalogueValide(rows, attendu, rapport) {
+  if (Array.isArray(rows) && rows.length === 1 && isDeepStrictEqual(rows[0], attendu)) return;
+  rapport.ecarts_catalogue = ecartsCatalogue(rows, attendu);
+  refuser('catalogue_divergent');
 }
 function sentinelleValide(rows) {
   if (!isDeepStrictEqual(rows, [{ preuve: 'CONTRAT_V11_SQL_ROLLBACK', annule: true }])) refuser('sentinelle_invalide');
@@ -80,7 +110,8 @@ export async function executerPreuve(env, { fetchImpl = fetch, entrees = charger
   const sql = assembler(entrees);
   const rapport = { ...execution, draft_sha256: sha(entrees.draft), suite_sha256: sha(entrees.suite),
     catalogue_sha256: sha(entrees.catalogueSql), attendu_sha256: sha(JSON.stringify(entrees.attendu)), phase: 'preflight', succes: false,
-    transaction_tentee: false, sentinelle: false, controle_independant: false, erreur_transaction: null, erreur_controle: null, erreur: null };
+    transaction_tentee: false, sentinelle: false, controle_independant: false, erreur_transaction: null, erreur_controle: null, erreur: null,
+    ecarts_catalogue: null };
   async function requete(query, timeout) {
     let response;
     try {
@@ -92,7 +123,7 @@ export async function executerPreuve(env, { fetchImpl = fetch, entrees = charger
     try { return await response.json(); } catch { refuser('reponse_json_invalide'); }
   }
   try {
-    catalogueValide(await requete(entrees.catalogueSql, 35000), entrees.attendu);
+    catalogueValide(await requete(entrees.catalogueSql, 35000), entrees.attendu, rapport);
     rapport.phase = 'transaction';
     rapport.transaction_tentee = true;
     try {
@@ -106,7 +137,7 @@ export async function executerPreuve(env, { fetchImpl = fetch, entrees = charger
       // de la transaction, suppression compensatoire ou appel Auth Admin.
       rapport.phase = 'controle_independant';
       try {
-        catalogueValide(await requete(entrees.catalogueSql, 35000), entrees.attendu);
+        catalogueValide(await requete(entrees.catalogueSql, 35000), entrees.attendu, rapport);
         rapport.controle_independant = true;
       } catch (erreur) {
         rapport.erreur_controle = erreur instanceof Refus ? erreur.code : 'erreur_interne';
@@ -121,19 +152,30 @@ export async function executerPreuve(env, { fetchImpl = fetch, entrees = charger
     throw new Refus(rapport.erreur);
   } finally {
     // Jamais de corps fournisseur, SQL, URL, exception libre ou jeton publié.
+    // ecarts_catalogue : noms du fichier attendu et valeurs de forme fixe seulement.
     conserver(rapport);
   }
 }
 
+// Ligne du refus, identique au journal et au résumé du job : code fixe, phase, puis les écarts.
+export function ligneRefus(code, rapport) {
+  const detail = { phase: rapport?.phase ?? 'local', ...(rapport?.ecarts_catalogue ? { ecarts: rapport.ecarts_catalogue } : {}) };
+  return `${code} ${JSON.stringify(detail)}`;
+}
+
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  let dernier = null;
   const conserver = rapport => {
+    dernier = rapport;
     const filtre = `${JSON.stringify(rapport)}\n`;
     if (process.env.RUNNER_TEMP) writeFileSync(resolve(process.env.RUNNER_TEMP, 'contrat-v11-sql-proof.json'), filtre, { mode: 0o600 });
     process.stdout.write(filtre);
   };
   try { await executerPreuve(process.env, { conserver }); }
   catch (erreur) {
-    process.stderr.write(`Contrat v11 : ${erreur instanceof Refus ? erreur.code : 'erreur_interne'}.\n`);
+    const ligne = ligneRefus(erreur instanceof Refus ? erreur.code : 'erreur_interne', dernier);
+    process.stderr.write(`::error::Contrat v11 : ${ligne}\n`);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `Preuve SQL du contrat v1.1 : \`${ligne}\`\n`);
     process.exitCode = 1;
   }
 }
