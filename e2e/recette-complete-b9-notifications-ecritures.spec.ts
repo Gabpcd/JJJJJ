@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { creerMissionSimulee, ids as idsMission, now } from './helpers/recette-complete-mission';
-import { simulerEtablissement, entrer as entrerEtablissement, ids as idsEtab, etablissement, stabiliserLectures }
+import { simulerEtablissement, entrer as entrerEtablissement, ids as idsEtab, etablissement, stabiliserLectures, suivreLectures }
   from './helpers/recette-complete-etablissement';
 
 // B9, migration 20261210110000 : aucun compte n'insère dans public.notifications. Simulation fermée (vraie interface,
@@ -147,6 +147,14 @@ test('ÉTABLISSEMENT → SOIGNANT — dépôt du contrat de travail : refus dit,
   try {
     await simulation.installer(contexteSoignant, 'SOIGNANT');
     const soignant = await contexteSoignant.newPage();
+    // Règle : la page du soignant ne change de document qu'une fois ses lectures au repos. Sa page mission lance
+    // la messagerie en dernier, par une chaîne (conversation, messages, puis fn_marquer_messages_lus et
+    // fn_est_bloque) que le bloc attendu plus bas ne retient pas. Un goto parti au milieu laisse le maillon
+    // suivant démarrer pendant la navigation : WebKit le refuse et le signale en erreur de page (« … due to
+    // access control checks. »), relevée par state.errors ; l'erreur n'est ni filtrée ni tolérée. Cette page
+    // vient du harnais de mission, que stabiliserLectures() ne suit pas (elle rendrait la main sans attendre) :
+    // suivreLectures() la suit et rend l'attente, qui échoue avec son message si le repos ne vient pas.
+    const reposSoignant = suivreLectures(soignant);
     await soignant.clock.setFixedTime(new Date(now));
     await brancher(soignant);
 
@@ -154,6 +162,7 @@ test('ÉTABLISSEMENT → SOIGNANT — dépôt du contrat de travail : refus dit,
     await soignant.goto(`/soignant/missions/${idsMission.mission}`);
     await expect(soignant.getByText('Copie PDF employeur à déposer', { exact: true })).toBeVisible();
     await preuve(blocContrat(soignant, 'Copie PDF employeur à déposer'), 'depot-soignant-mission-avant', info);
+    await reposSoignant();
     await soignant.goto('/soignant/notifications');
     await expect(soignant.getByRole('heading', { name: 'Notifications', exact: true })).toBeVisible();
     await expect(soignant.getByText('Tout est lu !', { exact: true })).toBeVisible();
@@ -205,6 +214,7 @@ test('ÉTABLISSEMENT → SOIGNANT — dépôt du contrat de travail : refus dit,
     await preuve(blocContrat(page, TITRE_DEPOT), 'depot-etablissement-remplace', info);
 
     // SOIGNANT, après : la notification du serveur, son lien ouvre la mission, le contrat y est.
+    await reposSoignant();
     await soignant.goto('/soignant/notifications');
     const notification = soignant.getByRole('button', { name: new RegExp(`^${TITRE_DEPOT}`) });
     await expect(notification).toContainText(CORPS_DEPOT);
