@@ -6,8 +6,9 @@ name: Clés d'API legacy — état, désactivation, réactivation (manuel)
 # workflows du lot D : aucune session dans le Dashboard, aucune clé d'API lue.
 #
 # - `etat` ne fait que lire.
-# - `desactiver` et `reactiver` exigent la phrase de confirmation et la branche main
-#   (contrôlées par le script, qui relit l'état avant et après).
+# - `desactiver` et `reactiver` exigent la phrase de confirmation, la branche main et un
+#   run neuf (contrôlés par le script, qui relit l'état avant et après). Relancer un
+#   ancien run ne change rien : il faut un nouveau lancement, avec sa phrase.
 
 on:
   workflow_dispatch:
@@ -25,8 +26,11 @@ on:
 permissions:
   contents: read
 
+# Deux files : une lecture en attente ne prend jamais la place d'un changement en attente
+# (GitHub ne garde qu'un run en attente par groupe). Entre deux changements en attente,
+# le plus récent l'emporte.
 concurrency:
-  group: cles-legacy-supabase
+  group: cles-legacy-supabase-${{ inputs.action == 'etat' && 'lecture' || 'changement' }}
   cancel-in-progress: false
 
 env:
@@ -38,7 +42,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:
           persist-credentials: false
       - name: Lire ou changer l'état des clés legacy (API de gestion)

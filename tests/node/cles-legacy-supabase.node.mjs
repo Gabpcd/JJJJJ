@@ -11,7 +11,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import {
-  ACTIONS, BRANCHE_ADMISE, DELAIS_ENTRE_TENTATIVES_MS, EchecClesLegacy, PHRASES, gererClesLegacy,
+  ACTIONS, BRANCHE_ADMISE, DELAIS_DE_RELECTURE_MS, DELAIS_ENTRE_TENTATIVES_MS, EchecClesLegacy, PHRASES, gererClesLegacy,
 } from '../../scripts/ci/cles-legacy-supabase.mjs';
 
 const RACINE = fileURLToPath(new URL('../../', import.meta.url));
@@ -30,29 +30,45 @@ const reponse = (status, corps) => ({
 
 /**
  * Banc : un projet fictif dont l'état des clés legacy suit les changements acceptés.
- * `scenario` peut remplacer la réponse d'un appel par son rang (1 = premier appel).
+ * - `scenario` remplace la réponse d'un appel par son rang (1 = premier appel) : une
+ *   réponse, une erreur à lever, ou une fonction `(poser) => réponse` qui peut appliquer
+ *   le changement demandé avant de répondre (changement appliqué sous une réponse en erreur) ;
+ * - `applique: false` : le changement est accepté mais jamais appliqué ;
+ * - `retard` : nombre de lectures qui rendent encore l'ancien état après un changement.
  */
-function banc({ actives = true, env = {}, scenario = {}, applique = true } = {}) {
-  const etat = { actives };
+function banc({ actives = true, env = {}, scenario = {}, applique = true, retard = 0 } = {}) {
+  const etat = { actives, lu: actives, lecturesEnRetard: 0 };
   const appels = [];
   const journal = [];
   const attentes = [];
   const ecrits = [];
   const fetcher = async (url, options) => {
-    appels.push({ url, methode: options.method, autorisation: options.headers.Authorization, redirect: options.redirect });
+    appels.push({
+      url, methode: options.method, autorisation: options.headers.Authorization,
+      redirect: options.redirect, delai: options.signal instanceof AbortSignal,
+    });
+    const poser = () => {
+      etat.actives = new URL(url).searchParams.get('enabled') === 'true';
+      etat.lecturesEnRetard = retard;
+    };
     const prevu = scenario[appels.length];
     if (prevu instanceof Error) throw prevu;
+    if (typeof prevu === 'function') return prevu(poser);
     if (prevu) return prevu;
     if (options.method === 'PUT') {
-      if (applique) etat.actives = new URL(url).searchParams.get('enabled') === 'true';
+      if (applique) poser();
       return reponse(200, { enabled: etat.actives });
     }
-    return reponse(200, { enabled: etat.actives });
+    if (etat.lecturesEnRetard > 0) etat.lecturesEnRetard -= 1;
+    else etat.lu = etat.actives;
+    return reponse(200, { enabled: etat.lu });
   };
   return {
     etat, appels, journal, attentes, ecrits,
     lancer: () => gererClesLegacy({
-      env: { SUPABASE_PROJECT_REF: REF, SUPABASE_ACCESS_TOKEN: JETON, GITHUB_REF: BRANCHE_ADMISE, ...env },
+      env: {
+        SUPABASE_PROJECT_REF: REF, SUPABASE_ACCESS_TOKEN: JETON, GITHUB_REF: BRANCHE_ADMISE, GITHUB_RUN_ATTEMPT: '1', ...env,
+      },
       fetcher,
       attendre: async (ms) => { attentes.push(ms); },
       ecrire: (fichier, texte) => { ecrits.push({ fichier, texte }); },
@@ -80,7 +96,7 @@ test('etat : une seule lecture, aucun changement, et c’est l’action par déf
   for (const env of [{ ACTION: 'etat' }, {}, { ACTION: '  ' }]) {
     const b = banc({ env });
     assert.deepEqual(await b.lancer(), { action: 'etat', avant: true, apres: true, change: false });
-    assert.deepEqual(b.appels, [{ url: URL_ETAT, methode: 'GET', autorisation: `Bearer ${JETON}`, redirect: 'error' }]);
+    assert.deepEqual(b.appels, [{ url: URL_ETAT, methode: 'GET', autorisation: `Bearer ${JETON}`, redirect: 'error', delai: true }]);
     assert.deepEqual(b.journal, ['::notice::Clés legacy avant : actives.']);
     rienDeSensible(b);
   }
@@ -89,8 +105,8 @@ test('etat : une seule lecture, aucun changement, et c’est l’action par déf
   assert.deepEqual(eteintes.journal, ['::notice::Clés legacy avant : désactivées.']);
 });
 
-test('etat ne demande ni phrase ni branche : la lecture est admise partout', async () => {
-  const b = banc({ env: { ACTION: 'etat', GITHUB_REF: 'refs/heads/autre', CONFIRMATION: '' } });
+test('etat ne demande ni phrase, ni branche, ni run neuf : la lecture est admise partout', async () => {
+  const b = banc({ env: { ACTION: 'etat', GITHUB_REF: 'refs/heads/autre', CONFIRMATION: '', GITHUB_RUN_ATTEMPT: '3' } });
   assert.equal((await b.lancer()).change, false);
   assert.equal(b.appels.length, 1);
 });
@@ -149,10 +165,21 @@ test('un changement d’état ne part que de la branche main', async () => {
   }
 });
 
-test('action inconnue ou configuration absente : refus avant tout appel réseau', async () => {
+test('relancer un ancien run ne change rien : un changement exige le premier essai d’un run', async () => {
+  for (const essai of ['2', '3', '', undefined, '01', 'un']) {
+    for (const action of ['desactiver', 'reactiver']) {
+      const b = banc({ actives: action === 'desactiver', env: { ACTION: action, CONFIRMATION: PHRASES[action], GITHUB_RUN_ATTEMPT: essai } });
+      await refuse(b, /^un changement d’état des clés legacy ne se rejoue pas : lancer un nouveau run, avec sa phrase$/);
+      assert.equal(b.appels.length, 0, `essai « ${essai} » : aucun appel réseau`);
+    }
+  }
+});
+
+test('action inconnue ou configuration absente : refus avant tout appel réseau, sans recopier la saisie', async () => {
+  const INCONNUE = /^ACTION inconnue : attendu `etat`, `desactiver` ou `reactiver`$/;
   for (const [env, motif] of [
-    [{ ACTION: 'supprimer' }, /^ACTION inconnue/],
-    [{ ACTION: 'DESACTIVER', CONFIRMATION: PHRASES.desactiver }, /^ACTION inconnue/],
+    [{ ACTION: 'supprimer' }, INCONNUE],
+    [{ ACTION: 'DESACTIVER', CONFIRMATION: PHRASES.desactiver }, INCONNUE],
     [{ SUPABASE_PROJECT_REF: '' }, /^SUPABASE_PROJECT_REF absent$/],
     [{ SUPABASE_PROJECT_REF: 'ABC' }, /^SUPABASE_PROJECT_REF inattendu/],
     [{ SUPABASE_PROJECT_REF: `${REF}/../autre` }, /^SUPABASE_PROJECT_REF inattendu/],
@@ -167,8 +194,55 @@ test('action inconnue ou configuration absente : refus avant tout appel réseau'
 
 test('un changement accepté mais non constaté à la relecture est un échec, pas un succès', async () => {
   const b = banc({ applique: false, env: { ACTION: 'desactiver', CONFIRMATION: PHRASES.desactiver } });
-  await refuse(b, /état relu différent de l’état demandé : les clés legacy sont actives/);
-  assert.deepEqual(b.appels.map(a => a.methode), ['GET', 'PUT', 'GET']);
+  await refuse(b, /^état relu différent de l’état demandé : les clés legacy sont actives$/);
+  assert.deepEqual(b.appels.map(a => a.methode), ['GET', 'PUT', 'GET', 'GET', 'GET'], 'un seul envoi, trois relectures');
+  assert.deepEqual(b.attentes, [...DELAIS_DE_RELECTURE_MS]);
+});
+
+test('un état rendu avec retard par l’API est attendu, dans la limite de trois relectures', async () => {
+  for (const [retard, attentes] of [[1, DELAIS_DE_RELECTURE_MS.slice(0, 1)], [2, [...DELAIS_DE_RELECTURE_MS]]]) {
+    const b = banc({ retard, env: { ACTION: 'desactiver', CONFIRMATION: PHRASES.desactiver } });
+    assert.deepEqual(await b.lancer(), { action: 'desactiver', avant: true, apres: false, change: true });
+    assert.deepEqual(b.attentes, attentes, `retard de ${retard} lecture(s)`);
+    assert.equal(b.appels.filter(a => a.methode === 'PUT').length, 1, 'le changement n’est pas renvoyé');
+  }
+  const tropTard = banc({ retard: 3, env: { ACTION: 'desactiver', CONFIRMATION: PHRASES.desactiver } });
+  await refuse(tropTard, /^état relu différent de l’état demandé : les clés legacy sont actives$/);
+});
+
+test('changement appliqué sous des réponses en erreur : la relecture le constate et l’action aboutit', async () => {
+  const applique504 = (poser) => { poser(); return reponse(504); };
+  const b = banc({
+    env: { ACTION: 'desactiver', CONFIRMATION: PHRASES.desactiver },
+    scenario: { 2: applique504, 3: applique504, 4: applique504, 5: applique504 },
+  });
+  assert.deepEqual(await b.lancer(), { action: 'desactiver', avant: true, apres: false, change: true });
+  assert.deepEqual(b.appels.map(a => a.methode), ['GET', 'PUT', 'PUT', 'PUT', 'PUT', 'GET']);
+  assert.ok(b.journal.includes('::warning::Changement envoyé sans réponse exploitable de l’API de gestion ; l’état est relu.'));
+  assert.equal(b.journal.at(-1), '::notice::Clés legacy après : désactivées.');
+  rienDeSensible(b);
+});
+
+test('changement resté sans réponse et non appliqué : l’échec dit l’état relu', async () => {
+  const b = banc({
+    env: { ACTION: 'desactiver', CONFIRMATION: PHRASES.desactiver },
+    scenario: { 2: reponse(504), 3: reponse(504), 4: reponse(504), 5: reponse(504) },
+  });
+  await refuse(b, /^changement non abouti : l’API de gestion n’a pas répondu et les clés legacy sont restées actives$/);
+  assert.deepEqual(b.appels.map(a => a.methode), ['GET', 'PUT', 'PUT', 'PUT', 'PUT', 'GET', 'GET', 'GET']);
+  assert.equal(b.etat.actives, true);
+});
+
+test('changement envoyé puis état illisible : l’échec dit que l’état est incertain et quoi relancer', async () => {
+  const b = banc({
+    env: { ACTION: 'desactiver', CONFIRMATION: PHRASES.desactiver },
+    scenario: { 3: reponse(503), 4: reponse(503), 5: reponse(503), 6: reponse(503) },
+  });
+  await refuse(b, /^état incertain : le changement a été envoyé mais l’état n’a pas pu être relu ; relancer ce workflow avec `etat`$/);
+  assert.deepEqual(b.appels.map(a => a.methode), ['GET', 'PUT', 'GET', 'GET', 'GET', 'GET']);
+  // Même libellé quand la relecture est refusée net (jeton révoqué entre-temps) : l'état reste inconnu.
+  const refusee = banc({ env: { ACTION: 'desactiver', CONFIRMATION: PHRASES.desactiver }, scenario: { 3: reponse(401) } });
+  await refuse(refusee, /^état incertain : /);
 });
 
 test('le corps de la réponse au changement n’est pas lu : seule la relecture fait foi', async () => {
@@ -178,8 +252,24 @@ test('le corps de la réponse au changement n’est pas lu : seule la relecture 
   });
   // Le transport fictif n'applique pas le changement quand la réponse est scénarisée.
   await refuse(b, /état relu différent/);
-  assert.deepEqual(b.appels.map(a => a.methode), ['GET', 'PUT', 'GET'], 'un seul envoi du changement, pas de reprise sur un corps illisible');
-  assert.deepEqual(b.attentes, []);
+  assert.equal(b.appels.filter(a => a.methode === 'PUT').length, 1, 'un seul envoi du changement, pas de reprise sur un corps illisible');
+  assert.deepEqual(b.attentes, [...DELAIS_DE_RELECTURE_MS], 'seules les relectures attendent');
+
+  // Un succès sans corps (204) est admis de la même façon.
+  const sansCorps = banc({
+    env: { ACTION: 'desactiver', CONFIRMATION: PHRASES.desactiver },
+    scenario: { 2: (poser) => { poser(); return reponse(204, new Error('pas de corps')); } },
+  });
+  assert.equal((await sansCorps.lancer()).change, true);
+});
+
+test('codes passagers et corps illisible en lecture : retentés, pas refusés', async () => {
+  for (const passager of [reponse(408), reponse(425), reponse(429), reponse(500), reponse(200, new Error('JSON tronqué'))]) {
+    const b = banc({ scenario: { 1: passager } });
+    assert.deepEqual(await b.lancer(), { action: 'etat', avant: true, apres: true, change: false });
+    assert.equal(b.appels.length, 2);
+    assert.deepEqual(b.attentes, [DELAIS_ENTRE_TENTATIVES_MS[0]]);
+  }
 });
 
 test('une indisponibilité passagère est retentée à intervalles espacés, sans rien publier de l’exception', async () => {
@@ -221,7 +311,7 @@ test('un refus durable arrête aussitôt, avec un libellé qui dit quoi corriger
   const b = banc({ env: { ACTION: 'desactiver', CONFIRMATION: PHRASES.desactiver }, scenario: { 2: reponse(403) } });
   await refuse(b, /HTTP 403 : jeton SUPABASE_ACCESS_TOKEN sans droit de changer l’état/);
   assert.equal(b.etat.actives, true);
-  assert.deepEqual(b.appels.map(a => a.methode), ['GET', 'PUT']);
+  assert.deepEqual(b.appels.map(a => a.methode), ['GET', 'PUT'], 'ni reprise ni relecture après un refus net');
 });
 
 test('une réponse sans booléen `enabled` est refusée sans être recopiée', async () => {
@@ -253,7 +343,7 @@ test('un résumé impossible à écrire ne fait pas échouer une action aboutie'
   const etat = { actives: true };
   const resultat = await gererClesLegacy({
     env: {
-      SUPABASE_PROJECT_REF: REF, SUPABASE_ACCESS_TOKEN: JETON, GITHUB_REF: BRANCHE_ADMISE,
+      SUPABASE_PROJECT_REF: REF, SUPABASE_ACCESS_TOKEN: JETON, GITHUB_REF: BRANCHE_ADMISE, GITHUB_RUN_ATTEMPT: '1',
       ACTION: 'desactiver', CONFIRMATION: PHRASES.desactiver, GITHUB_STEP_SUMMARY: '/resume',
     },
     fetcher: async (url, options) => {
@@ -309,19 +399,32 @@ test('le workflow est manuel, borné, et ne passe les saisies que par des variab
   assert.equal(confirmation.default, '');
   for (const phrase of Object.values(PHRASES)) assert.ok(confirmation.description.includes(phrase), phrase);
 
+  // Rien d'autre au niveau du fichier : ni défauts, ni variables supplémentaires.
+  assert.deepEqual(Object.keys(yaml).sort(), ['concurrency', 'env', 'jobs', 'name', 'on', 'permissions']);
   assert.deepEqual(yaml.permissions, { contents: 'read' });
-  assert.deepEqual(yaml.concurrency, { group: 'cles-legacy-supabase', 'cancel-in-progress': false });
+  // Deux files : une lecture en attente ne remplace jamais un changement en attente.
+  assert.deepEqual(yaml.concurrency, {
+    group: "cles-legacy-supabase-${{ inputs.action == 'etat' && 'lecture' || 'changement' }}",
+    'cancel-in-progress': false,
+  });
+  // Le projet visé est celui des autres workflows de production, pas un autre projet de 20 lettres.
+  assert.deepEqual(yaml.env, { SUPABASE_PROJECT_REF: parse(lire('.github/workflows/apns-probe.yml')).env.SUPABASE_PROJECT_REF });
   assert.match(yaml.env.SUPABASE_PROJECT_REF, /^[a-z]{20}$/);
 
   const jobs = Object.values(yaml.jobs);
   assert.equal(jobs.length, 1);
   const [job] = jobs;
+  // Clés du job et des étapes comparées en entier : ni `permissions` élargies, ni
+  // `environment`, ni `if`, ni `continue-on-error` qui feraient taire un échec.
+  assert.deepEqual(Object.keys(job).sort(), ['name', 'runs-on', 'steps', 'timeout-minutes']);
+  assert.equal(job['runs-on'], 'ubuntu-latest');
   assert.equal(job['timeout-minutes'], 10);
-  assert.equal(job.environment, undefined);
   assert.equal(job.steps.length, 2);
   const [extraction, etape] = job.steps;
-  assert.match(extraction.uses, /^actions\/checkout@v\d+$/);
+  assert.deepEqual(Object.keys(extraction).sort(), ['uses', 'with']);
+  assert.match(extraction.uses, /^actions\/checkout@[0-9a-f]{40}$/, 'action épinglée par empreinte de commit');
   assert.deepEqual(extraction.with, { 'persist-credentials': false });
+  assert.deepEqual(Object.keys(etape).sort(), ['env', 'name', 'run']);
   assert.equal(etape.run, `node ${SCRIPT}`);
   assert.deepEqual(etape.env, {
     SUPABASE_ACCESS_TOKEN: '${{ secrets.SUPABASE_ACCESS_TOKEN }}',
@@ -333,6 +436,7 @@ test('le workflow est manuel, borné, et ne passe les saisies que par des variab
   assert.deepEqual([...texte.matchAll(/\bsecrets\s*\.\s*([A-Za-z0-9_]+)/g)].map(m => m[1]), ['SUPABASE_ACCESS_TOKEN']);
   for (const s of job.steps) assert.doesNotMatch(String(s.run ?? ''), /\$\{\{/, 'aucune expression dans un script');
   assert.doesNotMatch(texte, /\bset\s+-[A-Za-z]*x/);
+  assert.doesNotMatch(texte, /continue-on-error/);
 });
 
 test('le plan de migration décrit l’outil du lot F et son retour arrière', () => {

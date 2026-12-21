@@ -573,17 +573,32 @@ le Dashboard, et aucune clé d'API n'est lue (le seul point d'accès appelé ren
 | Action | Effet | Conditions |
 |---|---|---|
 | `etat` (défaut) | Lit l'état des clés legacy. Ne change rien. | Aucune. |
-| `desactiver` | Lit l'état, désactive, relit. | Branche `main` et phrase `DESACTIVER-CLES-LEGACY`. |
-| `reactiver` | Lit l'état, réactive, relit. C'est le retour arrière du § 4. | Branche `main` et phrase `REACTIVER-CLES-LEGACY`. |
+| `desactiver` | Lit l'état, désactive, relit. | Branche `main`, run neuf et phrase `DESACTIVER-CLES-LEGACY`. |
+| `reactiver` | Lit l'état, réactive, relit. C'est le retour arrière du § 4. | Branche `main`, run neuf et phrase `REACTIVER-CLES-LEGACY`. |
 
 Règles tenues par le script et par `tests/node/cles-legacy-supabase.node.mjs` (étape de `validate-pr`) :
 
 - sans la phrase exacte de l'action, ou hors de `main`, aucun appel ne part ;
+- **relancer un ancien run ne change rien** (« Re-run » rejouerait sa phrase sans nouvelle saisie) :
+  un changement exige un nouveau lancement ;
 - l'état est lu avant tout changement ; s'il est déjà celui demandé, rien n'est envoyé ;
-- un changement n'est tenu pour acquis que relu : un état relu différent fait échouer le job ;
+- un changement n'est tenu pour acquis que relu, trois relectures espacées au plus ; un état relu
+  différent fait échouer le job ;
 - une indisponibilité passagère de l'API est retentée (quatre essais par appel) ; un refus durable
   (401, 403, 404) arrête aussitôt, avec un libellé qui dit quoi corriger ;
+- après l'envoi d'un changement, un échec dit toujours où l'on en est : l'état relu, ou
+  « état incertain », auquel cas relancer le workflow avec `etat` avant toute autre action ;
 - le journal, public, ne porte que des libellés fixes et des entiers.
+
+À savoir avant de s'en servir :
+
+- `etat` ne prouve que le droit de lire : Supabase sépare le droit de lire l'état et celui de le
+  changer, et un jeton peut être refusé (403) au moment du changement seulement ;
+- la branche et le run neuf sont des garde-fous contre l'erreur, pas un contrôle d'accès : qui peut
+  écrire dans le dépôt peut déjà se servir du jeton par un autre workflow ;
+- les lectures et les changements ont chacun leur file : un `etat` lancé pendant qu'un changement
+  attend ne prend pas sa place ; entre deux changements en attente, le plus récent l'emporte ;
+- si les runners de GitHub sont saturés, le retour arrière le plus rapide reste le Dashboard.
 
 Supabase annonce que ce point d'accès sera retiré un jour : un HTTP 404 renvoie alors au Dashboard
 (Settings → API Keys), qui reste la voie de repli dans les deux sens.

@@ -13,12 +13,18 @@
 //   SUPABASE_PROJECT_REF   référence du projet ;
 //   ACTION                 `etat` (lecture seule, défaut), `desactiver` ou `reactiver` ;
 //   CONFIRMATION           phrase à recopier pour `desactiver` ou `reactiver` ;
-//   GITHUB_REF             un changement d'état n'est admis que depuis `refs/heads/main`.
+//   GITHUB_REF             un changement d'état n'est admis que depuis `refs/heads/main` ;
+//   GITHUB_RUN_ATTEMPT     un changement d'état n'est admis qu'au premier essai du run :
+//                          relancer un ancien run rejouerait sa phrase sans nouvelle saisie.
+//
+// La branche et l'essai sont des garde-fous contre l'erreur, pas un contrôle d'accès :
+// qui peut écrire dans le dépôt peut déjà se servir du jeton par un autre workflow.
 //
 // Les journaux Actions du dépôt sont publics. Ce script n'imprime que des libellés
 // fixes écrits ici, complétés au plus d'entiers (code HTTP, numéro de tentative) :
-// jamais le jeton, la référence du projet, un message d'exception ni un extrait de
-// réponse. De la réponse, seul le booléen `enabled` est lu.
+// jamais le jeton, la référence du projet, un message d'exception, une saisie ni un
+// extrait de réponse. De la réponse, seul le booléen `enabled` est lu. (Le runner, lui,
+// recopie les variables non secrètes de l'étape : ne rien saisir d'autre que la phrase.)
 
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
@@ -43,11 +49,19 @@ export const BRANCHE_ADMISE = 'refs/heads/main';
  */
 export const DELAIS_ENTRE_TENTATIVES_MS = Object.freeze([5_000, 15_000, 30_000]);
 
+/**
+ * Attentes entre deux relectures après un changement accepté : trois relectures au
+ * plus, pour laisser à l'API le temps de rendre l'état qu'elle vient de poser.
+ */
+export const DELAIS_DE_RELECTURE_MS = Object.freeze([2_000, 5_000]);
+
 export class EchecClesLegacy extends Error {
-  constructor(libelle, { passager = false } = {}) {
+  constructor(libelle, { passager = false, epuise = false } = {}) {
     super(libelle);
     this.libelle = libelle;
     this.passager = passager;
+    // Essais épuisés sur une indisponibilité : l'appel a pu aboutir sans qu'on le sache.
+    this.epuise = epuise;
   }
 }
 
@@ -114,7 +128,7 @@ export async function appelerClesLegacy({ ref, token, fetcher, attendre, journal
     } catch (erreur) {
       const connu = erreur instanceof EchecClesLegacy ? erreur : new EchecClesLegacy('erreur interne de l’appel à l’API de gestion');
       if (!connu.passager) throw connu;
-      if (tentative >= total) echec(`${connu.libelle}, ${total} tentatives sans succès`);
+      if (tentative >= total) echec(`${connu.libelle}, ${total} tentatives sans succès`, { epuise: true });
       const delai = delais[tentative - 1];
       journal(`::warning::Clés legacy : appel non abouti (tentative ${tentative}/${total} : ${connu.libelle}) ; nouvel essai dans ${Math.round(delai / 1000)} s.`);
       await attendre(delai);
@@ -126,7 +140,8 @@ export async function appelerClesLegacy({ ref, token, fetcher, attendre, journal
  * Exécute l'action demandée. Rend `{ action, avant, apres, change }` (booléens :
  * clés actives ou non). Rejette avec un `EchecClesLegacy` (libellé publiable) dès
  * qu'une condition manque ; aucun changement n'est demandé avant que l'action, la
- * phrase, la branche et l'état de départ aient été établis.
+ * phrase, la branche, l'essai et l'état de départ aient été établis. Après l'envoi
+ * d'un changement, tout échec dit l'état relu, ou dit qu'il est incertain.
  */
 export async function gererClesLegacy({
   env = {},
@@ -135,6 +150,7 @@ export async function gererClesLegacy({
   ecrire = appendFileSync,
   journal = ligne => console.log(ligne),
   delais = DELAIS_ENTRE_TENTATIVES_MS,
+  delaisDeRelecture = DELAIS_DE_RELECTURE_MS,
 } = {}) {
   const action = String(env.ACTION ?? '').trim() || 'etat';
   if (!ACTIONS.includes(action)) echec('ACTION inconnue : attendu `etat`, `desactiver` ou `reactiver`');
@@ -146,6 +162,9 @@ export async function gererClesLegacy({
     }
     if (String(env.GITHUB_REF ?? '') !== BRANCHE_ADMISE) {
       echec('un changement d’état des clés legacy ne se lance que depuis la branche main');
+    }
+    if (String(env.GITHUB_RUN_ATTEMPT ?? '').trim() !== '1') {
+      echec('un changement d’état des clés legacy ne se rejoue pas : lancer un nouveau run, avec sa phrase');
     }
   }
 
@@ -167,10 +186,31 @@ export async function gererClesLegacy({
     if (avant === cible) {
       journal(`::notice::Rien à faire : les clés legacy sont déjà ${libelleEtat(cible)}.`);
     } else {
-      await appel(cible);
+      let envoiSansReponse = false;
+      try {
+        await appel(cible);
+      } catch (erreur) {
+        // Refus durable (401, 403, 404, autre 4xx) : rien n'a été changé, l'erreur le dit.
+        if (!(erreur instanceof EchecClesLegacy) || !erreur.epuise) throw erreur;
+        // Essais épuisés : le changement a pu être appliqué sans réponse. Seule la relecture le dira.
+        envoiSansReponse = true;
+        journal('::warning::Changement envoyé sans réponse exploitable de l’API de gestion ; l’état est relu.');
+      }
       // L'état n'est tenu pour acquis que relu : la réponse du changement ne suffit pas.
-      apres = await appel();
-      if (apres !== cible) echec(`état relu différent de l’état demandé : les clés legacy sont ${libelleEtat(apres)}`);
+      try {
+        for (let relecture = 0; ; relecture += 1) {
+          apres = await appel();
+          if (apres === cible || relecture >= delaisDeRelecture.length) break;
+          await attendre(delaisDeRelecture[relecture]);
+        }
+      } catch {
+        echec('état incertain : le changement a été envoyé mais l’état n’a pas pu être relu ; relancer ce workflow avec `etat`');
+      }
+      if (apres !== cible) {
+        echec(envoiSansReponse
+          ? `changement non abouti : l’API de gestion n’a pas répondu et les clés legacy sont restées ${libelleEtat(apres)}`
+          : `état relu différent de l’état demandé : les clés legacy sont ${libelleEtat(apres)}`);
+      }
       change = true;
       journal(`::notice::Clés legacy après : ${libelleEtat(apres)}.`);
     }
