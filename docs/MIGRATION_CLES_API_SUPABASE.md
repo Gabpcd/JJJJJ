@@ -198,7 +198,7 @@ réaligné par `deploy-supabase-staging.yml` (clé secret dans `service_role_key
 | 15/12 | D — CI | `deploy-supabase`, `playwright-e2e`, `apns-probe` : résolution `type = secret` / `default` via `scripts/ci/cles-api-supabase.mjs`, `apikey` seul ; remplacer la valeur du secret GitHub `SUPABASE_SERVICE_ROLE_KEY` par la clé secret, puis le supprimer au lot G. | Un déploiement complet vert. |
 | 16/12 | E — Clients | Confirmer que le bundle web servi contient une clé `sb_publishable_` ; extraire la clé de l'archive Android publiée (APK/AAB et archive OTA) ; durcir `prepare-mobile-secrets.mjs` pour refuser la clé `anon`. Si une version Android en circulation embarque `anon` : publier une mise à jour OTA avant le lot F, ou reporter le lot F. | Clé de chaque client relevée et notée dans la PR (préfixe seulement). **Livré le 14/12, archive Android non ouverte, § 3.4.** |
 | 16–21/12 | Observation | Journaux API : plus aucune requête avec une clé legacy (requête de journaux du § 3.4, mise au point sur la production : la lecture du staging n'est pas ouverte). | Zéro usage legacy par un client de Jolene sur 5 jours (les requêtes de tiers se lisent comme au § 3.4). |
-| **22/12 (mardi, matin)** | F — Désactivation | Après go : Dashboard → Settings → API Keys → désactiver `anon` et `service_role` legacy. | Parcours soignant et établissement (connexion, recherche, candidature, pointage), un cron de chaque famille, un webhook Stripe de test, iOS et Android ; journaux 1 h puis 24 h. |
+| **22/12 (mardi, matin)** | F — Désactivation | Après go : désactiver `anon` et `service_role` legacy, par le workflow manuel `cles-legacy-supabase.yml` (§ 3.5) ou par le Dashboard (Settings → API Keys). | Parcours soignant et établissement (connexion, recherche, candidature, pointage), un cron de chaque famille, un webhook Stripe de test, iOS et Android ; journaux 1 h puis 24 h. |
 | 29/12 | Date de repli | Si le lot F a été reporté. Dernière marge avant la fin de 2026. | — |
 | Janvier 2027 | G — Nettoyage | Après 30 jours sans incident : retirer les replis legacy du code, supprimer le secret GitHub `SUPABASE_SERVICE_ROLE_KEY`, retirer `E2E_ANON_KEY`. Étudier ensuite la migration des JWT signing keys (séparée). | — |
 
@@ -563,6 +563,35 @@ l'origine du site, WebView Android avec l'origine `https://localhost`, app iOS) 
 avant de conclure. Une requête legacy `service_role` après le 14/12 à 11:14 UTC désignerait un outil oublié par le lot D : la
 détailler par user-agent et par chemin avant de désactiver quoi que ce soit.
 
+### 3.5 Lot F — outil (21/12/2026)
+
+La désactivation et la réactivation passent par un workflow manuel, `.github/workflows/cles-legacy-supabase.yml`,
+qui lance `scripts/ci/cles-legacy-supabase.mjs`. Le script appelle l'API de gestion Supabase avec le
+jeton `SUPABASE_ACCESS_TOKEN`, déjà secret des workflows du lot D : personne n'ouvre de session dans
+le Dashboard, et aucune clé d'API n'est lue (le seul point d'accès appelé rend un booléen).
+
+| Action | Effet | Conditions |
+|---|---|---|
+| `etat` (défaut) | Lit l'état des clés legacy. Ne change rien. | Aucune. |
+| `desactiver` | Lit l'état, désactive, relit. | Branche `main` et phrase `DESACTIVER-CLES-LEGACY`. |
+| `reactiver` | Lit l'état, réactive, relit. C'est le retour arrière du § 4. | Branche `main` et phrase `REACTIVER-CLES-LEGACY`. |
+
+Règles tenues par le script et par `tests/node/cles-legacy-supabase.node.mjs` (étape de `validate-pr`) :
+
+- sans la phrase exacte de l'action, ou hors de `main`, aucun appel ne part ;
+- l'état est lu avant tout changement ; s'il est déjà celui demandé, rien n'est envoyé ;
+- un changement n'est tenu pour acquis que relu : un état relu différent fait échouer le job ;
+- une indisponibilité passagère de l'API est retentée (quatre essais par appel) ; un refus durable
+  (401, 403, 404) arrête aussitôt, avec un libellé qui dit quoi corriger ;
+- le journal, public, ne porte que des libellés fixes et des entiers.
+
+Supabase annonce que ce point d'accès sera retiré un jour : un HTTP 404 renvoie alors au Dashboard
+(Settings → API Keys), qui reste la voie de repli dans les deux sens.
+
+Après `desactiver`, les contrôles sont ceux de la ligne F du calendrier (§ 3) et le critère de retour
+arrière celui du § 4 : à la moindre hausse de 401/403, relancer le workflow avec `reactiver`, puis
+analyser.
+
 ## 4. Retour arrière
 
 | Étape | Levier | Délai |
@@ -571,7 +600,7 @@ détailler par user-agent et par chemin avant de désactiver quoi que ce soit.
 | C | Migration inverse reprenant les définitions live d'avant, conservées dans `db/lot-c-cles-api/avant/` : chaque fichier de `fonctions/` est un `CREATE OR REPLACE FUNCTION` complet, exécutable tel quel ; chaque fichier de `jobs/` est la commande à rendre par `cron.alter_job(job_id, command)` ; remettre l'empreinte des quatre lignes d'inventaire. Le banc du lot exécute ce retour. Le Bearer n'ayant pas été retiré, l'ancien chemin d'authentification reste présent dans chaque appel. | Une PR. |
 | D | Revert de la PR ; le secret GitHub n'est ni modifié ni supprimé avant le lot G (§ 3.3). | Une PR. |
 | E | Une OTA Android se retire par la procédure de `docs/MOBILE_DELIVERY.md`. | Selon le canal. |
-| **F** | **Réactiver les clés legacy** (Dashboard → Settings → API Keys). Supabase documente cette désactivation comme réversible. Les clés réactivées gardent leur valeur : aucun client à reconfigurer. | Immédiat. |
+| **F** | **Réactiver les clés legacy** : workflow manuel `cles-legacy-supabase.yml`, action `reactiver` (§ 3.5), ou Dashboard → Settings → API Keys. Supabase documente cette désactivation comme réversible. Les clés réactivées gardent leur valeur : aucun client à reconfigurer. | Immédiat. |
 
 Critère de retour arrière pendant F : toute hausse de 401/403 sur l'API ou les Edge Functions, un
 cron critique sans réponse, ou un parcours de la liste du lot F en échec. On réactive d'abord, on
