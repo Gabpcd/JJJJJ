@@ -586,8 +586,9 @@ Règles tenues par le script et par `tests/node/cles-legacy-supabase.node.mjs` (
   différent fait échouer le job ;
 - une indisponibilité passagère de l'API est retentée (quatre essais par appel) ; un refus durable
   (401, 403, 404) arrête aussitôt, avec un libellé qui dit quoi corriger ;
-- après l'envoi d'un changement, un échec dit toujours où l'on en est : l'état relu, ou
-  « état incertain », auquel cas relancer le workflow avec `etat` avant toute autre action ;
+- un changement refusé net dès son premier essai n'a rien changé, et l'échec en donne le motif ;
+  dans tous les autres cas, l'échec dit où l'on en est : l'état relu, ou « état incertain », auquel
+  cas relancer le workflow avec `etat` avant toute autre action ;
 - le journal, public, ne porte que des libellés fixes et des entiers.
 
 À savoir avant de s'en servir :
@@ -598,7 +599,8 @@ Règles tenues par le script et par `tests/node/cles-legacy-supabase.node.mjs` (
   écrire dans le dépôt peut déjà se servir du jeton par un autre workflow ;
 - les lectures et les changements ont chacun leur file : un `etat` lancé pendant qu'un changement
   attend ne prend pas sa place ; entre deux changements en attente, le plus récent l'emporte ;
-- si les runners de GitHub sont saturés, le retour arrière le plus rapide reste le Dashboard.
+- si les runners de GitHub sont saturés, le retour arrière le plus rapide reste le Dashboard ;
+- GitHub recopie au journal, public, les saisies du lancement : ne rien saisir d'autre que la phrase.
 
 Supabase annonce que ce point d'accès sera retiré un jour : un HTTP 404 renvoie alors au Dashboard
 (Settings → API Keys), qui reste la voie de repli dans les deux sens.

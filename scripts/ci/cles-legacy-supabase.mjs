@@ -43,6 +43,9 @@ export const ACTIONS = Object.freeze(['etat', 'desactiver', 'reactiver']);
 /** Seule branche d'où un changement d'état est admis. */
 export const BRANCHE_ADMISE = 'refs/heads/main';
 
+/** Délai accordé à chaque appel à l'API de gestion. */
+export const DELAI_APPEL_MS = 30_000;
+
 /**
  * Attentes entre deux essais quand l'API de gestion est passagèrement indisponible :
  * quatre essais au plus par appel, cinquante secondes d'attente en tout.
@@ -56,12 +59,13 @@ export const DELAIS_ENTRE_TENTATIVES_MS = Object.freeze([5_000, 15_000, 30_000])
 export const DELAIS_DE_RELECTURE_MS = Object.freeze([2_000, 5_000]);
 
 export class EchecClesLegacy extends Error {
-  constructor(libelle, { passager = false, epuise = false } = {}) {
+  constructor(libelle, { passager = false, sansCertitude = false } = {}) {
     super(libelle);
     this.libelle = libelle;
     this.passager = passager;
-    // Essais épuisés sur une indisponibilité : l'appel a pu aboutir sans qu'on le sache.
-    this.epuise = epuise;
+    // Au moins un essai est resté sans réponse exploitable : l'appel a pu aboutir sans
+    // qu'on le sache (essais épuisés, ou refus net arrivé après un essai sans réponse).
+    this.sansCertitude = sansCertitude;
   }
 }
 
@@ -80,7 +84,7 @@ async function appelerUneFois({ ref, token, fetcher, cible }) {
       method: lecture ? 'GET' : 'PUT',
       headers: { Authorization: `Bearer ${token}` },
       redirect: 'error',
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(DELAI_APPEL_MS),
     });
   } catch {
     echec('API de gestion Supabase injoignable (réseau ou délai de 30 s)', { passager: true });
@@ -127,8 +131,13 @@ export async function appelerClesLegacy({ ref, token, fetcher, attendre, journal
       return await appelerUneFois({ ref, token, fetcher, cible });
     } catch (erreur) {
       const connu = erreur instanceof EchecClesLegacy ? erreur : new EchecClesLegacy('erreur interne de l’appel à l’API de gestion');
-      if (!connu.passager) throw connu;
-      if (tentative >= total) echec(`${connu.libelle}, ${total} tentatives sans succès`, { epuise: true });
+      if (!connu.passager) {
+        // Refus net au premier essai : rien n'est parti. Après un essai resté sans
+        // réponse, le même refus ne dit plus si cet essai-là avait abouti.
+        connu.sansCertitude = tentative > 1;
+        throw connu;
+      }
+      if (tentative >= total) echec(`${connu.libelle}, ${total} tentatives sans succès`, { sansCertitude: true });
       const delai = delais[tentative - 1];
       journal(`::warning::Clés legacy : appel non abouti (tentative ${tentative}/${total} : ${connu.libelle}) ; nouvel essai dans ${Math.round(delai / 1000)} s.`);
       await attendre(delai);
@@ -140,8 +149,9 @@ export async function appelerClesLegacy({ ref, token, fetcher, attendre, journal
  * Exécute l'action demandée. Rend `{ action, avant, apres, change }` (booléens :
  * clés actives ou non). Rejette avec un `EchecClesLegacy` (libellé publiable) dès
  * qu'une condition manque ; aucun changement n'est demandé avant que l'action, la
- * phrase, la branche, l'essai et l'état de départ aient été établis. Après l'envoi
- * d'un changement, tout échec dit l'état relu, ou dit qu'il est incertain.
+ * phrase, la branche, l'essai et l'état de départ aient été établis. Un changement
+ * refusé net dès son premier essai n'a rien changé, et l'échec porte le motif du refus.
+ * Dans tous les autres cas, l'échec dit l'état relu, ou dit qu'il est incertain.
  */
 export async function gererClesLegacy({
   env = {},
@@ -186,14 +196,14 @@ export async function gererClesLegacy({
     if (avant === cible) {
       journal(`::notice::Rien à faire : les clés legacy sont déjà ${libelleEtat(cible)}.`);
     } else {
-      let envoiSansReponse = false;
+      let envoiSansCertitude = null;
       try {
         await appel(cible);
       } catch (erreur) {
-        // Refus durable (401, 403, 404, autre 4xx) : rien n'a été changé, l'erreur le dit.
-        if (!(erreur instanceof EchecClesLegacy) || !erreur.epuise) throw erreur;
-        // Essais épuisés : le changement a pu être appliqué sans réponse. Seule la relecture le dira.
-        envoiSansReponse = true;
+        // Refus net dès le premier essai (401, 403, 404, autre 4xx) : rien n'a été changé, l'erreur le dit.
+        if (!(erreur instanceof EchecClesLegacy) || !erreur.sansCertitude) throw erreur;
+        // Un essai au moins est resté sans réponse : le changement a pu être appliqué. Seule la relecture le dira.
+        envoiSansCertitude = erreur.libelle;
         journal('::warning::Changement envoyé sans réponse exploitable de l’API de gestion ; l’état est relu.');
       }
       // L'état n'est tenu pour acquis que relu : la réponse du changement ne suffit pas.
@@ -203,12 +213,13 @@ export async function gererClesLegacy({
           if (apres === cible || relecture >= delaisDeRelecture.length) break;
           await attendre(delaisDeRelecture[relecture]);
         }
-      } catch {
-        echec('état incertain : le changement a été envoyé mais l’état n’a pas pu être relu ; relancer ce workflow avec `etat`');
+      } catch (erreur) {
+        const cause = erreur instanceof EchecClesLegacy ? erreur.libelle : 'erreur interne de la relecture';
+        echec(`état incertain : le changement a été envoyé mais l’état n’a pas pu être relu (${cause}) ; relancer ce workflow avec \`etat\``);
       }
       if (apres !== cible) {
-        echec(envoiSansReponse
-          ? `changement non abouti : l’API de gestion n’a pas répondu et les clés legacy sont restées ${libelleEtat(apres)}`
+        echec(envoiSansCertitude
+          ? `changement non abouti (${envoiSansCertitude}) : les clés legacy sont restées ${libelleEtat(apres)}`
           : `état relu différent de l’état demandé : les clés legacy sont ${libelleEtat(apres)}`);
       }
       change = true;

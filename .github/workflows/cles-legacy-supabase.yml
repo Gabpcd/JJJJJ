@@ -28,9 +28,10 @@ permissions:
 
 # Deux files : une lecture en attente ne prend jamais la place d'un changement en attente
 # (GitHub ne garde qu'un run en attente par groupe). Entre deux changements en attente,
-# le plus récent l'emporte.
+# le plus récent l'emporte. Toute action qui n'est pas un changement va dans la file des
+# lectures, comme le script la traite.
 concurrency:
-  group: cles-legacy-supabase-${{ inputs.action == 'etat' && 'lecture' || 'changement' }}
+  group: cles-legacy-supabase-${{ (inputs.action == 'desactiver' || inputs.action == 'reactiver') && 'changement' || 'lecture' }}
   cancel-in-progress: false
 
 env:
@@ -40,7 +41,9 @@ jobs:
   cles-legacy:
     name: Clés legacy du projet de production
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    # Pire cas du script : cinq appels de quatre essais (30 s de délai et 50 s d'attente
+    # par appel au plus) et deux attentes de relecture, soit un peu moins de 15 minutes.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
         with:

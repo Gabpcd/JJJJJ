@@ -11,7 +11,8 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'yaml';
 import {
-  ACTIONS, BRANCHE_ADMISE, DELAIS_DE_RELECTURE_MS, DELAIS_ENTRE_TENTATIVES_MS, EchecClesLegacy, PHRASES, gererClesLegacy,
+  ACTIONS, BRANCHE_ADMISE, DELAI_APPEL_MS, DELAIS_DE_RELECTURE_MS, DELAIS_ENTRE_TENTATIVES_MS, EchecClesLegacy, PHRASES,
+  gererClesLegacy,
 } from '../../scripts/ci/cles-legacy-supabase.mjs';
 
 const RACINE = fileURLToPath(new URL('../../', import.meta.url));
@@ -228,9 +229,29 @@ test('changement resté sans réponse et non appliqué : l’échec dit l’éta
     env: { ACTION: 'desactiver', CONFIRMATION: PHRASES.desactiver },
     scenario: { 2: reponse(504), 3: reponse(504), 4: reponse(504), 5: reponse(504) },
   });
-  await refuse(b, /^changement non abouti : l’API de gestion n’a pas répondu et les clés legacy sont restées actives$/);
+  await refuse(b, /^changement non abouti \(HTTP 504 de l’API de gestion, 4 tentatives sans succès\) : les clés legacy sont restées actives$/);
   assert.deepEqual(b.appels.map(a => a.methode), ['GET', 'PUT', 'PUT', 'PUT', 'PUT', 'GET', 'GET', 'GET']);
   assert.equal(b.etat.actives, true);
+});
+
+test('refus net après un essai resté sans réponse : l’état est relu, il ne reste pas tu', async () => {
+  // Premier envoi appliqué sous une réponse en erreur, second envoi refusé net : les clés ont basculé.
+  for (const refus of [400, 403, 409]) {
+    const b = banc({
+      env: { ACTION: 'desactiver', CONFIRMATION: PHRASES.desactiver },
+      scenario: { 2: (poser) => { poser(); return reponse(504); }, 3: reponse(refus) },
+    });
+    assert.deepEqual(await b.lancer(), { action: 'desactiver', avant: true, apres: false, change: true }, `HTTP ${refus}`);
+    assert.deepEqual(b.appels.map(a => a.methode), ['GET', 'PUT', 'PUT', 'GET']);
+    assert.ok(b.journal.includes('::warning::Changement envoyé sans réponse exploitable de l’API de gestion ; l’état est relu.'));
+  }
+  // Même suite sans effet : l'échec garde le motif du refus et dit l'état relu.
+  const b = banc({
+    env: { ACTION: 'desactiver', CONFIRMATION: PHRASES.desactiver },
+    scenario: { 2: reponse(504), 3: reponse(403) },
+  });
+  await refuse(b, /^changement non abouti \(HTTP 403 : jeton SUPABASE_ACCESS_TOKEN sans droit de changer l’état des clés legacy de ce projet\) : les clés legacy sont restées actives$/);
+  assert.deepEqual(b.appels.map(a => a.methode), ['GET', 'PUT', 'PUT', 'GET', 'GET', 'GET']);
 });
 
 test('changement envoyé puis état illisible : l’échec dit que l’état est incertain et quoi relancer', async () => {
@@ -238,11 +259,13 @@ test('changement envoyé puis état illisible : l’échec dit que l’état est
     env: { ACTION: 'desactiver', CONFIRMATION: PHRASES.desactiver },
     scenario: { 3: reponse(503), 4: reponse(503), 5: reponse(503), 6: reponse(503) },
   });
-  await refuse(b, /^état incertain : le changement a été envoyé mais l’état n’a pas pu être relu ; relancer ce workflow avec `etat`$/);
+  await refuse(b, /^état incertain : le changement a été envoyé mais l’état n’a pas pu être relu \(HTTP 503 de l’API de gestion, 4 tentatives sans succès\) ; relancer ce workflow avec `etat`$/);
   assert.deepEqual(b.appels.map(a => a.methode), ['GET', 'PUT', 'GET', 'GET', 'GET', 'GET']);
-  // Même libellé quand la relecture est refusée net (jeton révoqué entre-temps) : l'état reste inconnu.
+  // Relecture refusée net (jeton révoqué entre-temps) : l'état reste inconnu, et le motif est dit.
   const refusee = banc({ env: { ACTION: 'desactiver', CONFIRMATION: PHRASES.desactiver }, scenario: { 3: reponse(401) } });
-  await refuse(refusee, /^état incertain : /);
+  const erreur = await refuse(refusee, /^état incertain : le changement a été envoyé mais l’état n’a pas pu être relu \(HTTP 401 : jeton SUPABASE_ACCESS_TOKEN refusé /);
+  assert.ok(erreur.libelle.endsWith(' ; relancer ce workflow avec `etat`'));
+  assert.deepEqual(refusee.appels.map(a => a.methode), ['GET', 'PUT', 'GET'], 'une relecture refusée net n’est pas reprise');
 });
 
 test('le corps de la réponse au changement n’est pas lu : seule la relecture fait foi', async () => {
@@ -311,7 +334,7 @@ test('un refus durable arrête aussitôt, avec un libellé qui dit quoi corriger
   const b = banc({ env: { ACTION: 'desactiver', CONFIRMATION: PHRASES.desactiver }, scenario: { 2: reponse(403) } });
   await refuse(b, /HTTP 403 : jeton SUPABASE_ACCESS_TOKEN sans droit de changer l’état/);
   assert.equal(b.etat.actives, true);
-  assert.deepEqual(b.appels.map(a => a.methode), ['GET', 'PUT'], 'ni reprise ni relecture après un refus net');
+  assert.deepEqual(b.appels.map(a => a.methode), ['GET', 'PUT'], 'ni reprise ni relecture après un refus net au premier essai');
 });
 
 test('une réponse sans booléen `enabled` est refusée sans être recopiée', async () => {
@@ -386,6 +409,9 @@ test('le script tourne sur un runner sans dépendances installées, et n’impri
   // Seul point d'accès appelé : l'état des clés legacy. Les clés elles-mêmes ne sont jamais demandées.
   assert.deepEqual([...source.matchAll(/api-keys[^`'"\s$]*/g)].map(m => m[0]), ['api-keys/legacy']);
   assert.doesNotMatch(source, /reveal/);
+  // Chaque appel est borné à 30 s (le délai du job est calculé sur cette valeur).
+  assert.equal(DELAI_APPEL_MS, 30_000);
+  assert.deepEqual([...source.matchAll(/AbortSignal\.timeout\(([^)]*)\)/g)].map(m => m[1]), ['DELAI_APPEL_MS']);
 });
 
 test('le workflow est manuel, borné, et ne passe les saisies que par des variables', () => {
@@ -403,8 +429,9 @@ test('le workflow est manuel, borné, et ne passe les saisies que par des variab
   assert.deepEqual(Object.keys(yaml).sort(), ['concurrency', 'env', 'jobs', 'name', 'on', 'permissions']);
   assert.deepEqual(yaml.permissions, { contents: 'read' });
   // Deux files : une lecture en attente ne remplace jamais un changement en attente.
+  // Seules les deux actions de changement vont dans la file des changements.
   assert.deepEqual(yaml.concurrency, {
-    group: "cles-legacy-supabase-${{ inputs.action == 'etat' && 'lecture' || 'changement' }}",
+    group: "cles-legacy-supabase-${{ (inputs.action == 'desactiver' || inputs.action == 'reactiver') && 'changement' || 'lecture' }}",
     'cancel-in-progress': false,
   });
   // Le projet visé est celui des autres workflows de production, pas un autre projet de 20 lettres.
@@ -418,7 +445,11 @@ test('le workflow est manuel, borné, et ne passe les saisies que par des variab
   // `environment`, ni `if`, ni `continue-on-error` qui feraient taire un échec.
   assert.deepEqual(Object.keys(job).sort(), ['name', 'runs-on', 'steps', 'timeout-minutes']);
   assert.equal(job['runs-on'], 'ubuntu-latest');
-  assert.equal(job['timeout-minutes'], 10);
+  // Le délai du job couvre le pire cas du script : cinq appels de quatre essais et les attentes de relecture.
+  const pireCasMs = 5 * (4 * DELAI_APPEL_MS + DELAIS_ENTRE_TENTATIVES_MS.reduce((s, d) => s + d, 0))
+    + DELAIS_DE_RELECTURE_MS.reduce((s, d) => s + d, 0);
+  assert.equal(job['timeout-minutes'], 20);
+  assert.ok(pireCasMs < job['timeout-minutes'] * 60_000, 'le job n’est pas coupé avant que le script ait dit l’état');
   assert.equal(job.steps.length, 2);
   const [extraction, etape] = job.steps;
   assert.deepEqual(Object.keys(extraction).sort(), ['uses', 'with']);
