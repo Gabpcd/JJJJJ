@@ -126,6 +126,9 @@ jobs:
       - name: Clés d'API, lot C — appels Base → Edge avec apikey et Bearer, inventaire et définitions d'avant, sans base
         run: node --test tests/node/cles-api-lot-c.node.mjs
 
+      - name: Clés d'API, lot F — état, désactivation et réactivation des clés legacy, sans réseau
+        run: node --test tests/node/cles-legacy-supabase.node.mjs
+
       - name: Contrôles d'accès du détail du score et du type d'exclusion — migration, définitions d'avant et appelants, sans base
         run: node --test tests/node/controles-acces-score-exclusion.node.mjs
 

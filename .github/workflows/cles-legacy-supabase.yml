@@ -1,0 +1,58 @@
+name: Clés d'API legacy — état, désactivation, réactivation (manuel)
+
+# Lot F de docs/MIGRATION_CLES_API_SUPABASE.md : désactiver les clés legacy `anon` et
+# `service_role` du projet de production, et pouvoir les réactiver aussitôt (§ 4).
+# L'appel passe par l'API de gestion Supabase avec le jeton déjà utilisé par les
+# workflows du lot D : aucune session dans le Dashboard, aucune clé d'API lue.
+#
+# - `etat` ne fait que lire.
+# - `desactiver` et `reactiver` exigent la phrase de confirmation, la branche main et un
+#   run neuf (contrôlés par le script, qui relit l'état avant et après). Relancer un
+#   ancien run ne change rien : il faut un nouveau lancement, avec sa phrase.
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: etat (lecture seule), desactiver ou reactiver les clés legacy
+        type: choice
+        options: [etat, desactiver, reactiver]
+        default: etat
+      confirmation:
+        description: Pour desactiver, recopier DESACTIVER-CLES-LEGACY ; pour reactiver, REACTIVER-CLES-LEGACY
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+# Deux files : une lecture en attente ne prend jamais la place d'un changement en attente
+# (GitHub ne garde qu'un run en attente par groupe). Entre deux changements en attente,
+# le plus récent l'emporte. Toute action qui n'est pas un changement va dans la file des
+# lectures, comme le script la traite.
+concurrency:
+  group: cles-legacy-supabase-${{ (inputs.action == 'desactiver' || inputs.action == 'reactiver') && 'changement' || 'lecture' }}
+  cancel-in-progress: false
+
+env:
+  SUPABASE_PROJECT_REF: flripxtsyegjshnhzjkz
+
+jobs:
+  cles-legacy:
+    name: Clés legacy du projet de production
+    runs-on: ubuntu-latest
+    # Pire cas du script : cinq appels de quatre essais (30 s de délai et 50 s d'attente
+    # par appel au plus) et deux attentes de relecture, soit un peu moins de 15 minutes.
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - name: Lire ou changer l'état des clés legacy (API de gestion)
+        # Les entrées passent par des variables, jamais par le texte du script : rien de
+        # ce qui est saisi au lancement n'est interprété par le shell.
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          ACTION: ${{ inputs.action }}
+          CONFIRMATION: ${{ inputs.confirmation }}
+        run: node scripts/ci/cles-legacy-supabase.mjs
